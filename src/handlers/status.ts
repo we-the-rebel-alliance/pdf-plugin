@@ -20,7 +20,10 @@ export function statusHandler(runtime: HandlerRuntime): MethodHandler {
       const signals: Record<string, AccountSignal> = {}
       for (const account of runtime.accounts) signals[account.alias] = { state: "ready", owner: runtime.provider.owner(account.alias) }
       const statuses = accountStatuses(runtime.accounts, signals)
-      runtime.accountTelemetry.record(statuses)
+      runtime.accountTelemetry.record(statuses, {
+        traceparent: call.traceparent,
+        ...(call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
+      })
       return statusAnswer({
         manifest: runtime.manifest,
         version: runtime.version,

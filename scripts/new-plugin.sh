@@ -55,9 +55,10 @@ const title = process.env.PLUGIN_TITLE
 const packageName = `@we-the-rebel-alliance/${name}-plugin`
 
 const replacements = [
+  ["Plugin Template", title],
   ["the plugin repositories that start from it", "the OpenCode hosts that install it"],
-  ["node scripts/check-copy.mjs", "plugin-kit check"],
-  ["A renamed copy passes the conformance gate", "The conformance gate"],
+  ["node scripts/check-copy.mjs", "npx --no-install plugin-kit check"],
+  ["A renamed copy passes the conformance gate", "The plugin passes the conformance gate"],
   ["a copy's conformance", "conformance"],
   ["github:we-the-rebel-alliance/<name>-plugin#v<version>", `github:we-the-rebel-alliance/${name}-plugin#v0.0.1`],
   ["# plugin-template", `# ${title}`],
@@ -90,23 +91,34 @@ const replacements = [
   ["skills/example", `skills/${name}`],
 ]
 
-/** Remove a `## <heading>` section up to the next `## ` heading. */
+/** Remove a `## <heading>` section up to the next `## ` heading or org-baseline marker. */
 function withoutSection(text, heading) {
   const start = text.indexOf(heading)
   if (start === -1) return text
   const rest = text.slice(start + heading.length)
-  const next = rest.search(/^## /m)
+  const next = rest.search(/^(?:<!-- org-baseline:start -->|## )/m)
   return text.slice(0, start) + (next === -1 ? "" : rest.slice(next))
 }
 
 /** The template-only wording a renamed copy must not keep. */
 function withoutTemplate(text) {
   let next = text
+  // Replace the template's managed FIGlet header block with standard badges; the new repository
+  // regenerates its own banner via `.github/scripts/repo-check --fix`.
+  next = next.replace(
+    /<!-- header:start -->[\s\S]*?<!-- header:end -->/,
+    [
+      `[![ci](https://github.com/we-the-rebel-alliance/${name}-plugin/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/we-the-rebel-alliance/${name}-plugin/actions/workflows/ci.yml)`,
+      `[![docs](https://img.shields.io/badge/docs-MkDocs%20Material-blue)](https://we-the-rebel-alliance.github.io/${name}-plugin/)`,
+      `[![release](https://img.shields.io/github/v/release/we-the-rebel-alliance/${name}-plugin)](https://github.com/we-the-rebel-alliance/${name}-plugin/releases)`,
+      `[![licence: MIT](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)`,
+    ].join("\n"),
+  )
   // The README's first paragraph tells a reader to copy the template; a copy does not.
   next = next.replace(/^This repository is a template\.[^\n]*(?:\n(?!\n)[^\n]*)*\n\n/m, "")
   while (next.includes("## Working on the template")) next = withoutSection(next, "## Working on the template")
   while (next.includes("## Template")) next = withoutSection(next, "## Template")
-  next = next.replace(/Copy it, run `npm ci`,\s*then `scripts\/new-plugin\.sh <name>`, and replace the fake provider with the vendor's client\./g, "Replace the fake provider with the vendor's client.")
+  next = next.replace(/Copy it, run\s+`npm ci`,\s*then\s+`scripts\/new-plugin\.sh <name>`,\s*and replace the fake provider with the vendor's client\./g, "Replace the fake provider with the vendor's client.")
   next = next.replace(/; after `scripts\/new-plugin\.sh`, it runs for you when\s+the dependencies are installed\./g, ".")
   next = next.replace(/^scripts\/new-plugin\.sh .*\n/m, "")
   next = next.replace(/^scripts\/check-copy\.mjs .*\n/m, "")

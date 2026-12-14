@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
-import { validateEvent, type TelemetryEvent } from "@we-the-rebel-alliance/plugin-contract/telemetry"
+import { isTraceparent, traceIdOf, validateEvent, type TelemetryEvent } from "@we-the-rebel-alliance/plugin-contract/telemetry"
 import { manifest, version } from "../../src/manifest.ts"
 import { run, runtimeFor } from "../support/handlers.ts"
 
@@ -26,7 +26,7 @@ function eventsAt(path: string): TelemetryEvent[] {
     })
 }
 
-test("a status writes one sign-in event per ready account, and a repeated status writes none", async () => {
+test("a status writes one account.signed_in@1 event per ready account with plain subjects.acct, and a repeated status writes none", async () => {
   const directory = mkdtempSync(join(tmpdir(), "account-events-"))
   try {
     const path = join(directory, "events.jsonl")
@@ -36,12 +36,20 @@ test("a status writes one sign-in event per ready account, and a repeated status
     const first = eventsAt(path)
     assert.deepEqual(
       first.map((event) => event.type),
-      ["account.signed_in.v1", "account.signed_in.v1"],
+      ["account.signed_in@1", "account.signed_in@1"],
     )
     assert.deepEqual(
-      first.map((event) => event.data.account?.value),
+      first.map((event) => event.subjects?.acct),
+      ["mailto:work@example.test", "mailto:personal@example.test"],
+    )
+    assert.deepEqual(
+      first.map((event) => event.data["account"]),
       ["work", "personal"],
     )
+    for (const event of first) {
+      assert.equal(isTraceparent(event.traceparent), true)
+      assert.equal(traceIdOf(event.traceparent ?? ""), "4bf92f3577b34da6a3ce929d0e0e4736")
+    }
 
     await run(runtime, "status", {})
     assert.equal(eventsAt(path).length, first.length, "a repeated status wrote an event for an unchanged account")

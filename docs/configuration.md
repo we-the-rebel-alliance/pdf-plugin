@@ -26,5 +26,5 @@ The options and their defaults, generated from `capabilities.options`.
 - `access` is the ceiling. `all` runs every method, `ask-changes` asks before a non-read and `read-only` refuses one.
 - `accounts` is one profile per alias. A profile's `region` is a placeholder the fake provider ignores; a real plugin
   declares the fields its vendor needs.
-- `allowUntestedHost` starts the plugin outside `>=2.4.1 <2.5.0`. Leave it `false`: the plugin refuses an untested host
+- `allowUntestedHost` starts the plugin outside `>=2.4.5 <2.6.0`. Leave it `false`: the plugin refuses an untested host
   with `HOST_UNTESTED` and a next step.

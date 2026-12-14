@@ -29,7 +29,7 @@ test("status names the plugin, its host, both accounts and no unguarded agent", 
   assert.equal(answer.version, pkg.version)
   assert.equal(answer.state, "ready")
   assert.equal(answer.nextStep, null)
-  assert.deepEqual(answer.host, { version: "2.4.5", range: ">=2.4.1 <2.5.0", tested: ["2.4.5"] })
+  assert.deepEqual(answer.host, { version: "2.5.1", range: ">=2.4.5 <2.6.0", tested: ["2.5.1"] })
   const accounts = answer.accounts as Record<string, unknown>[]
   assert.deepEqual(accounts.map((account) => account.alias), ["work", "personal"])
   assert.ok(accounts.every((account) => account.state === "ready" && typeof account.owner === "object"))

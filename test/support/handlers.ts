@@ -23,7 +23,7 @@ export function runtimeFor(options: Readonly<Record<string, unknown>> = OPTIONS,
   return {
     manifest,
     version,
-    hostVersion: "2.4.5",
+    hostVersion: "2.5.1",
     accounts: plan.value.accounts,
     maxBytes,
     provider: createProvider({ plugin: manifest.plugin.name, package: packageName }),
@@ -68,6 +68,7 @@ function callFor(account: string, unguardedAgents: UnguardedAgentsResult, option
     ...(options.plan === undefined ? {} : { plan: options.plan }),
     unguardedAgents: async () => unguardedAgents,
     door: "tool",
+    traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
   }
 }
 

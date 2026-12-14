@@ -46,7 +46,10 @@ export default Plugin.define({
     // the grant a person's confirmation signs. A host that publishes neither gets no verifier: the plugin starts, and
     // every non-read method stays behind a permission ask.
     const wiring = grantWiring(context, packageName)
-    const registration = await register(context, manifest, handlers, wiring === undefined ? undefined : { grant: wiring })
+    const registration = await register(context, manifest, handlers, {
+      ...(wiring === undefined ? {} : { grant: wiring }),
+      telemetry: { version },
+    })
     const skillRegistration = await registerSkills(context, skills)
     return async () => {
       await skillRegistration.dispose()

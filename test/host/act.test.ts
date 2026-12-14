@@ -158,7 +158,7 @@ function handlers(): HandlerTable {
   return handlersFor({
     manifest,
     version: "0.0.3",
-    hostVersion: "2.4.5",
+    hostVersion: "2.5.1",
     accounts: plan.value.accounts,
     maxBytes,
     provider: createProvider({ plugin: manifest.plugin.name, package: packageName }),

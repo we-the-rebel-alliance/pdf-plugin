@@ -40,7 +40,7 @@ function doors(): Doors {
   let methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
 
   const context = {
-    app: { version: "2.4.5" },
+    app: { version: "2.5.1" },
     options: { accounts: { [ACCOUNT]: {}, personal: {} }, access: "all" },
     // OpenCode keeps a plugin's durable state here; the grant verifier reads it for its single-use ledger.
     storage: {

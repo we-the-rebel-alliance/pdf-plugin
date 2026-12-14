@@ -63,3 +63,7 @@ test("the manifest overrides cross-spawn to 7.1.0 or later", () => {
   assert.ok(lowest !== undefined, `the cross-spawn override ${override} names no release`)
   assert.ok(!below(lowest, FLOOR), `the cross-spawn override ${override} allows below ${FLOOR}`)
 })
+
+test("the lockfile records no git+ssh URL", () => {
+  assert.doesNotMatch(read("package-lock.json"), /git\+ssh:/, "package-lock.json records a git+ssh URL")
+})

@@ -16,6 +16,9 @@ on:
 permissions:
   contents: read
 
+env:
+  NODE_EXTRA_CA_CERTS: /etc/ssl/certs/ca-certificates.crt
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false

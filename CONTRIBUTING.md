@@ -33,8 +33,8 @@ contract derives a package from the plugin id, so `check: failed (names.package)
 
 CI runs the same steps in a job named `check`. A second job, `install`, installs the pushed commit with OpenCode's own
 installer in an isolated HOME and proves the installed package carries `dist/index.js`. A third job, `docs`, builds the
-documentation site with `mkdocs build --strict`. `actionlint` checks the workflows and `brand` runs the brand guard; the
-required `ci` job passes only when all five did.
+documentation site with `mkdocs build --strict`. `actionlint` checks the workflows, `repo-check` checks repository standards and `brand` runs the brand guard; the
+required `ci` job passes only when all six did.
 
 ## The documentation site
 
@@ -67,7 +67,7 @@ is not inlined, or when a licence text is not verbatim. Add the block when you a
 ## The contract pin
 
 `package.json` pins the contract to
-`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.4.3`. Move the pin to the contract's next release
+`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.6.0`. Move the pin to the contract's next release
 tag; never follow a branch. Never copy a contract module into this repository.
 
 The committed `package-lock.json` records the contract's repository over `git+https`, so a fresh `npm ci` needs no SSH

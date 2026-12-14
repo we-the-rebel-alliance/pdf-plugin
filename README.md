@@ -1,9 +1,40 @@
 # plugin-template
 
-[![ci](https://github.com/we-the-rebel-alliance/plugin-template/actions/workflows/ci.yml/badge.svg)](https://github.com/we-the-rebel-alliance/plugin-template/actions/workflows/ci.yml)
-[![docs](https://img.shields.io/badge/docs-mkdocs%20material-blue.svg?logo=materialformkdocs&logoColor=white)](https://we-the-rebel-alliance.github.io/plugin-template/)
-[![release](https://img.shields.io/github/v/release/we-the-rebel-alliance/plugin-template?label=release&logo=github)](https://github.com/we-the-rebel-alliance/plugin-template/releases/latest)
+<!-- header:start -->
+<!-- header:meta {"title":"Plugin Template","tagline_1":"Start every plugin compliant.","tagline_2":"One contract, five doors, zero boilerplate.","strip":"plugin-contract \u00b7 plugin-kit T0/T1 \u00b7 reusable CI \u00b7 OpenMono docs","licence":"MIT","lang":"TypeScript","has_release":true} -->
+
+<div align="center">
+
+[![ci](https://github.com/we-the-rebel-alliance/plugin-template/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/we-the-rebel-alliance/plugin-template/actions/workflows/ci.yml)
+[![docs](https://img.shields.io/badge/docs-mkdocs%20material-blue.svg)](https://we-the-rebel-alliance.github.io/plugin-template/)
+[![release](https://img.shields.io/github/v/release/we-the-rebel-alliance/plugin-template?include_prereleases&label=release&logo=github)](https://github.com/we-the-rebel-alliance/plugin-template/releases)
 [![licence](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)
+[![runtime](https://img.shields.io/badge/runtime-TypeScript-orange.svg)](#development)
+
+</div>
+
+```text
+ ____  _             _         _____                    _       _
+|  _ \| |_   _  __ _(_)_ __   |_   _|__ _ __ ___  _ __ | | __ _| |_ ___
+| |_) | | | | |/ _` | | '_ \    | |/ _ \ '_ ` _ \| '_ \| |/ _` | __/ _ \
+|  __/| | |_| | (_| | | | | |   | |  __/ | | | | | |_) | | (_| | ||  __/
+|_|   |_|\__,_|\__, |_|_| |_|   |_|\___|_| |_| |_| .__/|_|\__,_|\__\___|
+               |___/                             |_|
+
+   Start every plugin compliant.
+   One contract, five doors, zero boilerplate.
+```
+
+<div align="center">
+
+**Start every plugin compliant. One contract, five doors, zero boilerplate.**
+plugin-contract · plugin-kit T0/T1 · reusable CI · OpenMono docs
+
+[Docs](https://we-the-rebel-alliance.github.io/plugin-template/) · [Quickstart](#30-second-start) · [Contract](docs/reference/contract.md) · [Development](#development) · [Security](https://github.com/we-the-rebel-alliance/plugin-template/security/policy)
+
+</div>
+
+<!-- header:end -->
 
 Example is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
 v0: it reads one account's messages through an MCP server that holds the credentials, reports status and probe answers,
@@ -39,8 +70,8 @@ rewrite for the vendor.
   real service replaces `src/provider/` and lives in its own `<name>-plugin` repository.
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
   version 1, on plugin-contract v0), its `conformance.json` and `SHA256SUMS`; nothing to npm.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.4.3, pinned in `package-lock.json` at commit
-  `a1c2ddc6f4337d061285081cb70a884ce8891f90`; OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.4.5, pinned exactly
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.6.0, pinned in `package-lock.json` at commit
+  `b3af392c48abf670a85706b13230af0db119d63e`; OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.5.1, pinned exactly
   in `devDependencies`. It has no runtime dependency: the contract modules are bundled into `dist/index.js`.
 - **Run by:** the plugin repositories that start from it; `deploy` does not run it.
 
@@ -52,7 +83,7 @@ rewrite for the vendor.
   `effect: "ask"`, so a person confirms it under `all` and under `ask-changes`; `read-only` refuses it.
 - **Untrusted by default.** Every answer is `trust: "untrusted"`, and the provider screens secrets and instruction-shaped
   text before it delivers an event.
-- **A tested host range.** `>=2.4.1 <2.5.0`, tested on 2.4.5 and checked before anything registers, with
+- **A tested host range.** `>=2.4.5 <2.6.0`, tested on 2.5.1 and checked before anything registers, with
   `HOST_UNTESTED` outside it.
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
 - **One recorded fixture.** The conformance answers replay through the handlers, so an answer cannot drift.
@@ -141,7 +172,7 @@ the first page and previews a message.
 | `SCHEMA_VIOLATION` | an answer does not keep the contract's shape |
 | `PERMISSION_DENIED` | the person's grant does not cover the call, or the person declined the change |
 | `PLAN_INVALID` | the plan is missing, or belongs to another method |
-| `PLAN_USED` | the plan was already used by an earlier commit |
+| `PLAN_USED` | the plan is already in flight or failed after starting |
 | `GRANT_INVALID` | the action grant did not verify, or was already spent |
 | `HOST_UNTESTED` | OpenCode is outside the plugin's tested range |
 | `OPTIONS_INVALID` | the plugin's options do not match their schema |
@@ -171,7 +202,7 @@ python3 -m venv .venv
 ```
 
 `package.json` pins the contract to
-`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.4.3`: move the pin to the contract's next release
+`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.6.0`: move the pin to the contract's next release
 tag, and never follow a branch. [CONTRIBUTING.md](CONTRIBUTING.md) has the layout, the conventions and the pull request
 rules, and [AGENTS.md](AGENTS.md) is the working guide.
 
