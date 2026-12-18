@@ -1,0 +1,345 @@
+/**
+ * Shared JSON Schemas for `pdf-plugin` methods and actions. Every action input property carries a `title` and clear
+ * description so a host can render a human confirmation prompt directly from the schema, and every property is one the
+ * pinned upstream `darkline` clap definition actually accepts.
+ */
+import { TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
+import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
+
+export const EMPTY_INPUT = {
+  type: "object",
+  properties: {},
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export { COMMIT_INPUT }
+
+export const UNTRUSTED_DATA_OUTPUT = {
+  type: "object",
+  properties: {
+    trust: { type: "string", enum: [TRUST] },
+  },
+  required: ["trust"],
+  additionalProperties: true,
+} as const satisfies JsonSchema
+
+export const PDF_INFO_INPUT = {
+  type: "object",
+  properties: {
+    file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the PDF file." },
+    sections: {
+      type: "array",
+      title: "Sections",
+      description: "Optional inspection sections to read alongside info.",
+      items: {
+        type: "string",
+        enum: ["info", "outline", "forms", "annotations", "layers", "attachments", "fonts"],
+      },
+      minItems: 1,
+      maxItems: 7,
+    },
+  },
+  required: ["file"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const PDF_TEXT_INPUT = {
+  type: "object",
+  properties: {
+    file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the PDF file." },
+    pages: { type: "string", minLength: 1, title: "Pages", description: 'Optional 1-based pages such as "1-3,5" or "all".' },
+    format: {
+      type: "string",
+      enum: ["plain", "markdown", "words"],
+      title: "Format",
+      description: "Plain text, Markdown, or word boxes with coordinates.",
+    },
+    layout: { type: "boolean", title: "Preserve layout", description: "Keep columns and indentation when reading plain text." },
+    ocr: { type: "string", enum: ["off", "auto", "force"], title: "OCR mode", description: "When to run local OCR on scanned pages or images." },
+    lang: {
+      type: "array",
+      title: "OCR languages",
+      description: "Optional BCP-47 language hints for OCR, such as en or ja.",
+      items: { type: "string", minLength: 1 },
+      maxItems: 8,
+    },
+    fast: { type: "boolean", title: "Fast OCR", description: "Use faster, lower-resolution OCR models." },
+    dpi: { type: "number", minimum: 72, maximum: 600, title: "OCR DPI", description: "Render resolution used during OCR." },
+  },
+  required: ["file"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const PDF_SEARCH_INPUT = {
+  type: "object",
+  properties: {
+    mode: { type: "string", enum: ["search", "find", "grep"], title: "Search mode", description: "search (one PDF), find (one PDF, text or a checked kind), or grep (many PDFs)." },
+    files: {
+      type: "array",
+      title: "PDF files",
+      description: "One or more workspace PDF paths. search and find read the first; grep reads them all.",
+      items: { type: "string", minLength: 1 },
+      minItems: 1,
+      maxItems: 100,
+    },
+    query: {
+      type: "string",
+      minLength: 1,
+      maxLength: 4096,
+      title: "Query",
+      description: "The words to find, or with regex a regular expression. grep is regex unless regex is false.",
+    },
+    pattern: { type: "string", enum: ["email", "phone", "iban", "card", "date", "url"], title: "Pattern kind", description: "A checked kind of text for find instead of a query." },
+    regex: {
+      type: "boolean",
+      title: "Regular expression",
+      description: "Treat the query as a regular expression. grep searches by regex by default, so set false for literal text.",
+    },
+    pages: { type: "string", minLength: 1, title: "Pages", description: 'Optional 1-based pages such as "1-5".' },
+    ocr: { type: "string", enum: ["off", "auto", "force"], title: "OCR mode", description: "Run local OCR before searching scanned pages. search only." },
+    detail: { type: "string", enum: ["count", "ids", "text"], title: "Detail", description: "What find says about each match: a count, ids, or text with context." },
+    max: { type: "integer", minimum: 1, maximum: 1_000_000, title: "Most matches", description: "The most matches find lists." },
+  },
+  required: ["mode", "files"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const PDF_DIFF_INPUT = {
+  type: "object",
+  properties: {
+    left: { type: "string", minLength: 1, title: "Left PDF", description: "Workspace path to the first PDF." },
+    right: { type: "string", minLength: 1, title: "Right PDF", description: "Workspace path to the second PDF." },
+    textOnly: { type: "boolean", title: "Text diff only", description: "Compare text page by page without a pixel diff." },
+    pages: {
+      type: "string",
+      minLength: 1,
+      title: "Pages",
+      description: "Optional 1-based pages for a text diff (textOnly). A whole-document diff compares every page.",
+    },
+  },
+  required: ["left", "right"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const RENDER_INPUT = {
+  type: "object",
+  properties: {
+    file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the PDF file." },
+    output: {
+      type: "string",
+      minLength: 1,
+      title: "Output template",
+      description: 'Workspace path for the images, with {page} and {stem} as placeholders, such as "outputs/pdf/page-{page}.png".',
+    },
+    sheet: { type: "string", minLength: 1, title: "Contact sheet", description: "Optional workspace path for one contact sheet image of the pages." },
+    pages: { type: "string", minLength: 1, title: "Pages", description: 'Optional 1-based pages such as "1-3".' },
+    format: { type: "string", enum: ["png", "jpeg"], title: "Image format", description: "Output image format (png or jpeg)." },
+    dpi: { type: "number", minimum: 36, maximum: 600, title: "DPI", description: "Render resolution in dots per inch." },
+    scale: { type: "number", minimum: 0.1, maximum: 8, title: "Scale", description: "Pixels per point (1 is 72 DPI)." },
+    thumbnail: { type: "integer", minimum: 16, maximum: 4096, title: "Thumbnail size", description: "Fit each page in a square of this many pixels." },
+    quality: { type: "integer", minimum: 1, maximum: 100, title: "JPEG quality", description: "JPEG quality from 1 to 100." },
+    background: { type: "string", minLength: 1, title: "Paper colour", description: 'Page colour: "white", "transparent" or #rrggbb.' },
+    columns: { type: "integer", minimum: 1, maximum: 64, title: "Sheet columns", description: "Columns of the contact sheet." },
+  },
+  required: ["file", "output"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const TRANSFORM_INPUT = {
+  type: "object",
+  properties: {
+    op: {
+      type: "string",
+      enum: ["split", "merge", "pages", "rotate", "crop", "resize", "compress", "repair", "images_to_pdf"],
+      title: "Transform operation",
+      description: "Which PDF transformation to apply.",
+    },
+    files: {
+      type: "array",
+      title: "Input files",
+      description: "One or more workspace input files (PDFs, or images for images_to_pdf).",
+      items: { type: "string", minLength: 1 },
+      minItems: 1,
+      maxItems: 100,
+    },
+    outPath: {
+      type: "string",
+      minLength: 1,
+      title: "Output path",
+      description: 'The result path, a template with {n} for split, or nothing for repair with checkOnly.',
+    },
+    pages: { type: "string", minLength: 1, title: "Pages", description: "1-based pages to act on." },
+    degrees: { type: "integer", title: "Rotation degrees", description: "Degrees, a multiple of 90; negative turns counter-clockwise." },
+    absolute: { type: "boolean", title: "Set rotation", description: "Set the rotation to degrees instead of adding to it." },
+    box: { type: "string", minLength: 1, title: "Box", description: "The visible area in page points, x,y,w,h." },
+    size: { type: "string", minLength: 1, title: "Page size", description: 'The new paper for resize: "a4", "letter" or "210x297mm".' },
+    center: { type: "boolean", title: "Centre content", description: "Keep the content at its size, centred, instead of scaling it to fit." },
+    quality: { type: "integer", minimum: 1, maximum: 100, title: "Image quality", description: "JPEG quality for compress, 1 to 100; needs images." },
+    images: { type: "boolean", title: "Recompress images", description: "Also re-encode images when compressing, keeping each only when smaller." },
+    maxDpi: { type: "number", minimum: 36, maximum: 600, title: "Highest resolution", description: "With images, the highest resolution images keep, as drawn." },
+    checkOnly: { type: "boolean", title: "Check only", description: "For repair, report the damage without writing anything." },
+    every: { type: "integer", minimum: 1, title: "Pages per part", description: "Split a new file every N pages." },
+    ranges: { type: "string", minLength: 1, title: "Ranges", description: "One part per range, separated by semicolons, such as 1-3;4,6;7-." },
+    at: { type: "string", minLength: 1, title: "Split at pages", description: "Start a new part at each of these pages, such as 5,10." },
+    deletePages: { type: "string", minLength: 1, title: "Delete pages", description: "Pages to leave out when reordering." },
+    reverse: { type: "boolean", title: "Reverse", description: "Reverse the page order." },
+    pageSize: { type: "string", minLength: 1, title: "Image page size", description: 'For images_to_pdf: "fit", "a4", "letter" or WxH in points.' },
+    margin: { type: "number", minimum: 0, title: "Margin", description: "Margin on fixed page sizes, in points." },
+    landscape: { type: "boolean", title: "Landscape", description: "Swap the width and height of a fixed page size." },
+    outline: { type: "string", enum: ["keep", "files", "none"], title: "Outline", description: "What happens to the outline in the result." },
+  },
+  required: ["op", "files"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const EXPORT_INPUT = {
+  type: "object",
+  properties: {
+    file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the source PDF." },
+    to: { type: "string", enum: ["md", "txt", "docx", "xlsx"], title: "Export format", description: "Markdown, plain text, Word or Excel." },
+    outPath: { type: "string", minLength: 1, title: "Output path", description: "Workspace destination file path." },
+    pages: { type: "string", minLength: 1, title: "Pages", description: "Optional 1-based pages to export." },
+    images: { type: "string", enum: ["none", "dir"], title: "Figures", description: 'Save figures in a folder beside the output ("dir"), or leave them out ("none").' },
+    imagesDir: { type: "string", minLength: 1, title: "Images folder", description: "The folder for figures, instead of NAME_images beside the output." },
+    pageMarkers: { type: "boolean", title: "Page markers", description: "Write a page marker before each page of Markdown." },
+  },
+  required: ["file", "to", "outPath"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const ANNOTATE_INPUT = {
+  type: "object",
+  properties: {
+    op: { type: "string", enum: ["annotate", "stamp", "number", "link", "metadata"], title: "Operation", description: "Which annotation, numbering, link or metadata change to make." },
+    file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the source PDF." },
+    outPath: { type: "string", minLength: 1, title: "Output path", description: "Workspace destination PDF path." },
+    page: { type: "integer", minimum: 1, title: "Page", description: "The 1-based page for an annotation or link." },
+    type: {
+      type: "string",
+      // Only the marks this plugin's flags can place: a line, arrow, polygon or polyline needs --from, --to or
+      // --points and an ink mark needs --points, none of which this action exposes, so offering them would promise
+      // a mark that could only ever be refused.
+      enum: ["highlight", "underline", "strike", "squiggly", "note", "square", "circle", "caret", "freetext"],
+      title: "Annotation type",
+      description: "The kind of markup to add: a text mark, a note, a shape, a caret or a text box.",
+    },
+    box: { type: "string", minLength: 1, title: "Box", description: "The area in page points, x,y,w,h, such as 72,96,200,20." },
+    text: { type: "string", minLength: 1, title: "Text", description: "The stamp words, or an annotation's note." },
+    color: { type: "string", minLength: 1, title: "Colour", description: "A colour name or #rrggbb." },
+    fill: { type: "string", minLength: 1, title: "Fill", description: "The interior of a shape: a colour name or #rrggbb." },
+    opacity: { type: "number", minimum: 0, maximum: 1, title: "Opacity", description: "From 0 (invisible) to 1 (opaque)." },
+    size: { type: "number", minimum: 1, title: "Type size", description: "Font size in points." },
+    rotate: { type: "number", title: "Rotation", description: "Degrees counter-clockwise." },
+    diagonal: { type: "boolean", title: "Diagonal watermark", description: "A large, light, 45 degree watermark across the page centre." },
+    under: { type: "boolean", title: "Beneath content", description: "Draw beneath the page content." },
+    position: { type: "string", minLength: 1, title: "Position", description: "top-left, top, top-right, left, center, right, bottom-left, bottom or bottom-right." },
+    uri: { type: "string", minLength: 1, title: "Link URI", description: "The address a link opens." },
+    gotoPage: { type: "integer", minimum: 1, title: "Link page", description: "A page of this document a link goes to." },
+    dest: { type: "string", minLength: 1, title: "Destination", description: "A named destination a link goes to." },
+    start: { type: "integer", minimum: 1, title: "Start number", description: "The first page number." },
+    bates: { type: "string", minLength: 1, title: "Bates prefix", description: "Bates numbering: this prefix and a zero-padded number." },
+    digits: { type: "integer", minimum: 1, maximum: 12, title: "Bates digits", description: "Digits of a Bates number." },
+    numberFormat: { type: "string", minLength: 1, title: "Number label", description: "The label: {n} the number, {pages} the page count, {page} the physical page." },
+    title: { type: "string", title: "Title", description: "The document title." },
+    author: { type: "string", title: "Author", description: "The document author." },
+    subject: { type: "string", title: "Subject", description: "The document subject." },
+    keywords: { type: "string", title: "Keywords", description: "The document keywords." },
+  },
+  required: ["op", "file", "outPath"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const FORM_INPUT = {
+  type: "object",
+  properties: {
+    op: { type: "string", enum: ["fill", "flatten"], title: "Form operation", description: "Fill field values, or bake their appearances into the page." },
+    file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the source PDF." },
+    outPath: { type: "string", minLength: 1, title: "Output path", description: "Workspace destination PDF path." },
+    fields: {
+      type: "object",
+      title: "Field values",
+      description: "Form field names mapped to string or boolean values. The document's own scripts never run.",
+      additionalProperties: { type: ["string", "boolean"] },
+    },
+    pages: { type: "string", minLength: 1, title: "Pages", description: "Pages whose fields are flattened." },
+  },
+  required: ["op", "file", "outPath"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const REDACT_INPUT = {
+  type: "object",
+  properties: {
+    file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the source PDF." },
+    outPath: { type: "string", minLength: 1, title: "Output path", description: "Workspace destination PDF path." },
+    text: {
+      type: "array",
+      title: "Text",
+      description: "Every occurrence of this text is removed, case-insensitive and whitespace-flexible.",
+      items: { type: "string", minLength: 1 },
+      maxItems: 16,
+    },
+    pattern: {
+      type: "array",
+      title: "Pattern kinds",
+      description: "Checked kinds of text to remove, such as email or card.",
+      items: { type: "string", enum: ["email", "phone", "iban", "card", "date", "url"] },
+      maxItems: 6,
+    },
+    regex: {
+      type: "array",
+      title: "Regular expressions",
+      description: "Every match of each regular expression is removed, such as \\d{3}-\\d{2}-\\d{4}.",
+      items: { type: "string", minLength: 1 },
+      maxItems: 16,
+    },
+    area: {
+      type: "array",
+      title: "Areas",
+      description: 'Boxes to clear, written PAGE:x,y,w,h in points from the top left, such as "1:72,96,200,20".',
+      items: { type: "string", minLength: 1 },
+      maxItems: 16,
+    },
+    pages: { type: "string", minLength: 1, title: "Pages", description: "Pages to search for text, patterns and regular expressions." },
+  },
+  required: ["file", "outPath"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const ACTION_RESULT_INNER = {
+  type: "object",
+  properties: {
+    operation: { type: "string", minLength: 1, title: "Operation" },
+    outputPath: { type: "string", minLength: 1, title: "Output path" },
+    result: { type: "object", additionalProperties: true, title: "Details" },
+  },
+  required: ["operation", "outputPath"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export const ACTION_COMMIT_OUTPUT = {
+  type: "object",
+  properties: {
+    output: ACTION_RESULT_INNER,
+    trust: { type: "string", enum: [TRUST] },
+  },
+  required: ["output", "trust"],
+  additionalProperties: false,
+} as const satisfies JsonSchema
+
+export function planOutputSchema(methodName: string): JsonSchema {
+  return {
+    type: "object",
+    properties: {
+      method: { type: "string", enum: [methodName] },
+      output: ACTION_RESULT_INNER,
+      changes: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 500 } },
+      cost: { type: "string" },
+      trust: { type: "string", enum: [TRUST] },
+      payload: { type: "object", additionalProperties: true },
+    },
+    required: ["method", "output", "changes", "cost", "trust"],
+    additionalProperties: false,
+  }
+}

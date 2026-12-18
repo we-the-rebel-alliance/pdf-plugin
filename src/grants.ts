@@ -34,7 +34,7 @@ function publicKeyOf(value: unknown): KeyObject | undefined {
   if (typeof value === "object" && value !== null && !(value instanceof Uint8Array)) {
     const held = value as { type?: unknown; asymmetricKeyType?: unknown; export?: unknown; kty?: unknown; crv?: unknown; x?: unknown; d?: unknown }
     if (held.type === "public" && held.asymmetricKeyType === "ed25519" && typeof held.export === "function") return value as KeyObject
-    if (held.kty === "OKP" && held.crv === "Ed25519" && typeof held.x === "string" && held.x !== "" && held["d"] === undefined) {
+    if (held.kty === "OKP" && held.crv === "Ed25519" && typeof held.x === "string" && held.x !== "" && held.d === undefined) {
       try {
         const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: held.x }, format: "jwk" })
         return key.type === "public" && key.asymmetricKeyType === "ed25519" ? key : undefined
@@ -56,11 +56,11 @@ function publicKeyOf(value: unknown): KeyObject | undefined {
 
 /** One published entry as the verifier's keys, or undefined when it is not a usable public key. */
 export function keysOf(value: unknown): GrantKeys | undefined {
-  if (!plain(value) || typeof value["kid"] !== "string" || !KID.test(value["kid"])) return undefined
-  const key = publicKeyOf(value["jwk"] ?? value["publicKey"])
+  if (!plain(value) || typeof value.kid !== "string" || !KID.test(value.kid)) return undefined
+  const key = publicKeyOf(value.jwk ?? value.publicKey)
   if (key === undefined) return undefined
-  const revoked = Array.isArray(value["revoked"]) && value["revoked"].every((id): id is string => typeof id === "string") ? [...value["revoked"]] : undefined
-  return { keys: { [value["kid"]]: key }, ...(revoked === undefined ? {} : { revoked }) }
+  const revoked = Array.isArray(value.revoked) && value.revoked.every((id): id is string => typeof id === "string") ? [...value.revoked] : undefined
+  return { keys: { [value.kid]: key }, ...(revoked === undefined ? {} : { revoked }) }
 }
 
 /** The host's published key, read once at setup, or undefined when there is none. */

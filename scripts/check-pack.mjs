@@ -1,10 +1,3 @@
-// Packs the plugin and checks the files a consumer receives.
-//
-//   npm run pack
-//
-// `npm pack` reads package.json `files`; this check proves the tarball holds the manifest, the built server entry, the
-// skill, the assets, the README and the licence, and nothing else. It runs after `npm run bundle`, because
-// `dist/index.js` is generated and committed.
 import { execFileSync } from "node:child_process"
 import { readFileSync, rmSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -24,17 +17,25 @@ const expected = [
   "LICENSE",
   "NOTICE",
   "README.md",
+  "THIRD-PARTY-NOTICES.md",
   "assets/icon-128.png",
   "assets/icon-256.png",
   "assets/icon.svg",
   "dist/index.js",
+  "licenses/darkline-NOTICE.txt",
+  "licenses/paddleocr-NOTICE.txt",
+  "manifest/darkline.json",
   "package.json",
   `skills/${plugin}/SKILL.md`,
 ].sort()
 
 const directory = mkdtempSync(join(tmpdir(), "plugin-pack-"))
 try {
-  const output = execFileSync("npm", ["pack", "--json", "--pack-destination", directory], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] })
+  const output = execFileSync("npm", ["pack", "--json", "--pack-destination", directory], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+  })
   const packed = JSON.parse(output)[0]
   if (typeof packed !== "object" || packed === null || !Array.isArray(packed.files)) {
     throw new Error("npm pack did not report the tarball's files")

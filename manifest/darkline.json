@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "upstream": {
+    "repository": "anomalyco/darkline",
+    "commit": "4bb67b36ad796df38636b937e23631f845661c3e",
+    "license": "MIT OR Apache-2.0",
+    "rustToolchain": "1.99.1"
+  },
+  "targets": {
+    "linux-x64-musl": {
+      "triple": "x86_64-unknown-linux-musl",
+      "binary": "darkline",
+      "static": true
+    },
+    "linux-arm64-musl": {
+      "triple": "aarch64-unknown-linux-musl",
+      "binary": "darkline",
+      "static": true
+    },
+    "darwin-arm64": {
+      "triple": "aarch64-apple-darwin",
+      "binary": "darkline",
+      "static": false
+    },
+    "darwin-x64": {
+      "triple": "x86_64-apple-darwin",
+      "binary": "darkline",
+      "static": false
+    }
+  },
+  "ocrModels": {
+    "variant": "fp16",
+    "license": "Apache-2.0",
+    "baseUrl": "https://anoma.ly/release/darkline/files",
+    "files": [
+      {
+        "model": "PP-OCRv6_small_det",
+        "filename": "inference.onnx",
+        "publishedName": "PP-OCRv6_small_det-fp16.onnx",
+        "sha256": "b53dc00c618e9c77d2602b815527d9c4ac74a4916b54971e4da9643bbc8364cc"
+      },
+      {
+        "model": "PP-OCRv6_small_det",
+        "filename": "inference.yml",
+        "publishedName": "PP-OCRv6_small_det.yml",
+        "sha256": "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516"
+      },
+      {
+        "model": "PP-OCRv6_small_rec",
+        "filename": "inference.onnx",
+        "publishedName": "PP-OCRv6_small_rec-fp16.onnx",
+        "sha256": "3d994c22285b8dba95d3e92add80191640054e92c316bb04b6b303a562947743"
+      },
+      {
+        "model": "PP-OCRv6_small_rec",
+        "filename": "inference.yml",
+        "publishedName": "PP-OCRv6_small_rec.yml",
+        "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+      },
+      {
+        "model": "PP-OCRv6_tiny_det",
+        "filename": "inference.onnx",
+        "publishedName": "PP-OCRv6_tiny_det-fp16.onnx",
+        "sha256": "ff8cc3111288b0b1c2c364a5c9c0f4187278a701c9874718ce6eccbc00e76a8f"
+      },
+      {
+        "model": "PP-OCRv6_tiny_det",
+        "filename": "inference.yml",
+        "publishedName": "PP-OCRv6_tiny_det.yml",
+        "sha256": "3ac018be6f97499a08faa3bbdeb33640968d9307f6736d152902747a9f259593"
+      },
+      {
+        "model": "PP-OCRv6_tiny_rec",
+        "filename": "inference.onnx",
+        "publishedName": "PP-OCRv6_tiny_rec-fp16.onnx",
+        "sha256": "4831ab3e84fc176b8a0839da81076a550301a7468f3c3eb3e9b3cdb8e8721cad"
+      },
+      {
+        "model": "PP-OCRv6_tiny_rec",
+        "filename": "inference.yml",
+        "publishedName": "PP-OCRv6_tiny_rec.yml",
+        "sha256": "66170210bad538e83fff3c4a3867e547d6bf20b50d64b20347c4b913f3034ea1"
+      },
+      {
+        "model": "arabic_PP-OCRv5_mobile_rec",
+        "filename": "inference.onnx",
+        "publishedName": "arabic_PP-OCRv5_mobile_rec-fp16.onnx",
+        "sha256": "c02343e2bc220ef58e608eeec727479577c000734e56acbbe32c4a918c5ac4af"
+      },
+      {
+        "model": "arabic_PP-OCRv5_mobile_rec",
+        "filename": "inference.yml",
+        "publishedName": "arabic_PP-OCRv5_mobile_rec.yml",
+        "sha256": "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6"
+      },
+      {
+        "model": "PP-LCNet_x1_0_doc_ori",
+        "filename": "inference.onnx",
+        "publishedName": "PP-LCNet_x1_0_doc_ori-fp16.onnx",
+        "sha256": "552057248332dde371c3685526fa3e3376e1a6bf5d69e2a340960222f114b659"
+      },
+      {
+        "model": "PP-LCNet_x1_0_doc_ori",
+        "filename": "inference.yml",
+        "publishedName": "PP-LCNet_x1_0_doc_ori.yml",
+        "sha256": "9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26"
+      }
+    ]
+  }
+}

@@ -1,0 +1,232 @@
+/**
+ * Provider boundary for Darkline's headless CLI (`darkline`).
+ *
+ * Every field names a flag or a positional the pinned upstream clap definitions actually take
+ * (`anomalyco/darkline@4bb67b36ad796df38636b937e23631f845661c3e`, `apps/cli/src/cmd/`), so the provider
+ * never invents an option: `render` writes with `-o` and `--sheet`, `text` selects Markdown with
+ * `--format markdown`, `export` takes `--to md`, `redact` takes `--text`, `--pattern`, `--regex` and `--area`.
+ *
+ * Notice `scan` and outbound HTTP form `submit` are intentionally absent from this interface so no plugin method
+ * can ever trigger network discovery or outbound HTTP requests.
+ */
+import type { Workspace } from "../confine.ts"
+
+/** `--ocr`: `off`, `auto` or `force`, as `cmd/ocr.rs` defines `OcrMode`. */
+export type OcrMode = "off" | "auto" | "force"
+/** The inspecting subcommands `info` fans out to; each takes the PDF as its only positional. */
+export type InfoSection = "info" | "outline" | "forms" | "annotations" | "layers" | "attachments" | "fonts"
+/** `text` writes plain text or Markdown; `words` is its own subcommand, so it is a format here. */
+export type TextFormat = "plain" | "markdown" | "words"
+/** `search` and `find` read one PDF; `grep` reads many. */
+export type SearchMode = "search" | "find" | "grep"
+/** The kinds `find --pattern` and `redact --pattern` accept. */
+export type FindPattern = "email" | "phone" | "iban" | "card" | "date" | "url"
+/** `--detail` of `find`. */
+export type FindDetail = "count" | "ids" | "text"
+/** `export --to`: the upstream `To` value names. */
+export type ExportTo = "md" | "txt" | "docx" | "xlsx"
+/** `export --images`: the upstream `ImagesMode` value names. */
+export type ImagesMode = "none" | "dir"
+/** The transform subcommands this plugin exposes, each a real upstream command. */
+export type TransformOp = "split" | "merge" | "pages" | "rotate" | "crop" | "resize" | "compress" | "repair" | "images_to_pdf"
+/** The annotation subcommands this plugin exposes, each with its real verb and flags. */
+export type AnnotateOp = "annotate" | "stamp" | "number" | "link" | "metadata"
+/** `form fill` and `form flatten`. */
+export type FormOp = "fill" | "flatten"
+/** `--outline` of `split`, `merge` and `pages`. */
+export type OutlineMode = "keep" | "files" | "none"
+
+/**
+ * One model's part in OCR, as upstream assigns it (`crates/ocr/src/paddle.rs`).
+ *
+ * `detection` and `recognition` are the two halves recognition cannot run without, and each has alternatives upstream
+ * takes the first available of, so one present model in each group is enough. `optional` marks a model upstream uses
+ * when it is installed and carries on without: the Arabic recogniser, the orientation model and the fast pair.
+ */
+export type OcrModelGroup = "detection" | "recognition" | "optional"
+
+/** One PP-OCR model directory the pin expects, whether it holds `inference.onnx`, and its part in OCR. */
+export interface OcrModelStatus {
+  readonly id: string
+  readonly present: boolean
+  readonly group: OcrModelGroup
+}
+
+/**
+ * What `status` learned about the local OCR models: the path searched, the pinned variant, every model, and two
+ * separate verdicts.
+ *
+ * `ready` is upstream's own test, one detection and one recognition model present, which is what OCR needs to run.
+ * `complete` is every model the pin lists, which the optional Arabic, orientation and fast models decide. A machine
+ * with the pair and nothing else reads scanned pages, so it is ready and not complete.
+ */
+export interface OcrStatus {
+  readonly modelsDir?: string | undefined
+  readonly variant?: string | undefined
+  readonly models: readonly OcrModelStatus[]
+  readonly ready: boolean
+  readonly complete: boolean
+}
+
+export interface BinaryStatus {
+  readonly available: boolean
+  readonly binaryPath?: string | undefined
+  readonly version?: string | undefined
+  readonly ocr: OcrStatus
+  readonly problem?: string | undefined
+}
+
+export interface InfoRequest {
+  /** An absolute, confined path. */
+  readonly file: string
+  readonly sections?: readonly InfoSection[] | undefined
+}
+
+export interface TextRequest {
+  readonly file: string
+  readonly pages?: string | undefined
+  readonly format?: TextFormat | undefined
+  readonly layout?: boolean | undefined
+  readonly ocr?: OcrMode | undefined
+  readonly lang?: readonly string[] | undefined
+  readonly fast?: boolean | undefined
+  readonly dpi?: number | undefined
+}
+
+export interface SearchRequest {
+  readonly mode: SearchMode
+  readonly files: readonly string[]
+  readonly query?: string | undefined
+  readonly pattern?: FindPattern | undefined
+  readonly regex?: boolean | undefined
+  readonly pages?: string | undefined
+  /** `search` only: `find` and `grep` have no OCR flag upstream. */
+  readonly ocr?: OcrMode | undefined
+  readonly detail?: FindDetail | undefined
+  readonly max?: number | undefined
+}
+
+export interface DiffRequest {
+  readonly left: string
+  readonly right: string
+  readonly textOnly?: boolean | undefined
+  readonly pages?: string | undefined
+}
+
+export interface RenderRequest {
+  readonly file: string
+  /** `-o`: the output template, with `{page}` and `{stem}` as upstream fills them. */
+  readonly output: string
+  /** `--sheet`: one contact sheet image at this path. */
+  readonly sheet?: string | undefined
+  readonly pages?: string | undefined
+  readonly format?: "png" | "jpeg" | undefined
+  readonly dpi?: number | undefined
+  readonly scale?: number | undefined
+  readonly thumbnail?: number | undefined
+  readonly quality?: number | undefined
+  readonly background?: string | undefined
+  readonly columns?: number | undefined
+}
+
+export interface TransformRequest {
+  readonly op: TransformOp
+  readonly files: readonly string[]
+  /** The output path, or the `{n}` template `split` writes. Absent only for `repair` with `checkOnly`. */
+  readonly outPath?: string | undefined
+  readonly pages?: string | undefined
+  readonly degrees?: number | undefined
+  readonly absolute?: boolean | undefined
+  readonly box?: string | undefined
+  readonly size?: string | undefined
+  readonly center?: boolean | undefined
+  readonly quality?: number | undefined
+  readonly images?: boolean | undefined
+  readonly maxDpi?: number | undefined
+  readonly checkOnly?: boolean | undefined
+  readonly every?: number | undefined
+  readonly ranges?: string | undefined
+  readonly at?: string | undefined
+  readonly deletePages?: string | undefined
+  readonly reverse?: boolean | undefined
+  readonly pageSize?: string | undefined
+  readonly margin?: number | undefined
+  readonly landscape?: boolean | undefined
+  readonly outline?: OutlineMode | undefined
+}
+
+export interface ExportRequest {
+  readonly file: string
+  readonly to: ExportTo
+  readonly outPath: string
+  readonly pages?: string | undefined
+  readonly images?: ImagesMode | undefined
+  readonly imagesDir?: string | undefined
+  readonly pageMarkers?: boolean | undefined
+}
+
+export interface AnnotateRequest {
+  readonly op: AnnotateOp
+  readonly file: string
+  readonly outPath: string
+  readonly page?: number | undefined
+  readonly type?: string | undefined
+  readonly box?: string | undefined
+  readonly text?: string | undefined
+  readonly color?: string | undefined
+  readonly fill?: string | undefined
+  readonly opacity?: number | undefined
+  readonly size?: number | undefined
+  readonly rotate?: number | undefined
+  readonly diagonal?: boolean | undefined
+  readonly under?: boolean | undefined
+  readonly position?: string | undefined
+  readonly pages?: string | undefined
+  readonly uri?: string | undefined
+  readonly gotoPage?: number | undefined
+  readonly dest?: string | undefined
+  readonly start?: number | undefined
+  readonly bates?: string | undefined
+  readonly digits?: number | undefined
+  readonly numberFormat?: string | undefined
+  readonly title?: string | undefined
+  readonly author?: string | undefined
+  readonly subject?: string | undefined
+  readonly keywords?: string | undefined
+}
+
+export interface FormRequest {
+  readonly op: FormOp
+  readonly file: string
+  readonly outPath: string
+  readonly fields?: Readonly<Record<string, string | boolean>> | undefined
+  readonly pages?: string | undefined
+}
+
+export interface RedactRequest {
+  readonly file: string
+  readonly outPath: string
+  /** `--text`: every occurrence of this text; repeatable. */
+  readonly text?: readonly string[] | undefined
+  /** `--pattern`: a checked kind of text; repeatable. */
+  readonly pattern?: readonly FindPattern[] | undefined
+  /** `--regex`: a regular expression; repeatable. */
+  readonly regex?: readonly string[] | undefined
+  /** `--area`: `PAGE:x,y,w,h`; repeatable. */
+  readonly area?: readonly string[] | undefined
+  readonly pages?: string | undefined
+}
+
+export interface PdfProvider {
+  status(signal?: AbortSignal): Promise<BinaryStatus>
+  info(workspace: Workspace, req: InfoRequest, signal?: AbortSignal): Promise<Record<string, unknown>>
+  text(workspace: Workspace, req: TextRequest, signal?: AbortSignal): Promise<Record<string, unknown>>
+  search(workspace: Workspace, req: SearchRequest, signal?: AbortSignal): Promise<Record<string, unknown>>
+  diff(workspace: Workspace, req: DiffRequest, signal?: AbortSignal): Promise<Record<string, unknown>>
+  render(workspace: Workspace, req: RenderRequest, signal?: AbortSignal): Promise<Record<string, unknown>>
+  transform(workspace: Workspace, req: TransformRequest, signal?: AbortSignal): Promise<Record<string, unknown>>
+  exportPdf(workspace: Workspace, req: ExportRequest, signal?: AbortSignal): Promise<Record<string, unknown>>
+  annotate(workspace: Workspace, req: AnnotateRequest, signal?: AbortSignal): Promise<Record<string, unknown>>
+  form(workspace: Workspace, req: FormRequest, signal?: AbortSignal): Promise<Record<string, unknown>>
+  redact(workspace: Workspace, req: RedactRequest, signal?: AbortSignal): Promise<Record<string, unknown>>
+}

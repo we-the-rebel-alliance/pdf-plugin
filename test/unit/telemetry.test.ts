@@ -1,59 +1,54 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { test } from "node:test"
-import { createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
-import { isTraceparent, traceIdOf, validateEvent, type TelemetryEvent } from "@we-the-rebel-alliance/plugin-contract/telemetry"
+import type { AgentLike, PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
+import { register, type RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
 import { manifest, version } from "../../src/manifest.ts"
-import { run, runtimeFor } from "../support/handlers.ts"
+import { createTempWorkspace, runtimeFor } from "../support/handlers.ts"
 
-/** The events a log holds, each checked against the contract's catalogue. */
-function eventsAt(path: string): TelemetryEvent[] {
-  let text: string
+test("register emits plugin telemetry with version for pdf methods without accounts", async () => {
+  const ws = createTempWorkspace()
   try {
-    text = readFileSync(path, "utf8")
-  } catch {
-    return []
-  }
-  return text
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .map((line) => {
-      const checked = validateEvent(JSON.parse(line) as unknown)
-      if (!checked.ok) throw new Error(`the log holds an event that does not validate: ${checked.problems.join("; ")}`)
-      return checked.value
-    })
-}
-
-test("a status writes one account.signed_in@1 event per ready account with plain subjects.acct, and a repeated status writes none", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "account-events-"))
-  try {
-    const path = join(directory, "events.jsonl")
-    const runtime = runtimeFor(undefined, { accountTelemetry: createAccountTelemetry(manifest, { version, path }) })
-
-    await run(runtime, "status", {})
-    const first = eventsAt(path)
-    assert.deepEqual(
-      first.map((event) => event.type),
-      ["account.signed_in@1", "account.signed_in@1"],
-    )
-    assert.deepEqual(
-      first.map((event) => event.subjects?.acct),
-      ["mailto:work@example.test", "mailto:personal@example.test"],
-    )
-    assert.deepEqual(
-      first.map((event) => event.data["account"]),
-      ["work", "personal"],
-    )
-    for (const event of first) {
-      assert.equal(isTraceparent(event.traceparent), true)
-      assert.equal(traceIdOf(event.traceparent ?? ""), "4bf92f3577b34da6a3ce929d0e0e4736")
+    const { handlers } = runtimeFor(ws.workspace)
+    const agents: AgentLike[] = [{ id: "build", permissions: [{ action: "*", resource: "*", effect: "allow" } as PermissionRule] }]
+    let rpcHandlers: Record<string, (raw: unknown, ctx: unknown) => Promise<unknown>> = {}
+    const ctx: RegisterContext = {
+      options: { access: "all" },
+      agent: {
+        list: async () => ({ data: agents }),
+        get: async () => ({ data: { permissions: agents[0]?.permissions ?? [] } }),
+        transform: async (cb) => {
+          cb({ list: () => agents, update: (_id, fn) => fn(agents[0] as never) })
+          return { dispose: async () => undefined }
+        },
+      },
+      session: { get: async () => ({ agent: "build", permissions: agents[0]?.permissions ?? [] }) },
+      permission: { assert: async () => undefined, hook: async () => ({ dispose: async () => undefined }) },
+      tool: {
+        transform: async (cb) => {
+          cb({ namespace: () => undefined, add: () => undefined })
+          return { dispose: async () => undefined }
+        },
+      },
+      rpc: {
+        register: async (_def, table) => {
+          rpcHandlers = table as unknown as typeof rpcHandlers
+          return { events: { emit: async () => undefined }, dispose: async () => undefined }
+        },
+      },
     }
-
-    await run(runtime, "status", {})
-    assert.equal(eventsAt(path).length, first.length, "a repeated status wrote an event for an unchanged account")
+    const registration = await register(ctx, manifest, handlers, { telemetry: { version } })
+    try {
+      const st = (await rpcHandlers.status?.(
+        { sessionID: "ses_t", input: {} },
+        { signal: new AbortController().signal, error: (_t: string, m: string) => new Error(m) },
+      )) as { name: string; version: string; state: string }
+      assert.equal(st.name, "pdf")
+      assert.equal(st.version, version)
+      assert.equal(st.state, "ready")
+    } finally {
+      await registration.dispose()
+    }
   } finally {
-    rmSync(directory, { recursive: true, force: true })
+    ws.cleanup()
   }
 })

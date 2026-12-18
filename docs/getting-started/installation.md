@@ -1,37 +1,14 @@
 # Installation
 
-Example is an OpenCode plugin with no runtime dependency: the committed `dist/index.js` carries the contract, so an
-install builds nothing and needs no package from npm.
-
-## Install
-
-This template is the demonstration: it has no plugin of its own to install. A copy installs from its own release tag:
+`pdf-plugin` installs from its release tag with no runtime npm dependencies (`dist/index.js` is bundled).
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/<name>-plugin#v<version>
+opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.1
 ```
 
-The plugin accepts OpenCode `>=2.4.5 <2.6.0` and was tested on `2.5.1`. Another release is refused with `HOST_UNTESTED`
-and the tested range in its next step; `allowUntestedHost: true` starts it anyway, and is a last resort.
-
-## From a checkout
-
-To work on the plugin, or to run it before its first tag, clone it, install the development tools and run the gate:
-
-```sh
-git clone https://github.com/we-the-rebel-alliance/plugin-template
-cd plugin-template
-npm ci --ignore-scripts
-npm run check
-```
-
-Then add the checkout's commit as a plugin:
-
-```sh
-opencode plugin add "github:we-the-rebel-alliance/plugin-template#<commit>"
-```
-
-## What the install carries
-
-`npm pack` ships `package.json`, `dist/index.js`, the `example` skill, the icons, `README.md`, `LICENSE` and `NOTICE`.
-`NOTICE` carries the licence of every package inlined into the bundle.
+It supports OpenCode `>=2.4.5 <2.6.0` (tested on `2.5.1`). The host provides the static `darkline` CLI binary: on
+`PATH`, or at `options.binaryPath`, or named by `PDF_DARKLINE_BIN` or `DARKLINE_BIN`, or in the user's `~/.local/bin` or
+a standard system location. For OCR, install the pinned FP16 PP-OCR ONNX models at `options.ocrModelsDir`, or at
+`READER_OCR_MODELS`, or in an `ocr-models` folder beside the binary, or in the machine's XDG cache at
+`~/.cache/reader-ocr/models`. `tools.pdf.status` reports which of those was found, the model variant, and which pinned
+models are installed.

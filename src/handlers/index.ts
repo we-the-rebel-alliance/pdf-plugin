@@ -1,48 +1,50 @@
 /**
- * The handler table: one entry per method the manifest declares, by the method's name.
- *
- * A handler says what one method looks like and does the work; `register` adds the account selector, the doors, the
- * permission assertions and the answer checks. The provider is the only layer that talks to the vendor.
+ * Handler table mapping every method in `package.json` `capabilities.methods` to its implementation.
  */
-import type { AccountProfile, AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
-import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { HandlerTable } from "@we-the-rebel-alliance/plugin-contract/register"
-import { eventsListHandler } from "./events-list.ts"
-import { listChannelsHandler } from "./list-channels.ts"
-import { probeHandler } from "./probe.ts"
-import { statusHandler } from "./status.ts"
-import { planSendHandler, sendMessageHandler } from "./send.ts"
-import type { Provider } from "../provider/client.ts"
+import {
+  commitAnnotateHandler,
+  commitExportHandler,
+  commitFormHandler,
+  commitRedactHandler,
+  commitRenderHandler,
+  commitTransformHandler,
+  planAnnotateHandler,
+  planExportHandler,
+  planFormHandler,
+  planRedactHandler,
+  planRenderHandler,
+  planTransformHandler,
+} from "./actions.ts"
+import {
+  pdfDiffHandler,
+  pdfInfoHandler,
+  pdfSearchHandler,
+  pdfTextHandler,
+  statusHandler,
+} from "./reads.ts"
+import type { HandlerDeps } from "./shared.ts"
 
-/** The plugin state the handlers read, built once in `setup`. Nothing here changes after `register` returns. */
-export interface HandlerRuntime {
-  /** The validated manifest: status and the answer shapes come from it. */
-  readonly manifest: Manifest
-  /** The package version, which `status` reports. */
-  readonly version: string
-  /** The OpenCode release the plugin runs on. */
-  readonly hostVersion: string
-  /** The accounts the options declare, in their order. */
-  readonly accounts: readonly AccountProfile[]
-  /** The most bytes one page of the events source may hold. */
-  readonly maxBytes: number
-  readonly provider: Provider
-  /** The clock a page's `asOf` is stamped with; tests pass a fixed one. */
-  readonly clock: () => number
-  /** What registering the accounts could not do, for `status.nextStep`. */
-  readonly problems: readonly string[]
-  /** The account events, built once in `setup` so a state that repeats writes nothing. */
-  readonly accountTelemetry: AccountTelemetry
-}
+export type { HandlerDeps } from "./shared.ts"
 
-/** Every method's handler. */
-export function handlersFor(runtime: HandlerRuntime): HandlerTable {
+export function handlersFor(deps: HandlerDeps): HandlerTable {
   return {
-    status: statusHandler(runtime),
-    probe: probeHandler(runtime),
-    events_list: eventsListHandler(runtime),
-    list_channels: listChannelsHandler(runtime),
-    plan_send: planSendHandler(runtime),
-    send_message: sendMessageHandler(runtime),
+    status: statusHandler(deps),
+    info: pdfInfoHandler(deps),
+    text: pdfTextHandler(deps),
+    search: pdfSearchHandler(deps),
+    diff: pdfDiffHandler(deps),
+    plan_render: planRenderHandler(deps),
+    render: commitRenderHandler(deps),
+    plan_transform: planTransformHandler(deps),
+    transform: commitTransformHandler(deps),
+    plan_export: planExportHandler(deps),
+    export: commitExportHandler(deps),
+    plan_annotate: planAnnotateHandler(deps),
+    annotate: commitAnnotateHandler(deps),
+    plan_form: planFormHandler(deps),
+    form: commitFormHandler(deps),
+    plan_redact: planRedactHandler(deps),
+    redact: commitRedactHandler(deps),
   }
 }

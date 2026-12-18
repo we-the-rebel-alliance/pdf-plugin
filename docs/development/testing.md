@@ -1,7 +1,7 @@
 # Testing
 
-The tests are the plugin's evidence: every answer, every refusal and the host gate. They need no network, no credential
-and no sign-in, because the provider is a fake.
+The tests prove path confinement, subprocess hygiene, schema validation, grant verification, and real OpenCode 2.5.1
+host loading without network calls or credentials.
 
 ## Run them
 
@@ -10,44 +10,24 @@ npm ci --ignore-scripts
 npm test
 ```
 
-`npm test` runs every file under `test/` with Node's own test runner. `npm run check` adds lint, typecheck, the bundle,
-the pack check, the docs check and the conformance check.
-
 ## What each test proves
 
 | Suite | Proves |
 |---|---|
-| `test/unit/accounts.test.ts` | one MCP server per alias, the default server, and a bad alias refused |
-| `test/unit/provider.test.ts` | the provider's pages, cursors, scope, `maxBytes` fit, refusals, and the send that writes into its feed |
-| `test/unit/handlers.test.ts` | every handler, its answer checked by the contract's own consumer check, and the preview-then-commit pair with the `changed` nudge |
-| `test/unit/manifest.test.ts` | the package name, the aliases, and the handler table matching `capabilities.methods` |
+| `test/unit/confine.test.ts` | workspace path confinement, `projectDirectory`, `.git` refusal, symlink/traversal rejection, and a dangling symlink refused for writes |
+| `test/unit/runner.test.ts` | allowlisted commands and flags, `--` separation, scrubbed env, exit-code mapping, NDJSON parsing, `scan` refusal, and host-neutral binary and OCR model resolution |
+| `test/unit/handlers.test.ts` | `status` diagnostics including the OCR model report, untrusted read handlers, all 6 preview-then-commit action pairs, overwrite notices, and that a redaction preview names every target |
+| `test/unit/provider-parity.test.ts` | the exact upstream clap parity of every command: `search`/`find` placing the confined file first, `render -o`/`--sheet`, `text --format markdown`, `export --to`/`--images`, `form fill --no-scripts`, `redact --text`/`--pattern`/`--regex`/`--area`, `annotate add`/`link add`/`metadata set`, `resize --size`, `compress --quality`, `repair --check`, `split` templates, and `grep` exit status 1 as an empty result |
+| `test/unit/manifest.test.ts` | manifest validity, 17 methods, 6 actions, titled inputs, and inner output schemas |
 | `test/unit/notice.test.ts` | every package inlined into the bundle has its licence in `NOTICE` |
-| `test/unit/lockfile.test.ts` | no installed `cross-spawn` below the advisory's floor, and the override that keeps it there |
-| `test/unit/telemetry.test.ts` | one sign-in event for a ready account, and none when the state repeats |
-| `test/unit/skills.test.ts` | every skill file parses, its frontmatter is folded or literal as YAML says, a malformed file is refused, and `registerSkills` adds each one |
-| `test/unit/grants.test.ts` | the grant verifier's published key, its older-name fallback, and the single-use ledger |
-| `test/unit/docs-drift.test.ts` | every page names the tested OpenCode release, the contract release and commit, and the version the release marks, links resolve, and each suite is on this page |
-| `test/conformance/fixture.test.ts` | the recorded answers, the action's preview and commit, and the emitted events replay through the handlers, so an answer cannot drift |
-| `test/host/act.test.ts` | the action through `act` and the real `register`: a preview that writes nothing, a granted commit answering `{ output, trust }`, the write in the feed, and a spent plan refused |
-| `test/host/entry.test.ts` | `setup` from `src/index.ts`: the entry point passes the grant verifier, so a commit without it is `GRANT_INVALID` |
-| `test/host/host.test.ts` | the host gate: a tested host starts, an untested one is refused, `allowUntestedHost` starts it |
-| `test/host/skills.test.ts` | every skill loads in a real OpenCode 2.5.1 host, with the description it wrote |
-
-`test/support/` holds the runtime and the call a handler test drives, so a test builds one call and not a whole plugin.
-
-## The recorded fixture
-
-`fixtures/conformance.json` is the plugin's evidence to the conformance kit. This repository records the fake provider;
-`npm run fixtures` rebuilds the recording, and `test/conformance/fixture.test.ts` replays it. Once a real provider
-replaces the fake one, record from two accounts instead:
-
-```sh
-npx plugin-kit record --account work
-npx plugin-kit record --account personal
-```
-
-## The real host
-
-`test/host/skills.test.ts` registers every skill with the real `@opencode/plugin` 2.5.1 host, not a stub, so a skill
-OpenCode would reject fails the test. CI's `install` job goes further: it installs OpenCode 2.5.1 and the pushed commit
-with OpenCode's own installer, then proves the installed package carries `dist/index.js`.
+| `test/unit/lockfile.test.ts` | no installed `cross-spawn` below 7.1.0, and zero `git+ssh:` resolutions |
+| `test/unit/telemetry.test.ts` | `register()` telemetry wiring on tools-only `status` calls |
+| `test/unit/skills.test.ts` | `skills/pdf/SKILL.md` frontmatter parsing and registration |
+| `test/unit/grants.test.ts` | Ed25519 grant key reading and single-use `jti` ledger |
+| `test/unit/docs-drift.test.ts` | OpenCode version, contract pin, nav coverage, error table, and test suite list |
+| `test/conformance/fixture.test.ts` | recorded `fixtures/conformance.json` status and all 6 actions replay cleanly |
+| `test/host/bundle.test.ts` | the shipped `dist/index.js` itself: the pinned OCR models are inlined, so `status` reports them once installed, with the pair alone and with every model |
+| `test/host/act.test.ts` | all 6 actions preview and commit end-to-end via `act()` and `register()`, plus `read-only` / `ask` rules, a refused `ask-changes` commit, and refused missing, mis-signed and replayed grants |
+| `test/host/entry.test.ts` | `Plugin.define` `setup()` wires grant verification and drives `pdf.redact` against fake `darkline` CLI |
+| `test/host/host.test.ts` | host compatibility gate (`>=2.4.5 <2.6.0`, tested on `2.5.1`, `allowUntestedHost`) |
+| `test/host/skills.test.ts` | `skills/pdf/SKILL.md` loads in the real OpenCode 2.5.1 host |

@@ -29,7 +29,7 @@ interface Host {
   close(): Promise<void>
 }
 
-test("the real OpenCode 2.5.1 host registers every skills/<name>/SKILL.md after load", async () => {
+test("the real OpenCode 2.5.1 host registers every skills/pdf/SKILL.md after load", async () => {
   const entry = resolve({ directory: root }).server
   assert.ok(entry !== undefined, "the package has no server entry")
   const module = (await load(entry)) as { readonly default?: Plugin.Plugin }
@@ -42,9 +42,18 @@ test("the real OpenCode 2.5.1 host registers every skills/<name>/SKILL.md after 
     .sort()
   assert.ok(ids.length > 0, "the package ships no skill")
 
-  // An empty project: OpenCode discovers `<project>/skills/` itself, so using the repository root here would let
-  // the test pass without `registerSkills`. The skills must come from the plugin's transform alone.
+  // An empty project and an isolated HOME: OpenCode discovers `<project>/skills/` and `~/.claude/skills/` itself,
+  // so using an isolated HOME and empty project ensures the skill comes solely from `registerSkills`.
   const project = mkdtempSync(join(tmpdir(), "plugin-skill-project-"))
+  const home = mkdtempSync(join(tmpdir(), "plugin-skill-home-"))
+  const prevHome = process.env.HOME
+  const prevXdgConfig = process.env.XDG_CONFIG_HOME
+  const prevXdgData = process.env.XDG_DATA_HOME
+  const prevXdgCache = process.env.XDG_CACHE_HOME
+  process.env.HOME = home
+  process.env.XDG_CONFIG_HOME = join(home, ".config")
+  process.env.XDG_DATA_HOME = join(home, ".local", "share")
+  process.env.XDG_CACHE_HOME = join(home, ".cache")
   try {
     const host = (await OpenCode.create({
       plugins: [definition],
@@ -84,6 +93,15 @@ test("the real OpenCode 2.5.1 host registers every skills/<name>/SKILL.md after 
       await host.close()
     }
   } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    if (prevXdgConfig === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = prevXdgConfig
+    if (prevXdgData === undefined) delete process.env.XDG_DATA_HOME
+    else process.env.XDG_DATA_HOME = prevXdgData
+    if (prevXdgCache === undefined) delete process.env.XDG_CACHE_HOME
+    else process.env.XDG_CACHE_HOME = prevXdgCache
     rmSync(project, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
   }
 })

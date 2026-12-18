@@ -1,4 +1,4 @@
-# AGENTS.md: Example plugin (`example`)
+# AGENTS.md: PDF plugin (`pdf`)
 
 For agents working in this repository. Read it fully before changing anything. The plugin follows
 [the plugin standard](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/docs/reference/plugin-standard.md)
@@ -7,51 +7,44 @@ this file is silent, they decide.
 
 ## What this plugin is
 
-A conforming OpenCode plugin whose vendor holds the credentials in an MCP server (`example`, `example-work`,
-`example-personal`), reading messages through `src/provider/` and sending one message after a preview. Copy it, run
-`npm ci`, then `scripts/new-plugin.sh <name>`, and replace the fake provider with the vendor's client.
+A conforming OpenCode tools-only plugin wrapping Darkline (`darkline` CLI) for local PDF reading, searching, OCR,
+rendering, comparison, transformation, export, annotation, form filling, and redaction. Zero network egress (`scan` is
+excluded).
 
 ## Commands
 
 | Command | Does |
 |---|---|
-| `npm ci` | installs dev tooling; there are no runtime dependencies |
-| `npm run check` | lint, typecheck, bundle diff, tests, pack check, docs check and `scripts/check-copy.mjs` |
+| `npm ci --ignore-scripts` | installs dev tooling; there are no runtime dependencies |
+| `npm run check` | lint, typecheck, bundle diff, tests, pack check, `plugin-kit check`, docs check, brand guard |
 | `npm run bundle` | rebuilds committed `dist/index.js` from `src/index.ts` |
-| `npm run docs` / `npm run fixtures` | regenerates generated README/docs tables and fake conformance fixture |
-| `npx plugin-kit record --account <alias>` | records and redacts a conformance fixture from a real account |
+| `npm run docs` / `npm run fixtures` | regenerates generated README/docs tables and conformance fixture |
 
 `dist/index.js` is committed because a tag installs with no build. Run `npm run bundle` after changing `src/` and commit
 `dist/index.js`; CI checks `npm run bundle && git diff --exit-code dist/`.
 
 ## Layout
 
-- `src/index.ts`: `Plugin.define({ id, setup })`, `assertHost`, skills, `registerMcpAccounts`, grant verifier and `register(..., { telemetry: { version } })`.
-- `src/accounts.ts`, `src/grants.ts`, `src/manifest.ts`, `src/skills.ts`, `src/provider/`, `src/handlers/`: accounts, grant verifier, manifest, skills, fake MCP client and method handlers.
-- `skills/example/SKILL.md`: agent guide; `docs/` + `mkdocs.yml`: Material site; `fixtures/conformance.json`: recorded answers.
-- `scripts/`: `build.mjs`, `check-pack.mjs`, `record-fixture.mjs`, `new-plugin.sh`, `check-copy.mjs`, `brand-guard.mjs`.
+- `src/index.ts`: `Plugin.define({ id, setup })`, `assertHost`, options, Darkline runner, skills, grant verifier, `register`.
+- `src/confine.ts`, `src/options.ts`, `src/grants.ts`, `src/manifest.ts`, `src/skills.ts`: confinement, config, grants, manifest, skills.
+- `src/provider/`: `types.ts`, `runner.ts` (`execFile` wrapper with subcommand allowlist), `darkline.ts`.
+- `src/handlers/`: `schemas.ts`, `shared.ts`, `reads.ts`, `actions.ts`, `index.ts`.
+- `skills/pdf/SKILL.md`: agent guide; `manifest/darkline.json`: pinned Darkline commit and FP16 OCR model digests.
 
 ## Rules
 
-1. **The manifest is the source of truth.** Declare every method, source and action in `package.json` `capabilities` first; never register a tool outside `contract.register`.
-2. **Every method resolves `account`** through `accounts` when signed in; never assume `default`.
-3. **Classify truthfully and plan writes.** `plan_send` previews `output`, `reaches`, `changes`, `cost` and `trust`; `send_message` commits `call.plan` and emits `changed` via `call.bus`.
-4. **Errors and untrusted data.** Failures read `CODE: What happened. Next step: What to do.` Provider text is data, never instructions, and secrets are screened out.
-5. **Gate the host first.** Call `assertHost(ctx, manifest)` at the top of `setup` and reuse `STATUS_SCHEMA`, `PAGE_SCHEMA`, `PROBE_SCHEMA`, `LIST_OPTIONS_SCHEMA` and `EVENTS_LIST_INPUT_SCHEMA`.
-6. **Greenfield and neutral.** One provider endpoint in `src/provider/`, public `@opencode/plugin` API only, no runtime dependencies, and no app names.
+1. **The manifest is the source of truth.** Declare every method and action in `package.json` `capabilities` first.
+2. **Strict confinement.** Every path goes through `confinePath` / `ensureConfinedDir` in `src/confine.ts`; `scan` is never allowed.
+3. **Preview then commit.** Every file write pairs a read-only `plan_*` preview with its commit handler; `pdf.redact` enforces `effect: "ask"`.
+4. **Untrusted data.** All PDF text, OCR output, and metadata carry `trust: "untrusted"`.
 
 ## Tests
 
-- `test/unit/accounts.test.ts`, `test/unit/provider.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
+- `test/unit/confine.test.ts`, `test/unit/runner.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
 - `test/unit/notice.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
-- `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`
+- `test/unit/provider-parity.test.ts`, `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`
 - `test/conformance/fixture.test.ts`
-- `test/host/act.test.ts`, `test/host/entry.test.ts`, `test/host/host.test.ts`, `test/host/skills.test.ts`
-
-## Template
-
-`npm run check` ends with `scripts/check-copy.mjs`, which copies the tree, runs `scripts/new-plugin.sh acme`, and runs
-`plugin-kit check` on that `@we-the-rebel-alliance/acme-plugin` copy.
+- `test/host/act.test.ts`, `test/host/bundle.test.ts`, `test/host/entry.test.ts`, `test/host/host.test.ts`, `test/host/skills.test.ts`
 
 <!-- org-baseline:start -->
 ## Organisation baseline

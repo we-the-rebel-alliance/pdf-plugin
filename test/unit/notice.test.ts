@@ -71,7 +71,7 @@ function inputContains(inputs: readonly string[], marker: string): boolean {
   })
 }
 
-/** The packages the template's bundle inlines: the metafile's inputs, plus a bundled package's own prebundled notices. */
+/** The packages the plugin's bundle inlines: the metafile's inputs, plus a bundled package's own prebundled notices. */
 async function bundledPackages(): Promise<Bundled[]> {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { readonly name: string; readonly version: string }
   const result = await build(bundleOptions({ root, pkg, write: false, metafile: true }))
@@ -88,7 +88,7 @@ async function bundledPackages(): Promise<Bundled[]> {
     for (const section of sections(readFileSync(notice, "utf8"))) {
       const match = HEADING.exec(section.heading)
       if (match !== null) {
-        const [foundName, version] = [match[1]!, match[2]!]
+        const [foundName, version] = [match[1] ?? "", match[2] ?? ""]
         const resolved = resolvePackage(foundName, dir)
         assert.equal(packageInfo(foundName, resolved).version, version, `${name}'s notice names ${foundName} ${version}, and the bundled copy is another version`)
         packages.set(foundName, resolved)

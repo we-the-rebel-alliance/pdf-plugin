@@ -1,124 +1,86 @@
-# plugin-template
+# PDF
 
 <!-- header:start -->
-<!-- header:meta {"title":"Plugin Template","tagline_1":"Start every plugin compliant.","tagline_2":"One contract, five doors, zero boilerplate.","strip":"plugin-contract \u00b7 plugin-kit T0/T1 \u00b7 reusable CI \u00b7 OpenMono docs","licence":"MIT","lang":"TypeScript","has_release":true} -->
+<!-- header:meta {"title":"PDF","tagline_1":"Local PDF reading, OCR, search, rendering, editing and redaction via Darkline.","tagline_2":"Strictly workspace-confined and untrusted-framed for OpenCode.","strip":"plugin-contract v0.8.0 \u00b7 Darkline CLI \u00b7 zero network","licence":"MIT","lang":"TypeScript","has_release":true} -->
 
 <div align="center">
 
-[![ci](https://github.com/we-the-rebel-alliance/plugin-template/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/we-the-rebel-alliance/plugin-template/actions/workflows/ci.yml)
-[![docs](https://img.shields.io/badge/docs-mkdocs%20material-blue.svg)](https://we-the-rebel-alliance.github.io/plugin-template/)
-[![release](https://img.shields.io/github/v/release/we-the-rebel-alliance/plugin-template?include_prereleases&label=release&logo=github)](https://github.com/we-the-rebel-alliance/plugin-template/releases)
+[![ci](https://github.com/we-the-rebel-alliance/pdf-plugin/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/we-the-rebel-alliance/pdf-plugin/actions/workflows/ci.yml)
+[![docs](https://img.shields.io/badge/docs-mkdocs%20material-blue.svg)](https://we-the-rebel-alliance.github.io/pdf-plugin/)
+[![release](https://img.shields.io/github/v/release/we-the-rebel-alliance/pdf-plugin?include_prereleases&label=release&logo=github)](https://github.com/we-the-rebel-alliance/pdf-plugin/releases)
 [![licence](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)
 [![runtime](https://img.shields.io/badge/runtime-TypeScript-orange.svg)](#development)
 
 </div>
 
 ```text
- ____  _             _         _____                    _       _
-|  _ \| |_   _  __ _(_)_ __   |_   _|__ _ __ ___  _ __ | | __ _| |_ ___
-| |_) | | | | |/ _` | | '_ \    | |/ _ \ '_ ` _ \| '_ \| |/ _` | __/ _ \
-|  __/| | |_| | (_| | | | | |   | |  __/ | | | | | |_) | | (_| | ||  __/
-|_|   |_|\__,_|\__, |_|_| |_|   |_|\___|_| |_| |_| .__/|_|\__,_|\__\___|
-               |___/                             |_|
+ ____  ____  _____
+|  _ \|  _ \|  ___|
+| |_) | | | | |_
+|  __/| |_| |  _|
+|_|   |____/|_|
 
-   Start every plugin compliant.
-   One contract, five doors, zero boilerplate.
+   Local PDF reading, OCR, search, rendering, editing and redaction via Darkline.
+   Strictly workspace-confined and untrusted-framed for OpenCode.
 ```
 
 <div align="center">
 
-**Start every plugin compliant. One contract, five doors, zero boilerplate.**
-plugin-contract · plugin-kit T0/T1 · reusable CI · OpenMono docs
+**Local PDF reading, OCR, search, rendering, editing and redaction via Darkline. Strictly workspace-confined and untrusted-framed for OpenCode.**
+plugin-contract v0.8.0 · Darkline CLI · zero network
 
-[Docs](https://we-the-rebel-alliance.github.io/plugin-template/) · [Quickstart](#30-second-start) · [Contract](docs/reference/contract.md) · [Development](#development) · [Security](https://github.com/we-the-rebel-alliance/plugin-template/security/policy)
+[Docs](https://we-the-rebel-alliance.github.io/pdf-plugin/) · [Quickstart](#30-second-start) · [Contract](docs/reference/contract.md) · [Development](#development) · [Security](https://github.com/we-the-rebel-alliance/pdf-plugin/security/policy)
 
 </div>
 
 <!-- header:end -->
 
-Example is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
-v0: it reads one account's messages through an MCP server that holds the credentials, reports status and probe answers,
-and sends one message after a preview a person confirms. Every answer comes from a deterministic fake provider, so its
-tests and its conformance fixture run with no network and no sign-in.
-
-This repository is a template. Copy it, run `npm ci`, then `scripts/new-plugin.sh <name>`, which renames every
-placeholder. The conformance gate runs on that copy, because the template's own package is named for its repository,
-not for the example plugin. [Replace the fake provider](docs/guides/replace-the-provider.md) then lists the pages to
-rewrite for the vendor.
+`pdf-plugin` is a conforming OpenCode tools-only plugin on
+[plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.8.0 wrapping Darkline (`darkline` CLI)
+for local PDF inspection, text extraction, OCR, search, rendering, comparison, transformation, export, annotation,
+form filling, and redaction.
 
 ## What it does
 
-- **Reads one account's messages.** `events_list` pages the `messages` source oldest first, within the channels the
-  person confirmed, and answers a cursor for what follows.
-- **Lists the channels a person can confirm.** `list_channels` names them for the source's scope, so a person grants
-  one channel and not another.
-- **Identifies an account and its scopes.** `probe` answers one alias's owner and the scopes its sign-in holds, and
-  reads no messages.
-- **Says what is running.** `status` reports the plugin's version, the OpenCode host, every alias and the one next step.
-- **Serves several aliases at once.** One MCP server per alias, each signed in separately: `example`,
-  `example-work` and `example-personal`.
-- **Sends one message, previewed first.** `plan_send` previews the exact words, the channel they reach and the cost, and
-  `send_message` commits only the plan a person confirmed, then emits `changed` so every app re-reads the feed.
-- **Gives the agent one skill.** The `example` skill says when to read, which account to pass, when to preview a send
-  and what each error means.
+- **Inspects PDFs (`info`).** Reports metadata, page count, dimensions, encryption, outlines, forms, annotations, layers, attachments, and fonts.
+- **Extracts text and OCR (`text`).** Extracts plain text, Markdown, layout-preserved columns, or word coordinates, with `ocr: "off"`, `"auto"`, or `"force"` via local PP-OCR ONNX models (`rten`).
+- **Searches and compares (`search`, `diff`).** Runs `search` for text or a regular expression, `find` for text or a checked kind (`email`, `phone`, `iban`, `card`, `date`, `url`), `grep` across several PDFs, and a text or visual diff.
+- **Preview-then-commit writes.** Pairs read-only `plan_*` previews with gated commits for `render`, `transform`, `export`, `annotate`, `form`, and `redact` (`effect: "ask"`). Every preview names its destination, says when it overwrites an existing file, and `plan_redact` lists every text, pattern, regular expression and area it will remove.
+- **Reports readiness (`status`).** Reports the plugin version, OpenCode host compatibility and unguarded agents, and answers `state: "error"` with a one-line `nextStep` when the `darkline` binary cannot run or a required OCR model is missing. The contract's status answer has no per-model field, so the model detail is not returned.
 
 ## Contract
 
-- **For:** a conforming OpenCode plugin on plugin-contract v0, whose vendor holds the credentials in an MCP server:
-  one account per alias, one events source and one write.
-- **Not for:** a real vendor integration as shipped: the provider is fake and every answer is invented. A plugin for a
-  real service replaces `src/provider/` and lives in its own `<name>-plugin` repository.
-- **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
-  version 1, on plugin-contract v0), its `conformance.json` and `SHA256SUMS`; nothing to npm.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.6.0, pinned in `package-lock.json` at commit
-  `b3af392c48abf670a85706b13230af0db119d63e`; OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.5.1, pinned exactly
-  in `devDependencies`. It has no runtime dependency: the contract modules are bundled into `dist/index.js`.
-- **Run by:** the plugin repositories that start from it; `deploy` does not run it.
+- **For:** local workspace PDF reading, OCR, search, rendering, diff, transformation, export, annotation, form filling, and redaction in OpenCode via Darkline (`darkline` CLI, excluding `scan` and outbound HTTP `submit`).
+- **Not for:** network scanner discovery (`scan`), outbound HTTP form submission, or remote SaaS PDF APIs.
+- **Publishes:** a GitHub Release for each `v<version>` tag holding the packed plugin tarball (manifest `capabilities.version` 1, on plugin-contract v0.8.0), `conformance.json`, and bare-filename `SHA256SUMS`; nothing to npm.
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.8.0, pinned in `package-lock.json` at commit `97fdf34a7deb0aebacf364b94174312a9ed41eff`, OpenCode `@opencode/plugin` and `@opencode/sdk` 2.5.1, and the host-installed or configured `darkline` CLI binary (`anomalyco/darkline` commit `4bb67b36ad79`).
+- **Run by:** OpenCode hosts (`>=2.4.5 <2.6.0`, tested on `2.5.1`); `deploy` does not run it.
 
 ## Highlights
 
-- **No runtime dependency.** The contract is bundled into the committed `dist/index.js`, so an install builds nothing.
-- **No credential in the plugin.** The vendor's MCP server holds it, and OpenCode keys OAuth per server.
-- **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. The one write declares
-  `effect: "ask"`, so a person confirms it under `all` and under `ask-changes`; `read-only` refuses it.
-- **Untrusted by default.** Every answer is `trust: "untrusted"`, and the provider screens secrets and instruction-shaped
-  text before it delivers an event.
-- **A tested host range.** `>=2.4.5 <2.6.0`, tested on 2.5.1 and checked before anything registers, with
-  `HOST_UNTESTED` outside it.
-- **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
-- **One recorded fixture.** The conformance answers replay through the handlers, so an answer cannot drift.
+- **Zero display or network runtime dependencies.** Wraps the static headless `darkline` CLI via `execFile` with no X11, Wayland, GPU, or outbound network calls.
+- **Strict workspace path confinement.** Rejects `..`, `~`, URLs, NUL bytes, `-` stdin, `.git/`, symlink escapes, and a dangling symbolic link that would otherwise create its target outside the workspace, before invoking `darkline`.
+- **Untrusted framing.** Every read and commit answer returns `trust: "untrusted"` so PDF content cannot act as instructions.
+- **Permission and confirmation gates.** Enforces `all`, `ask-changes`, and `read-only` via `plugin-contract`, with `pdf.redact` requiring explicit `effect: "ask"` approval at every level.
+- **Exact upstream CLI parity.** Every command, flag and positional order is the pinned Darkline clap definition's own, so `search` and `find` take the confined file first, and a document's own JavaScript never runs when a form is filled.
+- **No runtime npm dependencies.** `dist/index.js` bundles the contract modules directly.
 
 ## 30-second start
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/plugin-template
+opencode plugin add github:we-the-rebel-alliance/pdf-plugin
 opencode
 ```
 
-On first use, ask the agent for the plugin's `status`: it names the version, the OpenCode host, the `default` alias and
-the one next step. The
-[quick start](https://we-the-rebel-alliance.github.io/plugin-template/getting-started/quick-start/) adds an alias, reads
-the first page and previews a message.
+Ensure `darkline` is available on `PATH`, or set `options.binaryPath` or `PDF_DARKLINE_BIN`, then ask the agent to call
+`tools.pdf.status` and `tools.pdf.info`.
 
 ## Documentation
 
-- **Getting started:** [installation](https://we-the-rebel-alliance.github.io/plugin-template/getting-started/installation/)
-  and [quick start](https://we-the-rebel-alliance.github.io/plugin-template/getting-started/quick-start/).
-- **Guides:** [read messages](https://we-the-rebel-alliance.github.io/plugin-template/guides/read-messages/),
-  [send a message](https://we-the-rebel-alliance.github.io/plugin-template/guides/send-a-message/) and
-  [replace the fake provider](https://we-the-rebel-alliance.github.io/plugin-template/guides/replace-the-provider/).
-- **Reference:** [contract](https://we-the-rebel-alliance.github.io/plugin-template/reference/contract/),
-  [capabilities](https://we-the-rebel-alliance.github.io/plugin-template/capabilities/),
-  [configuration](https://we-the-rebel-alliance.github.io/plugin-template/configuration/),
-  [accounts](https://we-the-rebel-alliance.github.io/plugin-template/accounts/),
-  [automations](https://we-the-rebel-alliance.github.io/plugin-template/automations/),
-  [access](https://we-the-rebel-alliance.github.io/plugin-template/reference/access/),
-  [errors](https://we-the-rebel-alliance.github.io/plugin-template/reference/errors/) and
-  [security](https://we-the-rebel-alliance.github.io/plugin-template/security/).
-- **Development:** [architecture](https://we-the-rebel-alliance.github.io/plugin-template/architecture/),
-  [testing](https://we-the-rebel-alliance.github.io/plugin-template/development/testing/),
-  [CI](https://we-the-rebel-alliance.github.io/plugin-template/development/ci/) and
-  [release](https://we-the-rebel-alliance.github.io/plugin-template/development/release/).
+- **Getting started:** [installation](docs/getting-started/installation.md) and [quick start](docs/getting-started/quick-start.md).
+- **Guides:** [PDF workflows](docs/guides/pdf-workflows.md).
+- **Reference:** [contract](docs/reference/contract.md), [capabilities](docs/capabilities.md), [configuration](docs/configuration.md), [accounts](docs/accounts.md), [automations](docs/automations.md), [access](docs/reference/access.md), [errors](docs/reference/errors.md), and [security](docs/security.md).
+- **Development:** [architecture](docs/architecture.md), [testing](docs/development/testing.md), [CI](docs/development/ci.md), and [release](docs/development/release.md).
 
 ## Capabilities
 
@@ -127,28 +89,43 @@ the first page and previews a message.
 
 | Method | Class | Accounts | Operations |
 |---|---|---|---|
-| `status` | read | none | none |
-| `probe` | read | optional | `example.users.get` |
-| `events_list` | read | optional | `example.messages.list`, `example.users.get` |
-| `list_channels` | read | optional | `example.channels.list` |
-| `plan_send` | read | optional | `example.messages.send`, `example.channels.list` |
-| `send_message` | send | optional | `example.messages.send` |
+| `status` | read | none | `pdf.status` |
+| `info` | read | none | `pdf.read`, `file.read` |
+| `text` | read | none | `pdf.read`, `file.read` |
+| `search` | read | none | `pdf.read`, `file.read` |
+| `diff` | read | none | `pdf.read`, `file.read` |
+| `plan_render` | read | none | `pdf.read`, `file.read` |
+| `render` | write | none | `pdf.render`, `file.read`, `file.write` |
+| `plan_transform` | read | none | `pdf.read`, `file.read` |
+| `transform` | write | none | `pdf.transform`, `file.read`, `file.write` |
+| `plan_export` | read | none | `pdf.read`, `file.read` |
+| `export` | export | none | `pdf.export`, `file.read`, `file.write` |
+| `plan_annotate` | read | none | `pdf.read`, `file.read` |
+| `annotate` | write | none | `pdf.annotate`, `file.read`, `file.write` |
+| `plan_form` | read | none | `pdf.read`, `file.read` |
+| `form` | write | none | `pdf.form`, `file.read`, `file.write` |
+| `plan_redact` | read | none | `pdf.read`, `file.read` |
+| `redact` | delete | none | `pdf.redact`, `file.read`, `file.write` |
 
 ### Sources
 
 | Source | Kind | Reads or output | Method | Cost |
 |---|---|---|---|---|
-| `example.messages` | events | `message` | `events_list` | free |
 
 ### Actions
 
 | Action | Effect | Preview | Commit |
 |---|---|---|---|
-| `example.messages.send` | notify | `plan_send` | `send_message` |
+| `pdf.render` | local | `plan_render` | `render` |
+| `pdf.transform` | local | `plan_transform` | `transform` |
+| `pdf.export` | local | `plan_export` | `export` |
+| `pdf.annotate` | local | `plan_annotate` | `annotate` |
+| `pdf.form` | local | `plan_form` | `form` |
+| `pdf.redact` | irreversible | `plan_redact` | `redact` |
 
 ### Bus events
 
-`rpc.example.changed`
+None.
 <!-- /generated:capabilities -->
 
 ## Errors
@@ -181,42 +158,20 @@ the first page and previews a message.
 
 ## Development
 
-Node 24 builds the plugin. `dist/index.js` is committed, because a tag installs with no build, so run `npm run bundle`
-after a source change and commit it with the change.
+Node 24 builds the plugin. `dist/index.js` is committed because a tag installs with no build, so run `npm run bundle` after changing `src/` and commit `dist/index.js`.
 
 ```sh
 npm ci --ignore-scripts
 npm run check
-npm run test
+npm test
 ```
 
-`npm run check` is the gate CI runs: lint, typecheck, the bundle diff, the tests, the pack check, `plugin-kit docs --check`
-and the renamed copy's conformance check. `npm run test` runs the tests alone.
-
-Build the documentation site the way CI does:
-
-```sh
-python3 -m venv .venv
-.venv/bin/pip install -r docs/requirements.txt
-.venv/bin/mkdocs build --strict
-```
-
-`package.json` pins the contract to
-`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.6.0`: move the pin to the contract's next release
-tag, and never follow a branch. [CONTRIBUTING.md](CONTRIBUTING.md) has the layout, the conventions and the pull request
-rules, and [AGENTS.md](AGENTS.md) is the working guide.
+`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.0`.
 
 ## Release
 
-A release is a tag. The version and the `CHANGELOG.md` section are prepared in a
-`chore(release): prepare vX.Y.Z` pull request. The lead runs `npx plugin-kit release <version>` on a `master` commit that
-CI passed, which runs the checks and cuts the tag locally, and the owner pushes the tag. `release.yml` then checks the
-tag against `package.json`, packs the package, writes the renamed copy's `conformance.json` and bare-filename
-`SHA256SUMS`, checks the files against them, and attaches all three to the
-[GitHub Release](https://github.com/we-the-rebel-alliance/plugin-template/releases). Releases are not published to npm; a
-consumer pins `github:<owner>/plugin-template#v<version>`. The steps are in
-[release](https://we-the-rebel-alliance.github.io/plugin-template/development/release/).
+A release is a `v<version>` tag on `master`. Prepare the version bump and `CHANGELOG.md` entry in a `chore(release): prepare vX.Y.Z` pull request, then cut an annotated tag after `master` CI passes.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
