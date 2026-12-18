@@ -1,8 +1,8 @@
-site_name: plugin-template
-site_description: "A conforming OpenCode plugin skeleton: an MCP account mechanism, one events source and a fake provider"
-site_url: https://we-the-rebel-alliance.github.io/plugin-template/
-repo_url: https://github.com/we-the-rebel-alliance/plugin-template
-repo_name: plugin-template
+site_name: pdf-plugin
+site_description: "OpenCode PDF plugin wrapping Darkline: local inspect, text, OCR, search, render, diff, transform, export, annotate, form and redact."
+site_url: https://we-the-rebel-alliance.github.io/pdf-plugin/
+repo_url: https://github.com/we-the-rebel-alliance/pdf-plugin
+repo_name: pdf-plugin
 edit_uri: edit/master/docs/
 strict: true
 
@@ -39,7 +39,6 @@ theme:
     - toc.follow
   icon:
     repo: fontawesome/brands/github
-  # The theme's own loader asks Google Fonts for its faces; the site reads its own from `docs/fonts/` instead.
   font: false
 
 plugins:
@@ -85,7 +84,7 @@ markdown_extensions:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/we-the-rebel-alliance/plugin-template
+      link: https://github.com/we-the-rebel-alliance/pdf-plugin
   generator: false
 
 extra_css:
@@ -101,9 +100,7 @@ nav:
       - Installation: getting-started/installation.md
       - Quick start: getting-started/quick-start.md
   - Guides:
-      - Read messages: guides/read-messages.md
-      - Send a message: guides/send-a-message.md
-      - Replace the fake provider: guides/replace-the-provider.md
+      - PDF workflows: guides/pdf-workflows.md
   - Reference:
       - Contract: reference/contract.md
       - Capabilities: capabilities.md

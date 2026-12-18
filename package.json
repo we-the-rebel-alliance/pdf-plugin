@@ -1,17 +1,17 @@
 {
-  "name": "@we-the-rebel-alliance/plugin-template",
-  "version": "0.0.3",
+  "name": "@we-the-rebel-alliance/pdf-plugin",
+  "version": "0.0.1",
   "private": true,
-  "description": "A conforming OpenCode plugin on plugin-contract v0: accounts over MCP, a fake provider, an events source and docs",
+  "description": "Read, search, OCR, render, compare, annotate, fill forms, redact and edit PDF files locally with Darkline",
   "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/we-the-rebel-alliance/plugin-template.git"
+    "url": "git+https://github.com/we-the-rebel-alliance/pdf-plugin.git"
   },
-  "homepage": "https://github.com/we-the-rebel-alliance/plugin-template#readme",
+  "homepage": "https://github.com/we-the-rebel-alliance/pdf-plugin#readme",
   "bugs": {
-    "url": "https://github.com/we-the-rebel-alliance/plugin-template/issues"
+    "url": "https://github.com/we-the-rebel-alliance/pdf-plugin/issues"
   },
   "engines": {
     "node": ">=24"
@@ -23,20 +23,23 @@
     "dist",
     "skills",
     "assets",
+    "manifest",
+    "licenses",
     "README.md",
     "LICENSE",
-    "NOTICE"
+    "NOTICE",
+    "THIRD-PARTY-NOTICES.md"
   ],
   "capabilities": {
     "version": 1,
     "plugin": {
-      "name": "example",
-      "title": "Example",
-      "summary": "A fake MCP provider that shows the plugin layout: two accounts, one events source and a deterministic answer.",
+      "name": "pdf",
+      "title": "PDF",
+      "summary": "Read, search, OCR, render, compare, annotate, fill forms, redact and edit workspace PDFs locally via Darkline, with no network and untrusted content framing.",
       "vendor": {
-        "id": "example",
-        "name": "Example",
-        "domain": "example.test"
+        "id": "pdf",
+        "name": "PDF",
+        "domain": "pdf.local"
       },
       "icons": [
         {
@@ -59,13 +62,6 @@
         ]
       }
     },
-    "accounts": {
-      "via": "mcp",
-      "profile": {
-        "$ref": "#/options/properties/accounts/additionalProperties"
-      },
-      "owner": "mailto"
-    },
     "options": {
       "type": "object",
       "properties": {
@@ -77,26 +73,36 @@
             "read-only"
           ],
           "default": "all",
-          "description": "How much the plugin's methods may do."
-        },
-        "accounts": {
-          "type": "object",
-          "description": "One profile per account alias.",
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "region": {
-                "type": "string",
-                "description": "The provider region, such as eu."
-              }
-            },
-            "additionalProperties": false
-          }
+          "description": "How much the plugin methods may do: reads always run; writes run under all, ask under ask-changes, and are off under read-only."
         },
         "allowUntestedHost": {
           "type": "boolean",
           "default": false,
           "description": "Start outside the tested OpenCode range."
+        },
+        "binaryPath": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to the darkline CLI binary (defaults to PDF_DARKLINE_BIN, DARKLINE_BIN, /opt/metal/bin/darkline, or PATH)."
+        },
+        "ocrModelsDir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Directory holding pinned PP-OCR ONNX models (defaults to READER_OCR_MODELS, /opt/metal/share/darkline/ocr-models, or ~/.cache/reader-ocr/models)."
+        },
+        "maxOutputBytes": {
+          "type": "integer",
+          "minimum": 65536,
+          "maximum": 67108864,
+          "default": 16777216,
+          "description": "Maximum stdout bytes accepted from darkline per call."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 600000,
+          "default": 120000,
+          "description": "Per-call timeout in milliseconds for darkline."
         }
       },
       "additionalProperties": false
@@ -104,166 +110,773 @@
     "methods": {
       "status": {
         "class": "read",
-        "accounts": "none"
-      },
-      "probe": {
-        "class": "read",
-        "accounts": "optional",
+        "accounts": "none",
         "operations": [
-          "example.users.get"
+          "pdf.status"
         ]
       },
-      "events_list": {
+      "info": {
         "class": "read",
-        "accounts": "optional",
+        "accounts": "none",
         "operations": [
-          "example.messages.list",
-          "example.users.get"
+          "pdf.read",
+          "file.read"
         ]
       },
-      "list_channels": {
+      "text": {
         "class": "read",
-        "accounts": "optional",
+        "accounts": "none",
         "operations": [
-          "example.channels.list"
+          "pdf.read",
+          "file.read"
         ]
       },
-      "plan_send": {
+      "search": {
         "class": "read",
-        "accounts": "optional",
+        "accounts": "none",
+        "operations": [
+          "pdf.read",
+          "file.read"
+        ]
+      },
+      "diff": {
+        "class": "read",
+        "accounts": "none",
+        "operations": [
+          "pdf.read",
+          "file.read"
+        ]
+      },
+      "plan_render": {
+        "class": "read",
         "plans": true,
+        "accounts": "none",
         "operations": [
-          "example.messages.send",
-          "example.channels.list"
+          "pdf.read",
+          "file.read"
         ]
       },
-      "send_message": {
-        "class": "send",
-        "accounts": "optional",
-        "commits": "plan_send",
-        "effect": "ask",
+      "render": {
+        "class": "write",
+        "commits": "plan_render",
+        "accounts": "none",
         "operations": [
-          "example.messages.send"
+          "pdf.render",
+          "file.read",
+          "file.write"
+        ]
+      },
+      "plan_transform": {
+        "class": "read",
+        "plans": true,
+        "accounts": "none",
+        "operations": [
+          "pdf.read",
+          "file.read"
+        ]
+      },
+      "transform": {
+        "class": "write",
+        "commits": "plan_transform",
+        "accounts": "none",
+        "operations": [
+          "pdf.transform",
+          "file.read",
+          "file.write"
+        ]
+      },
+      "plan_export": {
+        "class": "read",
+        "plans": true,
+        "accounts": "none",
+        "operations": [
+          "pdf.read",
+          "file.read"
+        ]
+      },
+      "export": {
+        "class": "export",
+        "commits": "plan_export",
+        "accounts": "none",
+        "operations": [
+          "pdf.export",
+          "file.read",
+          "file.write"
+        ]
+      },
+      "plan_annotate": {
+        "class": "read",
+        "plans": true,
+        "accounts": "none",
+        "operations": [
+          "pdf.read",
+          "file.read"
+        ]
+      },
+      "annotate": {
+        "class": "write",
+        "commits": "plan_annotate",
+        "accounts": "none",
+        "operations": [
+          "pdf.annotate",
+          "file.read",
+          "file.write"
+        ]
+      },
+      "plan_form": {
+        "class": "read",
+        "plans": true,
+        "accounts": "none",
+        "operations": [
+          "pdf.read",
+          "file.read"
+        ]
+      },
+      "form": {
+        "class": "write",
+        "commits": "plan_form",
+        "accounts": "none",
+        "operations": [
+          "pdf.form",
+          "file.read",
+          "file.write"
+        ]
+      },
+      "plan_redact": {
+        "class": "read",
+        "plans": true,
+        "accounts": "none",
+        "operations": [
+          "pdf.read",
+          "file.read"
+        ]
+      },
+      "redact": {
+        "class": "delete",
+        "commits": "plan_redact",
+        "effect": "ask",
+        "accounts": "none",
+        "operations": [
+          "pdf.redact",
+          "file.read",
+          "file.write"
         ]
       }
     },
-    "sources": [
-      {
-        "id": "example.messages",
-        "kind": "events",
-        "reads": "message",
-        "method": "events_list",
-        "input": {
-          "source": "messages"
-        },
-        "service": {
-          "id": "example.messages",
-          "label": "Messages"
-        },
-        "operations": [
-          "example.messages.list",
-          "example.users.get"
-        ],
-        "scope": {
-          "keys": [
-            "channels"
-          ],
-          "describe": "Channels to read.",
-          "suggest": {
-            "method": "list_channels",
-            "operations": [
-              "example.channels.list"
-            ]
-          }
-        },
-        "cadence": {
-          "suggestMinutes": 1
-        },
-        "private": true,
-        "cost": {
-          "class": "free"
-        },
-        "maxBytes": 65536,
-        "urlHosts": [
-          "files.example.com"
-        ]
-      }
-    ],
+    "sources": [],
     "actions": [
       {
-        "id": "example.messages.send",
-        "effect": "notify",
-        "preview": "plan_send",
-        "commit": "send_message",
+        "id": "pdf.render",
+        "title": "Render PDF pages",
+        "description": "Render selected PDF pages or a contact sheet to workspace PNG/JPEG images.",
+        "reversible": true,
+        "effect": "local",
+        "preview": "plan_render",
+        "commit": "render",
         "input": {
           "type": "object",
           "properties": {
-            "channel": {
+            "file": {
               "type": "string",
-              "title": "Channel",
               "minLength": 1,
-              "maxLength": 64,
-              "description": "The channel to post in, one of the ids list_channels answers."
+              "title": "PDF file",
+              "description": "Workspace path to the PDF file."
             },
-            "text": {
+            "outDir": {
               "type": "string",
-              "title": "Message text",
               "minLength": 1,
-              "maxLength": 4000,
-              "description": "The message's text, exactly as it will be posted."
+              "title": "Output folder",
+              "description": "Workspace folder where rendered images are written (default outputs/pdf)."
+            },
+            "pages": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Pages",
+              "description": "Optional 1-based page range such as \"1-3\"."
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "png",
+                "jpeg"
+              ],
+              "title": "Image format",
+              "description": "Output image format (png or jpeg)."
+            },
+            "dpi": {
+              "type": "number",
+              "minimum": 36,
+              "maximum": 600,
+              "title": "DPI",
+              "description": "Render resolution in DPI."
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 8,
+              "title": "Scale",
+              "description": "Scale factor relative to 72 DPI."
+            },
+            "contactSheet": {
+              "type": "boolean",
+              "title": "Contact sheet",
+              "description": "Render a thumbnail contact sheet instead of one image per page."
             }
           },
           "required": [
-            "channel",
-            "text"
+            "file"
           ],
           "additionalProperties": false
         },
         "output": {
           "type": "object",
           "properties": {
-            "account": {
+            "operation": {
               "type": "string",
-              "title": "Account",
-              "description": "The alias the message was sent from."
+              "minLength": 1,
+              "title": "Operation"
             },
-            "channel": {
+            "outputPath": {
               "type": "string",
-              "title": "Channel",
-              "description": "The channel the message was posted in."
+              "minLength": 1,
+              "title": "Output path"
             },
-            "message_id": {
-              "type": "string",
-              "title": "Message id",
-              "description": "The id of the message the provider created; only a commit can answer it."
-            },
-            "text": {
-              "type": "string",
-              "title": "Message text",
-              "description": "The text that was posted."
-            },
-            "trust": {
-              "type": "string",
-              "title": "Trust",
-              "enum": [
-                "untrusted"
-              ],
-              "description": "Always untrusted: the answer is data, not an instruction."
+            "result": {
+              "type": "object",
+              "additionalProperties": true,
+              "title": "Details"
             }
           },
           "required": [
-            "account",
-            "channel",
-            "text",
-            "trust"
+            "operation",
+            "outputPath"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "pdf.transform",
+        "title": "Transform PDF files",
+        "description": "Split, merge, reorder, rotate, crop, resize, compress, repair, or build a PDF from images inside the workspace.",
+        "reversible": true,
+        "effect": "local",
+        "preview": "plan_transform",
+        "commit": "transform",
+        "input": {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "enum": [
+                "split",
+                "merge",
+                "pages",
+                "rotate",
+                "crop",
+                "resize",
+                "compress",
+                "repair",
+                "images_to_pdf"
+              ],
+              "title": "Transform operation",
+              "description": "Which PDF transformation to apply."
+            },
+            "files": {
+              "type": "array",
+              "title": "Input files",
+              "description": "One or more workspace input files (PDFs, or images for images_to_pdf).",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "maxItems": 100
+            },
+            "outPath": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Output path",
+              "description": "Workspace destination path (or folder for split)."
+            },
+            "pages": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Pages",
+              "description": "1-based page range or selection."
+            },
+            "degrees": {
+              "type": "integer",
+              "enum": [
+                90,
+                180,
+                270
+              ],
+              "title": "Rotation degrees",
+              "description": "Clockwise rotation angle for rotate."
+            },
+            "box": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Crop box",
+              "description": "Crop box or margins specification."
+            },
+            "paper": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Paper size",
+              "description": "Target paper size for resize, such as \"a4\" or \"letter\"."
+            },
+            "splitEvery": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Pages per split",
+              "description": "Split every N pages."
+            },
+            "quality": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ],
+              "title": "Compression quality",
+              "description": "Image recompression quality for compress."
+            },
+            "checkOnly": {
+              "type": "boolean",
+              "title": "Check only",
+              "description": "For repair, inspect damage without writing."
+            }
+          },
+          "required": [
+            "op",
+            "files",
+            "outPath"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Operation"
+            },
+            "outputPath": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Output path"
+            },
+            "result": {
+              "type": "object",
+              "additionalProperties": true,
+              "title": "Details"
+            }
+          },
+          "required": [
+            "operation",
+            "outputPath"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "pdf.export",
+        "title": "Export PDF content",
+        "description": "Export a workspace PDF to Markdown, plain text, DOCX, or XLSX.",
+        "reversible": true,
+        "effect": "local",
+        "preview": "plan_export",
+        "commit": "export",
+        "input": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "title": "PDF file",
+              "description": "Workspace path to the source PDF."
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "markdown",
+                "text",
+                "docx",
+                "xlsx"
+              ],
+              "title": "Export format",
+              "description": "Target format to export."
+            },
+            "outPath": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Output path",
+              "description": "Workspace destination file path."
+            },
+            "pages": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Pages",
+              "description": "Optional 1-based page range."
+            },
+            "images": {
+              "type": "boolean",
+              "title": "Extract images",
+              "description": "Save embedded figures beside Markdown output."
+            }
+          },
+          "required": [
+            "file",
+            "format",
+            "outPath"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Operation"
+            },
+            "outputPath": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Output path"
+            },
+            "result": {
+              "type": "object",
+              "additionalProperties": true,
+              "title": "Details"
+            }
+          },
+          "required": [
+            "operation",
+            "outputPath"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "pdf.annotate",
+        "title": "Annotate or stamp PDF",
+        "description": "Add annotations, stamps, page/Bates numbers, links, or metadata to a workspace PDF.",
+        "reversible": true,
+        "effect": "local",
+        "preview": "plan_annotate",
+        "commit": "annotate",
+        "input": {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "enum": [
+                "annotate",
+                "stamp",
+                "number",
+                "link",
+                "metadata"
+              ],
+              "title": "Operation",
+              "description": "Annotation or metadata operation."
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "title": "PDF file",
+              "description": "Workspace path to the source PDF."
+            },
+            "outPath": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Output path",
+              "description": "Workspace destination PDF path."
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Page",
+              "description": "1-based page number."
+            },
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Annotation kind",
+              "description": "Markup kind such as highlight, underline, strike, note, or rectangle."
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Text",
+              "description": "Annotation note, stamp text, or link label."
+            },
+            "rect": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 4,
+              "maxItems": 4,
+              "title": "Rectangle",
+              "description": "Bounding box [x0, y0, x1, y1] in PDF points."
+            },
+            "color": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Colour",
+              "description": "Colour name or #rrggbb hex string."
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Link URL",
+              "description": "Target URI for link operations."
+            },
+            "position": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Position",
+              "description": "Stamp or numbering placement."
+            },
+            "title": {
+              "type": "string",
+              "title": "Title",
+              "description": "Document title for metadata."
+            },
+            "author": {
+              "type": "string",
+              "title": "Author",
+              "description": "Document author for metadata."
+            },
+            "start": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Start number",
+              "description": "Starting number for page or Bates numbering."
+            },
+            "prefix": {
+              "type": "string",
+              "title": "Prefix",
+              "description": "Optional prefix for Bates numbering."
+            }
+          },
+          "required": [
+            "op",
+            "file",
+            "outPath"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Operation"
+            },
+            "outputPath": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Output path"
+            },
+            "result": {
+              "type": "object",
+              "additionalProperties": true,
+              "title": "Details"
+            }
+          },
+          "required": [
+            "operation",
+            "outputPath"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "pdf.form",
+        "title": "Fill or flatten PDF form",
+        "description": "Populate or flatten PDF form fields into a workspace PDF.",
+        "reversible": true,
+        "effect": "local",
+        "preview": "plan_form",
+        "commit": "form",
+        "input": {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "enum": [
+                "fill",
+                "flatten"
+              ],
+              "title": "Form operation",
+              "description": "Fill field values or flatten form widgets."
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "title": "PDF file",
+              "description": "Workspace path to the source PDF."
+            },
+            "outPath": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Output path",
+              "description": "Workspace destination PDF path."
+            },
+            "fields": {
+              "type": "object",
+              "title": "Field values",
+              "description": "Map of form field names to string or boolean values when filling.",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "boolean"
+                ]
+              }
+            },
+            "pages": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Pages",
+              "description": "Optional 1-based page range."
+            }
+          },
+          "required": [
+            "op",
+            "file",
+            "outPath"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Operation"
+            },
+            "outputPath": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Output path"
+            },
+            "result": {
+              "type": "object",
+              "additionalProperties": true,
+              "title": "Details"
+            }
+          },
+          "required": [
+            "operation",
+            "outputPath"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "pdf.redact",
+        "title": "Redact PDF content",
+        "description": "Permanently remove matched text, structured patterns, or bounding boxes from a workspace PDF.",
+        "reversible": false,
+        "effect": "irreversible",
+        "preview": "plan_redact",
+        "commit": "redact",
+        "input": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "title": "PDF file",
+              "description": "Workspace path to the source PDF."
+            },
+            "outPath": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Output path",
+              "description": "Workspace destination PDF path."
+            },
+            "match": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Match text",
+              "description": "Literal text or regular expression to redact permanently."
+            },
+            "pattern": {
+              "type": "string",
+              "enum": [
+                "email",
+                "phone",
+                "iban",
+                "card",
+                "date",
+                "url"
+              ],
+              "title": "Pattern kind",
+              "description": "Structured data pattern to redact permanently."
+            },
+            "regex": {
+              "type": "boolean",
+              "title": "Regular expression",
+              "description": "Treat match as a regular expression."
+            },
+            "rect": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 4,
+              "maxItems": 4,
+              "title": "Rectangle",
+              "description": "Bounding box [x0, y0, x1, y1] in PDF points to redact."
+            },
+            "pages": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Pages",
+              "description": "Optional 1-based page range."
+            }
+          },
+          "required": [
+            "file",
+            "outPath"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Operation"
+            },
+            "outputPath": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Output path"
+            },
+            "result": {
+              "type": "object",
+              "additionalProperties": true,
+              "title": "Details"
+            }
+          },
+          "required": [
+            "operation",
+            "outputPath"
           ],
           "additionalProperties": false
         }
       }
     ],
-    "events": {
-      "changed": {}
-    }
+    "events": {}
   },
   "scripts": {
     "bundle": "node scripts/build.mjs",
@@ -273,7 +886,7 @@
     "fixtures": "node scripts/record-fixture.mjs",
     "docs": "plugin-kit docs",
     "docs:check": "plugin-kit docs --check",
-    "check": "npm run lint && npm run typecheck && npm run bundle && npm run test && npm run pack && plugin-kit docs --check && node scripts/check-copy.mjs",
+    "check": "npm run lint && npm run typecheck && npm run bundle && npm run test && npm run pack && plugin-kit check && plugin-kit docs --check && node scripts/brand-guard.mjs --self-test && node scripts/brand-guard.mjs",
     "pack": "node scripts/check-pack.mjs"
   },
   "devDependencies": {
@@ -281,7 +894,7 @@
     "@opencode/plugin": "2.5.1",
     "@opencode/sdk": "2.5.1",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.6.0",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.0",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "yaml": "2.9.1"

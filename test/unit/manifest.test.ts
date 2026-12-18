@@ -1,43 +1,44 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
-import { accountName, accountsOf } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { checkManifest, manifestHash } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { methodEntries } from "@we-the-rebel-alliance/plugin-contract/register"
-import { handlersFor } from "../../src/handlers/index.ts"
 import { manifest, packageName, version } from "../../src/manifest.ts"
-import { runtimeFor } from "../support/handlers.ts"
+import { createTempWorkspace, runtimeFor } from "../support/handlers.ts"
 
 test("the package is named for its repository, and the manifest keeps the plugin id", () => {
-  assert.equal(manifest.plugin.name, "example")
-  assert.equal(packageName, "@we-the-rebel-alliance/plugin-template")
+  assert.equal(manifest.plugin.name, "pdf")
+  assert.equal(packageName, "@we-the-rebel-alliance/pdf-plugin")
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }
   assert.equal(version, pkg.version)
   assert.equal(checkManifest(manifest).ok, true)
   assert.match(manifestHash(manifest), /^sha256:[0-9a-f]{64}$/)
+  assert.equal(manifest.accounts, undefined)
 })
 
-test("two aliases resolve to the names OpenCode signs in to", () => {
-  const plan = accountsOf(manifest, { accounts: { work: {}, personal: {} } })
-  assert.equal(plan.ok, true)
-  if (!plan.ok) return
-  assert.deepEqual(plan.value.accounts.map((account) => account.alias), ["work", "personal"])
-  assert.equal(accountName(manifest.plugin.name, "work"), "example-work")
-  assert.equal(accountName(manifest.plugin.name, "personal"), "example-personal")
+test("the manifest and the handler table declare the same 17 methods and exclude scan", () => {
+  const ws = createTempWorkspace()
+  try {
+    const { handlers } = runtimeFor(ws.workspace)
+    const entries = methodEntries(manifest, handlers)
+    assert.deepEqual(entries.map((entry) => entry.name).sort(), Object.keys(manifest.methods).sort())
+    assert.equal(entries.length, 17)
+    assert.equal(Object.hasOwn(manifest.methods, "scan"), false)
+    for (const entry of entries) {
+      assert.equal(entry.item.accounts, "none")
+    }
+    assert.equal(manifest.methods.redact?.effect, "ask")
+    assert.equal(manifest.methods.redact?.class, "delete")
+  } finally {
+    ws.cleanup()
+  }
 })
 
-test("the manifest and the handler table declare the same methods", () => {
-  const runtime = runtimeFor()
-  const entries = methodEntries(manifest, handlersFor(runtime))
-  assert.deepEqual(entries.map((entry) => entry.name).sort(), Object.keys(manifest.methods).sort())
-  const events = entries.find((entry) => entry.name === "events_list")
-  assert.ok(events !== undefined)
-  assert.equal(events.item.class, "read")
-  assert.deepEqual(events.item.operations, ["example.messages.list", "example.users.get"])
-})
-
-test("every action is a declared preview and commit, and every input property carries a title", () => {
-  assert.ok(manifest.actions.length > 0, "the template declares no action")
+test("every action is a declared preview and commit, every input property has a title, and output is inner schema", () => {
+  assert.deepEqual(
+    manifest.actions.map((a) => a.id),
+    ["pdf.render", "pdf.transform", "pdf.export", "pdf.annotate", "pdf.form", "pdf.redact"],
+  )
   for (const action of manifest.actions) {
     const preview = manifest.methods[action.preview]
     const commit = manifest.methods[action.commit]
@@ -50,5 +51,10 @@ test("every action is a declared preview and commit, and every input property ca
       assert.equal(typeof schema.title, "string", `${action.id}'s input property ${name} carries no title`)
       assert.ok(String(schema.title).length > 0)
     }
+    const outProps = (action.output as { readonly properties?: Record<string, unknown> }).properties ?? {}
+    assert.equal("trust" in outProps, false, `${action.id} output must be inner schema without trust`)
   }
+  const redact = manifest.actions.find((a) => a.id === "pdf.redact")
+  assert.equal(redact?.reversible, false)
+  assert.equal(redact?.effect, "irreversible")
 })

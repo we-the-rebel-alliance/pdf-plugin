@@ -1,157 +1,118 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
 import { test } from "node:test"
-import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
-import { findSource } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import { acceptAnswer } from "@we-the-rebel-alliance/plugin-contract/read"
-import { manifest, sourceId } from "../../src/manifest.ts"
-import { SEND_OUTPUT } from "../../src/handlers/send.ts"
-import { recordingBus, run, runtimeFor } from "../support/handlers.ts"
+import { RegisterError } from "@we-the-rebel-alliance/plugin-contract/register"
+import { readOptions } from "../../src/options.ts"
+import { createDarklineProvider } from "../../src/provider/darkline.ts"
+import { DarklineRunner } from "../../src/provider/runner.ts"
+import { createTempWorkspace, run, runtimeFor, writeFakeDarklineScript } from "../support/handlers.ts"
 
-const runtime = runtimeFor()
+test("status reports ready when darkline is available and error when missing", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const ready = runtimeFor(ws.workspace)
+    const ok = (await run(ready.handlers, "status", {})) as { state: string; accounts: unknown[]; nextStep: string | null }
+    assert.equal(ok.state, "ready")
+    assert.deepEqual(ok.accounts, [])
+    assert.equal(ok.nextStep, null)
 
-function codeOf(action: () => Promise<unknown>): Promise<string | undefined> {
-  return action().then(
-    () => undefined,
-    (error: unknown) => (error instanceof SourceError ? error.code : undefined),
-  )
-}
-
-function answerOf(value: unknown): Record<string, unknown> {
-  assert.ok(typeof value === "object" && value !== null)
-  return value as Record<string, unknown>
-}
-
-test("status names the plugin, its host, both accounts and no unguarded agent", async () => {
-  const answer = answerOf(await run(runtime, "status", {}))
-  assert.equal(answer.name, "example")
-  const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }
-  assert.equal(answer.version, pkg.version)
-  assert.equal(answer.state, "ready")
-  assert.equal(answer.nextStep, null)
-  assert.deepEqual(answer.host, { version: "2.5.1", range: ">=2.4.5 <2.6.0", tested: ["2.5.1"] })
-  const accounts = answer.accounts as Record<string, unknown>[]
-  assert.deepEqual(accounts.map((account) => account.alias), ["work", "personal"])
-  assert.ok(accounts.every((account) => account.state === "ready" && typeof account.owner === "object"))
-  assert.deepEqual(answer.unguardedAgents, [])
+    const missing = runtimeFor(ws.workspace, {
+      available: false,
+      ocrModelsAvailable: false,
+      problem: "darkline CLI binary was not found.",
+    })
+    const err = (await run(missing.handlers, "status", {})) as { state: string; nextStep: string | null }
+    assert.equal(err.state, "error")
+    assert.match(err.nextStep ?? "", /darkline/)
+  } finally {
+    ws.cleanup()
+  }
 })
 
-test("status names an agent that no longer holds the generated rules", async () => {
-  const answer = answerOf(await run(runtime, "status", {}, "work", { ok: true, agents: ["build"] }))
-  assert.deepEqual(answer.unguardedAgents, ["build"])
+test("read handlers return untrusted data and enforce workspace path confinement", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const { handlers } = runtimeFor(ws.workspace)
+
+    const info = (await run(handlers, "info", { file: "sample.pdf", sections: ["info", "outline"] })) as Record<string, unknown>
+    assert.equal(info.trust, "untrusted")
+    assert.equal(info.file, "sample.pdf")
+
+    const text = (await run(handlers, "text", { file: "sample.pdf", format: "markdown", ocr: "auto" })) as Record<string, unknown>
+    assert.equal(text.trust, "untrusted")
+
+    const search = (await run(handlers, "search", { mode: "find", files: ["sample.pdf"], pattern: "email" })) as Record<string, unknown>
+    assert.equal(search.trust, "untrusted")
+
+    const diff = (await run(handlers, "diff", { left: "sample.pdf", right: "other.pdf", textOnly: true })) as Record<string, unknown>
+    assert.equal(diff.trust, "untrusted")
+
+    await assert.rejects(
+      () => run(handlers, "info", { file: "../outside.pdf" }),
+      (err: unknown) => err instanceof RegisterError && /INPUT_INVALID:/.test(err.message),
+    )
+  } finally {
+    ws.cleanup()
+  }
 })
 
-test("status reports a failed agent list as a problem and no agent", async () => {
-  const answer = answerOf(await run(runtime, "status", {}, "work", { ok: false, error: "the agent list could not be read" }))
-  assert.equal(answer.state, "error")
-  assert.equal(answer.nextStep, "the agent list could not be read")
-  assert.deepEqual(answer.unguardedAgents, [])
+test("every action previews without writing, commits with its plan, and rejects mismatched plans", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const { handlers, calls } = runtimeFor(ws.workspace)
+
+    const cases: Array<{
+      readonly plan: string
+      readonly commit: string
+      readonly input: Record<string, unknown>
+      readonly expectedOp: string
+      readonly expectedPath: string
+    }> = [
+      { plan: "plan_render", commit: "render", input: { file: "sample.pdf", pages: "1" }, expectedOp: "render", expectedPath: "outputs/pdf" },
+      { plan: "plan_transform", commit: "transform", input: { op: "merge", files: ["sample.pdf", "other.pdf"], outPath: "outputs/merged.pdf" }, expectedOp: "merge", expectedPath: "outputs/merged.pdf" },
+      { plan: "plan_export", commit: "export", input: { file: "sample.pdf", format: "markdown", outPath: "outputs/sample.md" }, expectedOp: "export:markdown", expectedPath: "outputs/sample.md" },
+      { plan: "plan_annotate", commit: "annotate", input: { op: "stamp", file: "sample.pdf", outPath: "outputs/stamped.pdf", text: "CONFIDENTIAL" }, expectedOp: "stamp", expectedPath: "outputs/stamped.pdf" },
+      { plan: "plan_form", commit: "form", input: { op: "fill", file: "sample.pdf", outPath: "outputs/filled.pdf", fields: { name: "Ada" } }, expectedOp: "form:fill", expectedPath: "outputs/filled.pdf" },
+      { plan: "plan_redact", commit: "redact", input: { file: "sample.pdf", outPath: "outputs/redacted.pdf", pattern: "email" }, expectedOp: "redact", expectedPath: "outputs/redacted.pdf" },
+    ]
+
+    for (const item of cases) {
+      const callsBefore = calls.length
+      const preview = (await run(handlers, item.plan, item.input)) as { method: string; output: { operation: string; outputPath: string }; trust: string }
+      assert.equal(calls.length, callsBefore, `${item.plan} must not call provider`)
+      assert.equal(preview.method, item.commit)
+      assert.equal(preview.trust, "untrusted")
+      assert.equal(preview.output.operation, item.expectedOp)
+      assert.equal(preview.output.outputPath, item.expectedPath)
+
+      const committed = (await run(handlers, item.commit, { planId: "plan_1" }, { plan: preview })) as {
+        output: { operation: string; outputPath: string }
+        trust: string
+      }
+      assert.equal(committed.trust, "untrusted")
+      assert.equal(committed.output.operation, item.expectedOp)
+      assert.equal(committed.output.outputPath, item.expectedPath)
+
+      await assert.rejects(
+        () => run(handlers, item.commit, { planId: "plan_1" }, { plan: { method: "wrong" } }),
+        (err: unknown) => err instanceof RegisterError && /PLAN_INVALID:/.test(err.message),
+      )
+    }
+  } finally {
+    ws.cleanup()
+  }
 })
 
-test("status redacts a next step and reports an error state", async () => {
-  const answer = answerOf(await run(runtimeFor(undefined, { problems: ["the provider refused the refresh token at https://example.test/callback?token=secret-value"] }), "status", {}))
-  assert.equal(answer.state, "error")
-  assert.equal(answer.nextStep, "the provider refused the refresh token at https://example.test/callback?token=…")
-})
-
-test("probe answers the account's owner and no content", async () => {
-  const answer = answerOf(await run(runtime, "probe", {}, "personal"))
-  assert.equal(answer.account, "personal")
-  assert.deepEqual(answer.owner, { id: "mailto:personal@example.test", label: "Personal" })
-  assert.equal(answer.trust, "untrusted")
-  assert.equal(answer.events, undefined)
-})
-
-test("probe refuses an unknown source and extra input", async () => {
-  assert.equal(await codeOf(() => run(runtime, "probe", { source: "other" })), "SOURCE_UNKNOWN")
-  assert.equal(await codeOf(() => run(runtime, "probe", { limit: 1 })), "INPUT_INVALID")
-})
-
-test("events_list answers a page the consumer's own check accepts", async () => {
-  const answer = await run(runtime, "events_list", { source: "messages", since: "2026-11-01T00:00:00.000Z" })
-  const source = findSource(manifest, sourceId)
-  assert.ok(source !== undefined)
-  const accepted = acceptAnswer(source, "work", answer)
-  if (!accepted.ok) throw new Error(accepted.failure.message)
-  assert.equal(accepted.kind, "events")
-  assert.equal(accepted.page.events.length, 5)
-})
-
-test("events_list refuses an unknown source, an unknown scope key and an invalid limit", async () => {
-  assert.equal(await codeOf(() => run(runtime, "events_list", { source: "other" })), "SOURCE_UNKNOWN")
-  assert.equal(await codeOf(() => run(runtime, "events_list", { scope: { users: ["U1"] } })), "INPUT_INVALID")
-  assert.equal(await codeOf(() => run(runtime, "events_list", { limit: 0 })), "INPUT_INVALID")
-})
-
-test("list_channels answers the account's channels and refuses an unknown source", async () => {
-  assert.deepEqual(await run(runtime, "list_channels", {}, "work"), { options: [{ id: "C1", label: "general" }, { id: "C2", label: "random" }] })
-  assert.equal(await codeOf(() => run(runtime, "list_channels", { source: "other" })), "SOURCE_UNKNOWN")
-})
-
-test("plan_send previews a message and writes nothing", async () => {
-  const answer = answerOf(await run(runtime, "plan_send", { channel: "C1", text: " A planned message. " }))
-  assert.equal(answer.method, "send_message")
-  assert.equal(answer.trust, "untrusted")
-  const output = answerOf(answer.output)
-  assert.equal(output.account, "work")
-  assert.equal(output.channel, "C1")
-  assert.equal(output.text, "A planned message.")
-  assert.equal(output.trust, "untrusted")
-  assert.deepEqual(answer.reaches, [{ id: "channel:C1", label: "general" }])
-  // The preview reads no written message: the page after it is the page before it.
-  const page = answerOf(await run(runtime, "events_list", { source: "messages", since: "2026-11-01T00:00:00.000Z" }))
-  assert.equal((page.events as readonly unknown[]).length, 5)
-})
-
-test("plan_send refuses an unknown channel, empty text and an over-long message", async () => {
-  assert.equal(await codeOf(() => run(runtime, "plan_send", { channel: "C9", text: "hello" })), "INPUT_INVALID")
-  assert.equal(await codeOf(() => run(runtime, "plan_send", { channel: "C1", text: "   " })), "INPUT_INVALID")
-  assert.equal(await codeOf(() => run(runtime, "plan_send", { channel: "C1", text: "x".repeat(4001) })), "INPUT_INVALID")
-})
-
-test("send_message commits the planned message, emits changed and refuses a foreign plan", async () => {
-  const emitted: Array<{ readonly event: string; readonly data: unknown }> = []
-  const bus = recordingBus(emitted)
-  const plan = answerOf(await run(runtime, "plan_send", { channel: "C2", text: "A committed message." }))
-  const answered = answerOf(
-    await run(runtime, "send_message", { planId: "plan_test" }, "work", { ok: true, agents: [] }, { plan, bus }),
-  )
-  // The pair `act` checks: the action's output, and trust. The message's fields are inside `output`.
-  assert.deepEqual(Object.keys(answered).sort(), ["output", "trust"])
-  assert.equal(answered.trust, "untrusted")
-  const output = answerOf(answered.output)
-  assert.equal(output.account, "work")
-  assert.equal(output.channel, "C2")
-  assert.equal(output.text, "A committed message.")
-  assert.equal(output.trust, "untrusted")
-  assert.match(String(output.message_id), /^m-work-sent-1$/)
-  assert.deepEqual(emitted, [{ event: "changed", data: { capability: "example.messages", account: "work", reason: "send_message" } }])
-  // The commit is a real write: the next page carries the message it posted.
-  const page = answerOf(await run(runtime, "events_list", { source: "messages", since: "2026-11-01T00:00:00.000Z" }))
-  const ids = (page.events as ReadonlyArray<{ readonly external_id: string }>).map((event) => event.external_id)
-  assert.ok(ids.includes("m-work-sent-1"))
-})
-
-test("a commit answers exactly the action's output and trust, as act checks it", async () => {
-  // The action's declared output is what `act` checks the commit's `output` against; the commit's own schema is the
-  // pair `{ output, trust }`. Keeping them in step is the difference between a working commit and SCHEMA_VIOLATION.
-  const action = manifest.actions.find((item) => item.id === "example.messages.send")
-  assert.ok(action !== undefined)
-  const shape = SEND_OUTPUT as { readonly properties?: Record<string, unknown>; readonly required?: readonly string[] }
-  assert.deepEqual([...(shape.required ?? [])].sort(), ["output", "trust"])
-  assert.deepEqual(shape.properties?.output, action.output, "the commit's output schema is not the action's output")
-  const plan = answerOf(await run(runtime, "plan_send", { channel: "C1", text: "Checked pair." }))
-  const answered = answerOf(await run(runtime, "send_message", { planId: "plan_test" }, "work", { ok: true, agents: [] }, { plan }))
-  assert.deepEqual(Object.keys(answered).sort(), ["output", "trust"])
-})
-
-test("send_message refuses a plan it did not write", async () => {
-  assert.equal(
-    await codeOf(() => run(runtime, "send_message", { planId: "plan_test" }, "work", { ok: true, agents: [] }, { plan: { method: "something_else" } })),
-    "PLAN_INVALID",
-  )
-  assert.equal(
-    await codeOf(() => run(runtime, "send_message", { planId: "plan_test" }, "work", { ok: true, agents: [] }, {})),
-    "PLAN_INVALID",
-  )
+test("createDarklineProvider drives the fake darkline CLI binary end-to-end", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const bin = writeFakeDarklineScript(ws.dir)
+    const runner = new DarklineRunner({ options: readOptions({ binaryPath: bin }) })
+    const provider = createDarklineProvider(runner)
+    const info = await provider.info(ws.workspace, { file: "sample.pdf" })
+    assert.equal(info.file, "sample.pdf")
+    const red = await provider.redact(ws.workspace, { file: "sample.pdf", outPath: "outputs/red.pdf", match: "secret" })
+    assert.deepEqual(red.args, ["redact", "--json", "--quiet", "-o=outputs/red.pdf", "--match=secret", "--", "sample.pdf"])
+  } finally {
+    ws.cleanup()
+  }
 })

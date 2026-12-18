@@ -1,14 +1,7 @@
 /**
- * The action end to end: preview, the person's confirmation, then commit, over `register` and `act` together.
- *
- * The consumer side is `@we-the-rebel-alliance/plugin-contract/act`; the plugin side is this repository's own
- * `register`, plan store, grant verifier and permission rules. The context here stands in for OpenCode's doors: it
- * records the tools and the RPC handlers, generates the agents' rules through the real transform, and answers an ask the
- * way the host does. The providers, handlers, manifest, grant wires and plan store are the real ones.
- *
- * This is the shape `act` requires: the preview answers `{ planId, method, output, reaches, changes, cost, trust }` and
- * writes nothing; the commit answers `{ output, trust }`, and `output` is checked against the action's declared schema.
- * A commit that answered the message's fields at the top level fails here with `SCHEMA_VIOLATION`.
+ * End-to-end `act()` + `register()` verification across all 6 PDF actions (`pdf.render`, `pdf.transform`,
+ * `pdf.export`, `pdf.annotate`, `pdf.form`, `pdf.redact`), including Ed25519 grant verification and `read-only` /
+ * `ask-changes` permission gating.
  */
 import assert from "node:assert/strict"
 import { generateKeyPairSync } from "node:crypto"
@@ -16,271 +9,190 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import type { AgentLike, PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
 import { act, type ActHost } from "@we-the-rebel-alliance/plugin-contract/act"
-import { accountsOf } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { signGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
-import type { HandlerTable, RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
-import { register } from "@we-the-rebel-alliance/plugin-contract/register"
-import { handlersFor } from "../../src/handlers/index.ts"
-import { grantWiring } from "../../src/grants.ts"
 import { readInstalledManifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import { manifest, maxBytes, packageName } from "../../src/manifest.ts"
-import { createProvider } from "../../src/provider/client.ts"
+import { register, type RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
+import { grantWiring } from "../../src/grants.ts"
+import { manifest, packageName, version } from "../../src/manifest.ts"
+import { createTempWorkspace, runtimeFor } from "../support/handlers.ts"
 
-const ACCOUNT = "work"
 const CONSUMER = "consumer:test"
 const NOW = 1_800_000_000
-
-/** The installed manifest, as an app reads it from disk: the action's declared output is what `act` checks. */
-const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version: "0.0.3" })
-assert.equal(read.ok, true, read.ok ? "" : read.problems.join("; "))
-if (!read.ok) throw new Error("fixtures")
+const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version })
+if (!read.ok) throw new Error(read.problems.join("; "))
 const installed = read.value
-const ALLOW: PermissionRule = { action: "*", resource: "*", effect: "allow" }
-const OPTIONS = { accounts: { [ACCOUNT]: {}, personal: {} }, access: "all" }
 
-/** The pieces of OpenCode's context this test drives, in this repository's own style: no copied contract code. */
-interface Doors {
-  readonly ctx: RegisterContext
-  readonly tools: Map<string, (input: unknown, call?: unknown) => Promise<unknown>>
-  readonly call: (sessionID: string, method: string, input: unknown, grant?: { readonly grant: string; readonly consumer: string }) => Promise<unknown>
-}
-
-/** A context whose doors record what `register` installs and answer a call the way the host does. */
-function doors(): Doors {
+function createDoors(access: "all" | "ask-changes" | "read-only" = "all") {
   const agents: { id: string; permissions: PermissionRule[] }[] = [{ id: "build", permissions: [] }]
-  const sessions = new Map<string, PermissionRule[]>([["ses_test", [ALLOW]]])
-  const tools = new Map<string, (input: unknown, call?: unknown) => Promise<unknown>>()
-  let rpc: { methods: Record<string, { input: unknown; handler: (raw: unknown, call: unknown) => Promise<unknown> }> } | undefined
-  let namespace = ""
+  const storage = new Map<string, unknown>()
+  const asked: string[] = []
+  let rpcMethods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
 
   const context = {
-    options: OPTIONS,
+    options: { access },
+    storage: {
+      async get(key: string) {
+        return storage.get(key)
+      },
+      async set(key: string, value: unknown) {
+        storage.set(key, value)
+      },
+    },
     agent: {
       async list() {
         return { data: agents as readonly AgentLike[] }
       },
       async get({ agentID }: { readonly agentID: string }) {
-        return { data: { permissions: agents.find((agent) => agent.id === agentID)?.permissions ?? [] } }
+        return { data: { permissions: agents.find((a) => a.id === agentID)?.permissions ?? [] } }
       },
-      async transform(callback: (editor: { list(): typeof agents; update(id: string, change: (agent: { permissions: PermissionRule[] }) => void): void }) => void) {
-        callback({
+      async transform(cb: (editor: { list(): typeof agents; update(id: string, fn: (a: { permissions: PermissionRule[] }) => void): void }) => void) {
+        cb({
           list: () => agents,
-          update(id, change) {
-            const agent = agents.find((held) => held.id === id)
-            if (agent !== undefined) change(agent)
+          update(id, fn) {
+            const found = agents.find((a) => a.id === id)
+            if (found !== undefined) fn(found)
           },
         })
         return { dispose: async () => undefined }
       },
     },
     tool: {
-      async transform(callback: (editor: {
-        namespace(value: { readonly name: string; readonly description: string }): void
-        add(tool: { readonly name: string; readonly execute: (input: unknown, call: unknown) => Promise<unknown> }): void
-      }) => void) {
-        const added: string[] = []
-        callback({
-          namespace(value) {
-            namespace = value.name.replaceAll(".", "_")
-          },
-          add(tool) {
-            const id = namespace === "" ? tool.name : `${namespace}_${tool.name}`
-            tools.set(id, tool.execute)
-            added.push(id)
-          },
-        })
-        return {
-          async dispose() {
-            for (const id of added) tools.delete(id)
-          },
-        }
+      async transform(cb: (editor: { namespace(v: unknown): void; add(t: unknown): void }) => void) {
+        cb({ namespace: () => undefined, add: () => undefined })
+        return { dispose: async () => undefined }
       },
     },
     session: {
-      async get({ sessionID }: { readonly sessionID: string }) {
-        return { agent: "build", permissions: sessions.get(sessionID) ?? [] }
+      async get() {
+        return { agent: "build", permissions: [{ action: "*", resource: "*", effect: "allow" as const }] }
       },
     },
     permission: {
+      async assert(input: { readonly permission: string }) {
+        asked.push(input.permission)
+      },
       async hook() {
         return { dispose: async () => undefined }
       },
-      // Every ask is answered yes: the person confirmed, which is what `act` models.
-      async assert() {
-        return undefined
-      },
-      async list() {
-        return []
-      },
-      async reply() {
-        return undefined
-      },
     },
     rpc: {
-      async register(definition: unknown, handlers: unknown) {
-        const held = definition as { readonly methods: Record<string, unknown> }
-        const table = handlers as Record<string, (raw: unknown, call: unknown) => Promise<unknown>>
-        rpc = {
-          methods: Object.fromEntries(
-            Object.keys(held.methods).flatMap((method) => {
-              const handler = table[method]
-              return handler === undefined ? [] : [[method, { input: held.methods[method], handler }] as const]
-            }),
-          ),
-        }
-        return { events: [], dispose: async () => undefined }
+      async register(_def: unknown, methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>>) {
+        rpcMethods = methods
+        return { events: { emit: async () => undefined }, dispose: async () => undefined }
       },
     },
   } as unknown as RegisterContext
 
-  // The envelope is `{ sessionID, input }`, and a commit adds `{ grant, consumer }` beside them.
-  const call = async (sessionID: string, method: string, input: unknown, grant?: { readonly grant: string; readonly consumer: string }) => {
-    const entry = rpc?.methods[method]
-    if (entry === undefined) throw new Error(`no RPC method ${method}`)
-    // The door answers an answer, and refuses by throwing the error `rpc.error` builds; the host never returns it.
-    const answer = await entry.handler({ sessionID, input: input ?? {}, ...(grant === undefined ? {} : grant) }, {
-      signal: new AbortController().signal,
-      error(_type: "failed", message: string, data: { readonly code: string; readonly next: string }) {
-        return Object.assign(new Error(message), { data })
-      },
-    })
-    if (answer instanceof Error) throw answer
-    return answer
-  }
-  return { ctx: context, tools, call }
-}
-
-/** The plugin's handlers over the fake provider, as `setup` builds them. */
-function handlers(): HandlerTable {
-  const plan = accountsOf(manifest, OPTIONS)
-  assert.equal(plan.ok, true)
-  if (!plan.ok) throw new Error("fixtures")
-  return handlersFor({
-    manifest,
-    version: "0.0.3",
-    hostVersion: "2.5.1",
-    accounts: plan.value.accounts,
-    maxBytes,
-    provider: createProvider({ plugin: manifest.plugin.name, package: packageName }),
-    clock: () => Date.parse("2026-11-25T09:00:00.000Z"),
-    problems: [],
-    accountTelemetry: { record: () => undefined },
-  })
-}
-
-test("act previews, confirms and commits the action through the real register, and the commit answers { output, trust }", async () => {
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519")
-  const published = { kid: "host_test", publicKey: publicKey.export({ type: "spki", format: "pem" }).toString() }
-  Object.defineProperty(globalThis, Symbol.for("metal.action-key"), { value: published, configurable: true, writable: true })
-  try {
-    const host = doors()
-    // The context here has no `storage`: the verifier reads one from the host, so this test hands it a durable ledger
-    // of its own, exactly as `setup` reads OpenCode's. An in-memory map is enough for one test process.
-    const spent = new Set<string>()
-    const wiring = grantWiring(
-      {
-        storage: {
-          async get(key: string) {
-            return spent.has(key) ? { spent: true } : undefined
-          },
-          async set(key: string) {
-            spent.add(key)
-          },
-        },
-      },
-      packageName,
-      globalThis,
-      { now: () => NOW },
+  const call = (sessionID: string, method: string, input: unknown, grant?: { readonly grant: string; readonly consumer: string }) => {
+    const fn = rpcMethods[method]
+    if (fn === undefined) throw new Error(`missing RPC method ${method}`)
+    return fn(
+      { sessionID, input, ...(grant ?? {}) },
+      { signal: new AbortController().signal, error: (type: string, message: string, data: unknown) => Object.assign(new Error(message), { type, data }) },
     )
-    assert.ok(wiring !== undefined, "the published key and the storage did not wire a verifier")
-    const registration = await register(host.ctx, manifest, handlers(), { grant: wiring })
+  }
+
+  return { context, agents, asked, call }
+}
+
+test("all 6 pdf actions preview and commit end-to-end through register and act with Ed25519 grants", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519")
+    const keyScope: Record<PropertyKey, unknown> = {
+      [Symbol.for("metal.action-key")]: { kid: "host_2026_12", publicKey: publicKey.export({ type: "spki", format: "pem" }).toString() },
+    }
+    const d = createDoors("all")
+    const { handlers } = runtimeFor(ws.workspace)
+    const wiring = grantWiring(d.context as never, packageName, keyScope, { now: () => NOW })
+    assert.ok(wiring !== undefined)
+    const reg = await register(d.context, manifest, handlers, { grant: wiring, telemetry: { version } })
     try {
-      const value = installed
-      assert.ok(value.manifest.actions.length > 0)
-
-      let grants = 0
-      const actHost: ActHost = {
-        async openSession({ rules }: { readonly rules: readonly PermissionRule[] }) {
-          assert.ok(rules.length > 0)
-          return { sessionID: "ses_test", close: async () => undefined }
-        },
-        async status() {
-          // The status answer comes from the plugin's own method, as the RPC door returns it.
-          return host.call("ses_test", "status", {})
-        },
-        async call({ method, sessionID, input, grant, consumer }: { readonly method: string; readonly sessionID: string; readonly input: Readonly<Record<string, unknown>>; readonly grant?: string; readonly consumer?: string }) {
-          return host.call(sessionID, method, input, grant === undefined ? undefined : { grant, consumer: consumer ?? CONSUMER })
-        },
+      let n = 0
+      const host: ActHost = {
+        openSession: async () => ({ sessionID: `ses_${n++}`, close: async () => undefined }),
+        status: async () => ({ accounts: [] }),
+        call: async (req) =>
+          d.call(req.sessionID, req.method, req.input, req.grant === undefined ? undefined : { grant: req.grant, consumer: req.consumer ?? CONSUMER }),
       }
-      const actId = "example.messages.send"
-      const grant = { consumer: CONSUMER, action: actId, account: ACCOUNT, manifestHash: value.hash }
 
-      // 1. The preview, which writes nothing.
-      const preview = await act(actHost, { installed: value, action: actId, grant, consumer: CONSUMER, phase: "preview", input: { channel: "C1", text: "A message a person confirmed." } })
-      if (!preview.ok) throw new Error(`the preview was refused: ${preview.failure.message}`)
-      if (preview.phase !== "preview") throw new Error("act answered a commit for a preview")
-      assert.equal(preview.preview.method, "send_message")
-      assert.ok(preview.preview.planId.length > 0)
-      assert.equal(preview.preview.trust, "untrusted")
-      const planned = preview.preview.output as Record<string, unknown>
-      assert.equal(planned["channel"], "C1")
-      assert.equal(planned["text"], "A message a person confirmed.")
-      assert.equal(planned["message_id"], undefined, "a preview cannot answer the id a commit creates")
-      assert.ok(Array.isArray(preview.preview.changes) && preview.preview.changes.length > 0)
-      assert.ok(Array.isArray(preview.preview.reaches) && preview.preview.reaches.length > 0)
+      const scenarios = [
+        { id: "pdf.render", commit: "render", input: { file: "sample.pdf" } },
+        { id: "pdf.transform", commit: "transform", input: { op: "compress", files: ["sample.pdf"], outPath: "outputs/c.pdf" } },
+        { id: "pdf.export", commit: "export", input: { file: "sample.pdf", format: "markdown", outPath: "outputs/s.md" } },
+        { id: "pdf.annotate", commit: "annotate", input: { op: "stamp", file: "sample.pdf", outPath: "outputs/st.pdf", text: "DRAFT" } },
+        { id: "pdf.form", commit: "form", input: { op: "flatten", file: "sample.pdf", outPath: "outputs/fl.pdf" } },
+        { id: "pdf.redact", commit: "redact", input: { file: "sample.pdf", outPath: "outputs/red.pdf", pattern: "email" } },
+      ]
 
-      // 2. Nothing was written by the preview.
-      const before = (await host.call("ses_test", "events_list", { source: "messages", account: ACCOUNT, since: "2026-11-01T00:00:00.000Z" })) as {
-        readonly events: ReadonlyArray<{ readonly external_id: string }>
+      for (const s of scenarios) {
+        const grant = { consumer: CONSUMER, action: s.id, account: "default", manifestHash: installed.hash }
+        const preview = await act(host, { installed, action: s.id, grant, consumer: CONSUMER, phase: "preview", input: s.input })
+        assert.equal(preview.ok, true, preview.ok ? "" : preview.failure.message)
+        if (!preview.ok || preview.phase !== "preview") return
+        assert.equal(preview.preview.method, s.commit)
+
+        const grantToken = signGrant({
+          key: privateKey,
+          kid: "host_2026_12",
+          audience: packageName,
+          account: "default",
+          consumer: CONSUMER,
+          capability: `pdf.${s.commit}`,
+          act: s.id,
+          input: { planId: preview.preview.planId },
+          manifest: installed.hash,
+          iat: NOW - 5,
+          exp: NOW + 55,
+          jti: `jti_${s.commit}`,
+          cfm: true,
+        })
+        const commit = await act(host, {
+          installed,
+          action: s.id,
+          grant,
+          consumer: CONSUMER,
+          phase: "commit",
+          planId: preview.preview.planId,
+          grantToken,
+        })
+        assert.equal(commit.ok, true, commit.ok ? "" : commit.failure.message)
+        if (commit.ok && commit.phase === "commit") {
+          assert.equal(commit.result.trust, "untrusted")
+        }
       }
-      assert.equal(before.events.some((event) => event.external_id.includes("sent")), false, "the preview wrote a message")
-
-      // 3. The person confirms: the host signs a grant for the commit and exactly { planId }.
-      grants += 1
-      const grantToken = signGrant({
-        key: privateKey,
-        kid: "host_test",
-        audience: packageName,
-        consumer: CONSUMER,
-        capability: "example.send_message",
-        account: ACCOUNT,
-        scope: {},
-        act: actId,
-        input: { planId: preview.preview.planId },
-        manifest: value.hash,
-        iat: NOW,
-        exp: NOW + 60,
-        jti: `example_send_${grants}`,
-        cfm: true,
-      })
-      const committed = await act(actHost, { installed: value, action: actId, grant, consumer: CONSUMER, phase: "commit", planId: preview.preview.planId, grantToken })
-      if (!committed.ok) throw new Error(`the commit was refused: ${committed.failure.message}`)
-      if (committed.phase !== "commit") throw new Error("act answered a preview for a commit")
-      assert.equal(committed.result.trust, "untrusted")
-      // The shape `act` checks: the action's output, and trust. The id a commit creates is inside `output`.
-      const output = committed.result.output as Record<string, unknown>
-      assert.equal(output["account"], ACCOUNT)
-      assert.equal(output["channel"], "C1")
-      assert.equal(output["text"], "A message a person confirmed.")
-      assert.match(String(output["message_id"]), /\S/)
-      assert.equal(output["trust"], "untrusted")
-
-      // 4. The commit wrote exactly that message, and the next page reads it.
-      const after = (await host.call("ses_test", "events_list", { source: "messages", account: ACCOUNT, since: "2026-11-01T00:00:00.000Z" })) as {
-        readonly events: ReadonlyArray<{ readonly external_id: string; readonly text?: string }>
-      }
-      const written = after.events.filter((event) => event.external_id === output["message_id"])
-      assert.equal(written.length, 1, "the commit's message is not in the feed")
-      assert.equal(written[0]?.text, "A message a person confirmed.")
-
-      // 5. A plan commits once: the same plan and grant again is refused, never run twice.
-      const again = await act(actHost, { installed: value, action: actId, grant, consumer: CONSUMER, phase: "commit", planId: preview.preview.planId, grantToken })
-      assert.equal(again.ok, false)
-      if (!again.ok) assert.match(JSON.stringify(again.failure), /PLAN_USED|GRANT_INVALID/)
     } finally {
-      await registration.dispose()
+      await reg.dispose()
     }
   } finally {
-    delete (globalThis as Record<PropertyKey, unknown>)[Symbol.for("metal.action-key")]
+    ws.cleanup()
+  }
+})
+
+test("generated permission rules enforce read-only denial and redact ask at all", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const allDoors = createDoors("all")
+    const regAll = await register(allDoors.context, manifest, runtimeFor(ws.workspace).handlers, { telemetry: { version } })
+    try {
+      const rules = allDoors.agents[0]?.permissions ?? []
+      assert.ok(rules.some((r) => r.action === "pdf.redact" && r.effect === "ask"))
+      assert.ok(rules.some((r) => r.action === "pdf.info" && r.effect === "allow"))
+    } finally {
+      await regAll.dispose()
+    }
+
+    const roDoors = createDoors("read-only")
+    const regRo = await register(roDoors.context, manifest, runtimeFor(ws.workspace).handlers, { telemetry: { version } })
+    try {
+      const rules = roDoors.agents[0]?.permissions ?? []
+      assert.ok(rules.some((r) => r.action === "pdf.redact" && r.effect === "deny"))
+      assert.ok(rules.some((r) => r.action === "pdf.transform" && r.effect === "deny"))
+      assert.ok(rules.some((r) => r.action === "pdf.text" && r.effect === "allow"))
+    } finally {
+      await regRo.dispose()
+    }
+  } finally {
+    ws.cleanup()
   }
 })
