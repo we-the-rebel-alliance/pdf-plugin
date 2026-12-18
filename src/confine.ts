@@ -10,7 +10,7 @@
  * Writes are fail-closed: a dangling symbolic link anywhere on the path is refused, because the operating system
  * would otherwise create the file at the link's target, which may sit outside the workspace.
  */
-import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 
@@ -150,3 +150,55 @@ export function ensureConfinedDir(workspace: Workspace, rawDir: string): Confine
   mkdirSync(confined.absolute, { recursive: true })
   return confinePath(workspace, rawDir, "dir")
 }
+
+/**
+ * A folder a command will write files into by name, confined and checked before the command runs.
+ *
+ * `darkline` writes an export's figures with `std::fs::write(dir.join(name))` (`crates/export/src/files.rs`), at
+ * names it chooses (`image-<object>.jpg`, `image-<object>.png`, and so on). A symbolic link planted at one of those
+ * names is followed by that write, which would put file content wherever the link points. The folder itself is
+ * therefore checked strictly: if it exists it must be a real directory, not a link, and it must be empty, so no
+ * pre-planted link can be overwritten and nothing already there can be replaced.
+ *
+ * The folder is not created here. Upstream creates it only when it has a figure to write, so a PDF with no figures
+ * leaves no empty folder behind.
+ */
+export function confineFiguresDir(workspace: Workspace, rawDir: string): ConfinedPath {
+  const confined = confinePath(workspace, rawDir, "write")
+  if (!existsSync(confined.absolute)) return confined
+
+  const stat = lstatSync(confined.absolute)
+  if (stat.isSymbolicLink()) {
+    throw inputInvalid(
+      `"${confined.relative}" is a symbolic link, and an export writes its figures by name inside that folder`,
+      `Remove the link and let the export create the folder, or name a fresh folder in imagesDir.`,
+    )
+  }
+  if (!stat.isDirectory()) {
+    throw inputInvalid(
+      `"${confined.relative}" exists and is not a directory, and an export writes its figures inside it`,
+      `Move that file aside, or name a fresh folder in imagesDir.`,
+    )
+  }
+  const entries = readdirSync(confined.absolute)
+  if (entries.length > 0) {
+    throw inputInvalid(
+      `"${confined.relative}" already holds ${entries.length === 1 ? "an entry" : `${entries.length} entries`}, and an export writes its figures by name inside that folder`,
+      `Export into an empty folder, or empty that one first, so a file already there cannot be replaced.`,
+    )
+  }
+  return confined
+}
+
+/**
+ * A folder a command will write files into by name, confined and checked before the command runs.
+ *
+ * `darkline` writes an export's figures with `std::fs::write(dir.join(name))` (`crates/export/src/files.rs`), at
+ * names it chooses (`image-<object>.jpg`, `image-<object>.png`, and so on). A symbolic link planted at one of those
+ * names is followed by that write, which would put file content wherever the link points. The folder itself is
+ * therefore checked strictly: if it exists it must be a real directory, not a link, and it must be empty, so no
+ * pre-planted link can be overwritten and nothing already there can be replaced.
+ *
+ * The folder is not created here. Upstream creates it only when it has a figure to write, so a PDF with no figures
+ * leaves no empty folder behind.
+ */

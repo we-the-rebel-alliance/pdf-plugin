@@ -8,7 +8,7 @@
  * positional of `search` and `find`, and that an outside path cannot ride in on the query.
  */
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -17,7 +17,7 @@ import { readOptions } from "../../src/options.ts"
 import { createDarklineProvider } from "../../src/provider/darkline.ts"
 import { DarklineRunner } from "../../src/provider/runner.ts"
 import type { Workspace } from "../../src/confine.ts"
-import { createTempWorkspace, writeFakeDarklineScript } from "../support/handlers.ts"
+import { createTempWorkspace, run, runtimeFor, writeFakeDarklineScript } from "../support/handlers.ts"
 
 /** A workspace with the strict fake binary, and a provider driving it. */
 function harness(): {
@@ -582,31 +582,55 @@ test("find forwards --regex when the query is a regular expression", async () =>
   }
 })
 
-test("export confines the sibling <stem>_images folder, and refuses a link there", async () => {
+test("an export refuses a figures folder that holds a link planted at a figure name", async () => {
   const h = harness()
   try {
-    const extracting = (await h.provider.exportPdf(h.workspace, {
-      file: "sample.pdf",
-      to: "md",
-      outPath: "outputs/report.md",
-      images: "dir",
-    })) as unknown as Answer
-    assert.equal(extracting.command, "export")
-    // The folder upstream would write to is named explicitly, so it was confined rather than assumed.
-    assert.ok(extracting.flags.includes("--images-dir"))
-    assert.ok(existsSync(join(h.dir, "outputs/report_images")))
-
-    // A symbolic link waiting at that name is refused instead of followed.
-    const escaped = mkdtempSync(join(tmpdir(), "pdf-export-outside-"))
+    const escaped = mkdtempSync(join(tmpdir(), "pdf-figures-outside-"))
     try {
-      mkdirSync(join(h.dir, "second"), { recursive: true })
-      symlinkSync(escaped, join(h.dir, "second", "leak_images"))
+      // `darkline` writes `image-<object>.<ext>` with `std::fs::write(dir.join(name))`, which follows a link at one
+      // of those names. A folder the person already had, holding such a link, must be refused before the run starts.
+      mkdirSync(join(h.dir, "outputs", "spec_images"), { recursive: true })
+      symlinkSync(join(escaped, "stolen.jpg"), join(h.dir, "outputs", "spec_images", "image-7.jpg"))
+      await assert.rejects(
+        () => h.provider.exportPdf(h.workspace, { file: "sample.pdf", to: "md", outPath: "outputs/spec.md" }),
+        isSourceError("INPUT_INVALID"),
+      )
+      // Nothing was written outside the workspace, which is the harm the refusal prevents.
+      assert.equal(existsSync(join(escaped, "stolen.jpg")), false)
+      assert.equal(readdirSync(join(escaped)).length, 0)
+
+      // A plain file already sitting at a figure name is refused too, so an export never replaces one.
+      mkdirSync(join(h.dir, "outputs", "held_images"), { recursive: true })
+      writeFileSync(join(h.dir, "outputs", "held_images", "image-7.jpg"), "not mine to replace")
+      await assert.rejects(
+        () => h.provider.exportPdf(h.workspace, { file: "sample.pdf", to: "md", outPath: "outputs/held.md" }),
+        isSourceError("INPUT_INVALID"),
+      )
+      assert.equal(readFileSync(join(h.dir, "outputs", "held_images", "image-7.jpg"), "utf8"), "not mine to replace")
+
+      // A figures folder that is itself a link is refused.
+      symlinkSync(escaped, join(h.dir, "outputs", "linked_images"))
+      await assert.rejects(
+        () => h.provider.exportPdf(h.workspace, { file: "sample.pdf", to: "md", outPath: "outputs/linked.md" }),
+        isSourceError("INPUT_INVALID"),
+      )
+
+      // A folder that is a plain file where the figures folder should be is refused.
+      writeFileSync(join(h.dir, "outputs", "afile_images"), "x")
+      await assert.rejects(
+        () => h.provider.exportPdf(h.workspace, { file: "sample.pdf", to: "md", outPath: "outputs/afile.md" }),
+        isSourceError("INPUT_INVALID"),
+      )
+
+      // An explicit imagesDir is held to the same rule.
+      mkdirSync(join(h.dir, "mine"), { recursive: true })
+      symlinkSync(join(escaped, "stolen2.jpg"), join(h.dir, "mine", "image-1.jpg"))
       await assert.rejects(
         () => h.provider.exportPdf(h.workspace, {
           file: "sample.pdf",
           to: "md",
-          outPath: "second/leak.md",
-          images: "dir",
+          outPath: "outputs/explicit.md",
+          imagesDir: "mine",
         }),
         isSourceError("INPUT_INVALID"),
       )
@@ -618,32 +642,37 @@ test("export confines the sibling <stem>_images folder, and refuses a link there
   }
 })
 
-test("a Markdown export that names no images still confines <stem>_images, because upstream writes there", async () => {
+test("an export accepts an empty figures folder, and never creates the folder itself", async () => {
   const h = harness()
   try {
-    // Upstream defaults `images` to `dir` for Markdown with an output file, so omitting it writes figures beside the
-    // output. The plugin must confine that folder even when the caller never mentions images.
-    const implicit = (await h.provider.exportPdf(h.workspace, {
+    // A fresh folder is named explicitly and not created: upstream makes it when it has a figure for it.
+    const fresh = (await h.provider.exportPdf(h.workspace, {
       file: "sample.pdf",
       to: "md",
-      outPath: "outputs/implicit.md",
+      outPath: "outputs/fresh.md",
     })) as unknown as Answer
-    assert.equal(implicit.command, "export")
-    assert.ok(implicit.flags.includes("--images-dir"), "an implicit figures folder was not confined")
-    assert.equal(existsSync(join(h.dir, "outputs/implicit_images")), true)
+    assert.equal(fresh.command, "export")
+    assert.ok(fresh.flags.includes("--images-dir"))
+    assert.equal(existsSync(join(h.dir, "outputs", "fresh_images")), false, "the export created the figures folder itself")
 
-    // A symbolic link waiting at that name is refused instead of followed, with no `images` in the call at all.
-    const escaped = mkdtempSync(join(tmpdir(), "pdf-export-implicit-"))
-    try {
-      mkdirSync(join(h.dir, "third"), { recursive: true })
-      symlinkSync(escaped, join(h.dir, "third", "leak_images"))
-      await assert.rejects(
-        () => h.provider.exportPdf(h.workspace, { file: "sample.pdf", to: "md", outPath: "third/leak.md" }),
-        isSourceError("INPUT_INVALID"),
-      )
-    } finally {
-      rmSync(escaped, { recursive: true, force: true })
-    }
+    // An empty folder that already exists is accepted, because nothing can be replaced through it.
+    mkdirSync(join(h.dir, "outputs", "empty_images"), { recursive: true })
+    const empty = (await h.provider.exportPdf(h.workspace, {
+      file: "sample.pdf",
+      to: "md",
+      outPath: "outputs/empty.md",
+    })) as unknown as Answer
+    assert.ok(empty.flags.includes("--images-dir"))
+
+    // An explicit, empty imagesDir is accepted as well.
+    mkdirSync(join(h.dir, "chosen"), { recursive: true })
+    const chosen = (await h.provider.exportPdf(h.workspace, {
+      file: "sample.pdf",
+      to: "md",
+      outPath: "outputs/chosen.md",
+      imagesDir: "chosen",
+    })) as unknown as Answer
+    assert.ok(chosen.flags.includes("--images-dir"))
 
     // `images: "none"` writes no figures, so nothing is confined and nothing is created.
     const none = (await h.provider.exportPdf(h.workspace, {
@@ -653,7 +682,7 @@ test("a Markdown export that names no images still confines <stem>_images, becau
       images: "none",
     })) as unknown as Answer
     assert.equal(none.flags.includes("--images-dir"), false)
-    assert.equal(existsSync(join(h.dir, "outputs/plain_images")), false)
+    assert.equal(existsSync(join(h.dir, "outputs", "plain_images")), false)
 
     // A non-Markdown export writes no figures either.
     const txt = (await h.provider.exportPdf(h.workspace, {
@@ -724,5 +753,49 @@ test("an accepted exit 1 with empty stdout fails closed, and grep's quiet exit 1
     assert.deepEqual(answer.matches, [])
   } finally {
     h.cleanup()
+  }
+})
+
+test("a Markdown export preview names the figures folder it will write into", async () => {
+  const ws = createTempWorkspace("pdf-export-preview-")
+  try {
+    const { handlers } = runtimeFor(ws.workspace)
+    const preview = (await run(handlers, "plan_export", {
+      file: "sample.pdf",
+      to: "md",
+      outPath: "outputs/report.md",
+    })) as { changes: readonly string[] }
+    assert.ok(
+      preview.changes.some((line) => line.includes('"outputs/report_images"')),
+      `the preview did not name the figures folder: ${preview.changes.join(" | ")}`,
+    )
+
+    // A non-Markdown export writes no figures, so nothing is named.
+    const txt = (await run(handlers, "plan_export", {
+      file: "sample.pdf",
+      to: "txt",
+      outPath: "outputs/report.txt",
+    })) as { changes: readonly string[] }
+    assert.equal(txt.changes.some((line) => line.includes("figures")), false)
+
+    // Neither does `images: "none"`.
+    const none = (await run(handlers, "plan_export", {
+      file: "sample.pdf",
+      to: "md",
+      outPath: "outputs/plain.md",
+      images: "none",
+    })) as { changes: readonly string[] }
+    assert.equal(none.changes.some((line) => line.includes("figures")), false)
+
+    // A folder the person chose is named as they wrote it.
+    const chosen = (await run(handlers, "plan_export", {
+      file: "sample.pdf",
+      to: "md",
+      outPath: "outputs/chosen.md",
+      imagesDir: "assets/figures",
+    })) as { changes: readonly string[] }
+    assert.ok(chosen.changes.some((line) => line.includes('"assets/figures"')))
+  } finally {
+    ws.cleanup()
   }
 })

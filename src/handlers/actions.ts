@@ -8,7 +8,7 @@
  */
 import { TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
 import { RegisterError, refusal, type MethodCall, type MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
-import { confinePath } from "../confine.ts"
+import { confineFiguresDir, confinePath } from "../confine.ts"
 import type {
   AnnotateRequest,
   ExportRequest,
@@ -198,12 +198,18 @@ export function planExportHandler(deps: HandlerDeps): MethodHandler {
         const raw = input as unknown as ExportRequest
         const file = confinePath(ws, raw.file, "read")
         const out = confinePath(ws, raw.outPath, "write")
+        // The figures folder is named in the confirmation: a Markdown export writes figures there by name, so the
+        // person is told which folder it is before the commit runs, not only which file it writes.
+        const figures = raw.to === "md" && raw.images !== "none"
+          ? confineFiguresDir(ws, raw.imagesDir ?? siblingImagesDir(raw.outPath, ws))
+          : undefined
         const req: ExportRequest = { ...raw, file: file.absolute, outPath: out.absolute }
         return {
           method: "export",
           output: { operation: `export:${raw.to}`, outputPath: out.relative },
           changes: [
             `Export "${file.relative}" as ${raw.to} to "${out.relative}".`,
+            ...(figures === undefined ? [] : [`Write any figures into the workspace folder "${figures.relative}".`]),
             ...overwriteNotice(out.absolute, out.relative),
           ],
           cost: LOCAL_COST,
@@ -237,6 +243,23 @@ export function commitExportHandler(deps: HandlerDeps): MethodHandler {
     },
   }
 }
+
+/**
+ * The folder an export will write its figures into, named as the person sees it.
+ *
+ * `darkline` builds it beside the output as `<output stem>_images` (`apps/cli/src/cmd/export.rs`), so the preview
+ * resolves that name against the workspace to show the same folder the commit will use.
+ */
+function siblingImagesDir(outPath: string, workspace: { readonly directory: string }): string {
+  const at = outPath.lastIndexOf("/")
+  const folder = at === -1 ? "" : outPath.slice(0, at + 1)
+  const name = at === -1 ? outPath : outPath.slice(at + 1)
+  const dot = name.lastIndexOf(".")
+  const stem = dot <= 0 ? name : name.slice(0, dot)
+  const sibling = `${folder}${stem}_images`
+  return sibling === "" ? workspace.directory : sibling
+}
+
 
 /** The one line a preview uses for an annotation, naming the flags the commit will pass. */
 function annotateChange(raw: AnnotateRequest): string {

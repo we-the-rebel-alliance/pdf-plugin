@@ -15,5 +15,6 @@ Configure `pdf-plugin` in `opencode.jsonc`:
 }
 ```
 
-Ask the agent to run `tools.pdf.status` to confirm `darkline` and local OCR models are available, then inspect or read
-a workspace PDF with `tools.pdf.info` and `tools.pdf.text`.
+Ask the agent to run `tools.pdf.status` to confirm the plugin is ready, then inspect or read a workspace PDF with
+`tools.pdf.info` and `tools.pdf.text`. When the `darkline` binary cannot run, or the OCR detection or recognition
+model local OCR needs is missing, `status` answers `state: "error"` and its `nextStep` names what is missing.

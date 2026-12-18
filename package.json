@@ -993,7 +993,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "maxItems": 50
+              "maxItems": 16
             },
             "pattern": {
               "type": "array",
@@ -1020,7 +1020,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "maxItems": 20
+              "maxItems": 16
             },
             "area": {
               "type": "array",
@@ -1030,7 +1030,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "maxItems": 50
+              "maxItems": 16
             },
             "pages": {
               "type": "string",

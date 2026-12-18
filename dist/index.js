@@ -23107,7 +23107,7 @@ function grantWiring(context, audience, scope2 = globalThis, options = {}) {
 }
 
 // src/confine.ts
-import { existsSync as existsSync2, lstatSync, mkdirSync as mkdirSync2, realpathSync } from "node:fs";
+import { existsSync as existsSync2, lstatSync, mkdirSync as mkdirSync2, readdirSync, realpathSync } from "node:fs";
 import { dirname as dirname2, isAbsolute, join as join2, relative, resolve as resolve3, sep } from "node:path";
 function inside(parent, child) {
   const rel = relative(parent, child);
@@ -23212,6 +23212,31 @@ function ensureConfinedDir(workspace, rawDir) {
   const confined = confinePath(workspace, rawDir, "dir");
   mkdirSync2(confined.absolute, { recursive: true });
   return confinePath(workspace, rawDir, "dir");
+}
+function confineFiguresDir(workspace, rawDir) {
+  const confined = confinePath(workspace, rawDir, "write");
+  if (!existsSync2(confined.absolute)) return confined;
+  const stat = lstatSync(confined.absolute);
+  if (stat.isSymbolicLink()) {
+    throw inputInvalid(
+      `"${confined.relative}" is a symbolic link, and an export writes its figures by name inside that folder`,
+      `Remove the link and let the export create the folder, or name a fresh folder in imagesDir.`
+    );
+  }
+  if (!stat.isDirectory()) {
+    throw inputInvalid(
+      `"${confined.relative}" exists and is not a directory, and an export writes its figures inside it`,
+      `Move that file aside, or name a fresh folder in imagesDir.`
+    );
+  }
+  const entries = readdirSync(confined.absolute);
+  if (entries.length > 0) {
+    throw inputInvalid(
+      `"${confined.relative}" already holds ${entries.length === 1 ? "an entry" : `${entries.length} entries`}, and an export writes its figures by name inside that folder`,
+      `Export into an empty folder, or empty that one first, so a file already there cannot be replaced.`
+    );
+  }
+  return confined;
 }
 
 // src/handlers/schemas.ts
@@ -23473,7 +23498,7 @@ var REDACT_INPUT = {
       title: "Text",
       description: "Every occurrence of this text is removed, case-insensitive and whitespace-flexible.",
       items: { type: "string", minLength: 1 },
-      maxItems: 50
+      maxItems: 16
     },
     pattern: {
       type: "array",
@@ -23487,14 +23512,14 @@ var REDACT_INPUT = {
       title: "Regular expressions",
       description: "Every match of each regular expression is removed, such as \\d{3}-\\d{2}-\\d{4}.",
       items: { type: "string", minLength: 1 },
-      maxItems: 20
+      maxItems: 16
     },
     area: {
       type: "array",
       title: "Areas",
       description: 'Boxes to clear, written PAGE:x,y,w,h in points from the top left, such as "1:72,96,200,20".',
       items: { type: "string", minLength: 1 },
-      maxItems: 50
+      maxItems: 16
     },
     pages: { type: "string", minLength: 1, title: "Pages", description: "Pages to search for text, patterns and regular expressions." }
   },
@@ -23723,12 +23748,14 @@ function planExportHandler(deps) {
         const raw = input;
         const file3 = confinePath(ws, raw.file, "read");
         const out = confinePath(ws, raw.outPath, "write");
+        const figures = raw.to === "md" && raw.images !== "none" ? confineFiguresDir(ws, raw.imagesDir ?? siblingImagesDir(raw.outPath, ws)) : void 0;
         const req = { ...raw, file: file3.absolute, outPath: out.absolute };
         return {
           method: "export",
           output: { operation: `export:${raw.to}`, outputPath: out.relative },
           changes: [
             `Export "${file3.relative}" as ${raw.to} to "${out.relative}".`,
+            ...figures === void 0 ? [] : [`Write any figures into the workspace folder "${figures.relative}".`],
             ...overwriteNotice(out.absolute, out.relative)
           ],
           cost: LOCAL_COST,
@@ -23760,6 +23787,15 @@ function commitExportHandler(deps) {
       }
     }
   };
+}
+function siblingImagesDir(outPath, workspace) {
+  const at = outPath.lastIndexOf("/");
+  const folder = at === -1 ? "" : outPath.slice(0, at + 1);
+  const name = at === -1 ? outPath : outPath.slice(at + 1);
+  const dot = name.lastIndexOf(".");
+  const stem = dot <= 0 ? name : name.slice(0, dot);
+  const sibling = `${folder}${stem}_images`;
+  return sibling === "" ? workspace.directory : sibling;
 }
 function annotateChange(raw) {
   switch (raw.op) {
@@ -24207,7 +24243,11 @@ function writePath(workspace, path) {
   ensureConfinedDir(workspace, parentDirOf(path));
   return confinePath(workspace, path, "write").absolute;
 }
-function siblingImagesDir(outPath) {
+function figuresDirFor(workspace, req) {
+  if (req.to !== "md" || req.images === "none") return void 0;
+  return confineFiguresDir(workspace, req.imagesDir ?? siblingImagesDir2(req.outPath));
+}
+function siblingImagesDir2(outPath) {
   const at = outPath.lastIndexOf("/");
   const folder = at === -1 ? "" : outPath.slice(0, at + 1);
   const name = at === -1 ? outPath : outPath.slice(at + 1);
@@ -24461,10 +24501,9 @@ function createDarklineProvider(runner) {
       const file3 = readPath(workspace, req.file);
       const out = writePath(workspace, req.outPath);
       const flags = [`--to=${req.to}`, `-o=${out}`, ...pageFlags(req.pages)];
-      const writesFigures = req.to === "md" && req.images !== "none";
-      const imagesDir = req.imagesDir !== void 0 ? ensureConfinedDir(workspace, req.imagesDir).absolute : writesFigures ? ensureConfinedDir(workspace, siblingImagesDir(req.outPath)).absolute : void 0;
+      const figures = figuresDirFor(workspace, req);
+      if (figures !== void 0) flags.push(`--images-dir=${figures.absolute}`);
       if (req.images !== void 0) flags.push(`--images=${req.images}`);
-      if (imagesDir !== void 0) flags.push(`--images-dir=${imagesDir}`);
       if (req.pageMarkers === true) flags.push("--page-markers");
       return runner.runJson({ command: ["export"], flags, positionals: [file3], cwd: workspace.directory, signal });
     },
@@ -25118,7 +25157,7 @@ var DarklineRunner = class {
 
 // src/skills.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { readdirSync, readFileSync as readFileSync4 } from "node:fs";
+import { readdirSync as readdirSync2, readFileSync as readFileSync4 } from "node:fs";
 import { join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Skill } from "@opencode/plugin";
@@ -25149,7 +25188,7 @@ function frontmatter(text3, file3) {
 function readSkills(directory = SKILLS) {
   let entries;
   try {
-    entries = readdirSync(directory, { withFileTypes: true });
+    entries = readdirSync2(directory, { withFileTypes: true });
   } catch {
     throw invalid2("skills/", "is missing");
   }

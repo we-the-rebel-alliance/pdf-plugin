@@ -21,7 +21,7 @@
  */
 import { dirname } from "node:path"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
-import { confinePath, ensureConfinedDir, type Workspace } from "../confine.ts"
+import { confineFiguresDir, confinePath, ensureConfinedDir, type ConfinedPath, type Workspace } from "../confine.ts"
 import type { DarklineRunner } from "./runner.ts"
 import type {
   AnnotateRequest,
@@ -103,6 +103,20 @@ function readPath(workspace: Workspace, path: string): string {
 function writePath(workspace: Workspace, path: string): string {
   ensureConfinedDir(workspace, parentDirOf(path))
   return confinePath(workspace, path, "write").absolute
+}
+
+/**
+ * The folder an export will write its figures into, checked and confined, or undefined when it writes none.
+ *
+ * The folder is returned only when a figure will be written to it, and it is never created here: upstream makes it
+ * when it has a figure for it, so a document with no figures leaves nothing behind. `confineFiguresDir` refuses a
+ * link, a plain file, or a folder holding anything, because the writer picks the file names and would otherwise
+ * follow a link planted at one of them.
+ */
+function figuresDirFor(workspace: Workspace, req: ExportRequest): ConfinedPath | undefined {
+  // `--images none` writes no figures, and only Markdown writes them at all.
+  if (req.to !== "md" || req.images === "none") return undefined
+  return confineFiguresDir(workspace, req.imagesDir ?? siblingImagesDir(req.outPath))
 }
 
 /** The folder upstream writes figures to when none is named: `<output stem>_images`, beside the output. */
@@ -401,16 +415,12 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
       const flags: string[] = [`--to=${req.to}`, `-o=${out}`, ...pageFlags(req.pages)]
       // Upstream writes figures to `<output stem>_images` beside the output whenever `--to md` has an output file and
       // `--images` does not say `none` (`apps/cli/src/cmd/export.rs`: `images.unwrap_or(Dir)`), so leaving `images`
-      // out is the common case and still writes there. That folder is confined whenever it will be written, and named
-      // explicitly, so a symbolic link waiting at it is refused rather than followed.
-      const writesFigures = req.to === "md" && req.images !== "none"
-      const imagesDir = req.imagesDir !== undefined
-        ? ensureConfinedDir(workspace, req.imagesDir).absolute
-        : writesFigures
-          ? ensureConfinedDir(workspace, siblingImagesDir(req.outPath)).absolute
-          : undefined
+      // out is the common case and still writes there. Whatever folder it will be is checked strictly and named
+      // explicitly: an export writes `image-<object>.<ext>` by name, and that write follows a link planted at one of
+      // those names, so the folder must be a real, empty directory or not exist at all.
+      const figures = figuresDirFor(workspace, req)
+      if (figures !== undefined) flags.push(`--images-dir=${figures.absolute}`)
       if (req.images !== undefined) flags.push(`--images=${req.images}`)
-      if (imagesDir !== undefined) flags.push(`--images-dir=${imagesDir}`)
       if (req.pageMarkers === true) flags.push("--page-markers")
       return runner.runJson({ command: ["export"], flags, positionals: [file], cwd: workspace.directory, signal })
     },
