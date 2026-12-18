@@ -28,10 +28,13 @@ export const READY_OCR: OcrStatus = {
   modelsDir: "/home/test/.cache/reader-ocr/models",
   variant: "fp16",
   models: [
-    { id: "PP-OCRv6_small_det", present: true },
-    { id: "PP-OCRv6_small_rec", present: true },
+    { id: "PP-OCRv6_small_det", present: true, group: "detection" },
+    { id: "PP-OCRv6_small_rec", present: true, group: "recognition" },
+    { id: "arabic_PP-OCRv5_mobile_rec", present: true, group: "optional" },
+    { id: "PP-LCNet_x1_0_doc_ori", present: true, group: "optional" },
   ],
   ready: true,
+  complete: true,
 }
 
 export function createTempWorkspace(prefix = "pdf-plugin-ws-"): {
@@ -227,19 +230,77 @@ if (spec.files !== undefined) {
   }
 }
 const sub = key.split(" ")[0];
-if (sub === "grep" && positionals[0] === "NO_MATCH_SENTINEL") process.exit(1);
-if (sub === "text") {
-  const base = { schema: "reader.text/1", command: key, args, flags, positionals };
-  process.stdout.write(JSON.stringify({ ...base, page: 1, text: "Page 1 text" }) + "\\n");
-  process.stdout.write(JSON.stringify({ ...base, page: 2, text: "Page 2 text" }) + "\\n");
-  process.exit(0);
-}
-// Upstream's own exit statuses, reached the way upstream reaches them: by what the document is.
 const first = positionals[0] ?? "";
+const structured = globals.includes("--json");
+const formatArg = args.find((arg) => arg.startsWith("--format="));
+const format = formatArg === undefined ? "plain" : formatArg.slice("--format=".length);
+
+// Upstream's own exit statuses, reached the way upstream reaches them: by what the document is.
 if (first.endsWith("invalid.pdf")) fail("invalid_argument", "that page is not in the document");
 if (first.endsWith("encrypted.pdf")) {
   process.stderr.write(JSON.stringify({ schema: "reader.error/1", error: { code: "encrypted", message: "document is encrypted" } }) + "\\n");
   process.exit(5);
+}
+
+// grep exits 1 when nothing matched, having printed every matching line it found (here: none).
+if (sub === "grep" && positionals[0] === "NO_MATCH_SENTINEL") process.exit(1);
+
+// diff, textdiff and repair --check print their whole answer and then exit 1 when they found something to report:
+// a difference, or damage. The exit status is not a failure, and the JSON on stdout is the answer.
+if (sub === "diff" || sub === "textdiff") {
+  const differs = (positionals[1] ?? "").includes("different");
+  if (structured) {
+    process.stdout.write(JSON.stringify({
+      schema: "reader." + sub + "/1",
+      command: key,
+      args,
+      flags,
+      positionals,
+      identical: !differs,
+      changes: differs ? 1 : 0,
+      summary: { inserts: 0, deletes: 0, changes: differs ? 1 : 0, moves: 0, text: differs ? 1 : 0, pages: 0, graphics: 0, forms: 0, annotations: 0 }
+    }) + "\\n");
+  } else {
+    process.stdout.write((differs ? "1 difference" : "no differences") + "\\n");
+  }
+  process.exit(differs ? 1 : 0);
+}
+if (sub === "repair" && flags.includes("--check")) {
+  const damaged = first.includes("damaged");
+  if (structured) {
+    process.stdout.write(JSON.stringify({
+      schema: "reader.repair/1",
+      command: key,
+      args,
+      flags,
+      positionals,
+      damaged,
+      repairs: damaged ? [{ kind: "xref", description: "rebuilt the cross-reference table" }] : [],
+      pages_found: 3,
+      objects_lost: 0
+    }) + "\\n");
+  } else {
+    process.stdout.write((damaged ? "damaged:   yes" : "damaged:   no") + "\\n");
+  }
+  process.exit(damaged ? 1 : 0);
+}
+
+if (sub === "text") {
+  // Upstream overrides --format to JSON whenever --json is passed, so a Markdown request that carries it answers
+  // page records instead of prose. A test can therefore see whether --json was left off.
+  if (structured) {
+    const base = { schema: "reader.text/1", command: key, args, flags, positionals, format: "json" };
+    process.stdout.write(JSON.stringify({ ...base, page: 1, text: "Page 1 text" }) + "\\n");
+    process.stdout.write(JSON.stringify({ ...base, page: 2, text: "Page 2 text" }) + "\\n");
+    process.exit(0);
+  }
+  // text --format markdown writes Markdown prose, and that is what the provider wraps.
+  if (format === "markdown") {
+    process.stdout.write("# Page 1\\n\\nPage 1 text\\n\\n# Page 2\\n\\nPage 2 text\\n");
+    process.exit(0);
+  }
+  process.stdout.write("Page 1 text\\fPage 2 text\\n");
+  process.exit(0);
 }
 process.stdout.write(JSON.stringify({
   schema: "reader." + sub + "/1",

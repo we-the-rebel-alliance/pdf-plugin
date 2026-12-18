@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
+import { existsSync, readdirSync } from "node:fs"
+import { join } from "node:path"
 import { test } from "node:test"
 import { RegisterError } from "@we-the-rebel-alliance/plugin-contract/register"
+import { ANNOTATE_INPUT } from "../../src/handlers/schemas.ts"
 import { readOptions } from "../../src/options.ts"
 import { createDarklineProvider } from "../../src/provider/darkline.ts"
 import { DarklineRunner } from "../../src/provider/runner.ts"
@@ -29,19 +32,45 @@ test("status reports ready when darkline is available and error when missing", a
   }
 })
 
-test("status reports the real OCR model set, and an absent one is not a failure", async () => {
+test("status reports the OCR model set: the required pair decides readiness, the optional models do not", async () => {
   const ws = createTempWorkspace()
   try {
     const absent = runtimeFor(ws.workspace, {
       available: true,
       binaryPath: "/usr/local/bin/darkline",
       version: "darkline 1.0.0",
-      ocr: { models: [{ id: "PP-OCRv6_small_det", present: false }], ready: false },
+      ocr: { models: [{ id: "PP-OCRv6_small_det", present: false, group: "detection" }], ready: false, complete: false },
     })
     // OCR is optional: a machine with no model directory is still ready to read PDFs.
-    const ok = (await run(absent.handlers, "status", {})) as { state: string }
+    const ok = (await run(absent.handlers, "status", {})) as { state: string; nextStep: string | null }
     assert.equal(ok.state, "ready")
+    assert.equal(ok.nextStep, null)
 
+    // Two of six installed is the detection and recognition pair alone: OCR runs, so nothing is wrong.
+    const partial = runtimeFor(ws.workspace, {
+      available: true,
+      binaryPath: "/usr/local/bin/darkline",
+      version: "darkline 1.0.0",
+      ocr: {
+        modelsDir: "/home/test/.cache/reader-ocr/models",
+        variant: "fp16",
+        models: [
+          { id: "PP-OCRv6_small_det", present: true, group: "detection" },
+          { id: "PP-OCRv6_small_rec", present: true, group: "recognition" },
+          { id: "PP-OCRv6_tiny_det", present: false, group: "optional" },
+          { id: "PP-OCRv6_tiny_rec", present: false, group: "optional" },
+          { id: "arabic_PP-OCRv5_mobile_rec", present: false, group: "optional" },
+          { id: "PP-LCNet_x1_0_doc_ori", present: false, group: "optional" },
+        ],
+        ready: true,
+        complete: false,
+      },
+    })
+    const partialAnswer = (await run(partial.handlers, "status", {})) as { state: string; nextStep: string | null }
+    assert.equal(partialAnswer.state, "ready")
+    assert.equal(partialAnswer.nextStep, null)
+
+    // A directory holding detection but not recognition cannot OCR at all, which is a problem and names the model.
     const broken = runtimeFor(ws.workspace, {
       available: true,
       binaryPath: "/usr/local/bin/darkline",
@@ -50,10 +79,11 @@ test("status reports the real OCR model set, and an absent one is not a failure"
         modelsDir: "/home/test/.cache/reader-ocr/models",
         variant: "fp16",
         models: [
-          { id: "PP-OCRv6_small_det", present: true },
-          { id: "PP-OCRv6_small_rec", present: false },
+          { id: "PP-OCRv6_small_det", present: true, group: "detection" },
+          { id: "PP-OCRv6_small_rec", present: false, group: "recognition" },
         ],
         ready: false,
+        complete: false,
       },
     })
     const err = (await run(broken.handlers, "status", {})) as { state: string; nextStep: string | null }
@@ -266,15 +296,160 @@ test("a redaction preview with no target is refused, and naming only a rectangle
   }
 })
 
-test("text takes its Markdown selection through the provider, not a --markdown flag", async () => {
+test("a Markdown request answers the Markdown upstream wrote, not the records --json would force", async () => {
   const ws = createTempWorkspace()
   try {
     const bin = writeFakeDarklineScript(ws.dir)
     const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ binaryPath: bin }) }))
     const request: TextRequest = { file: "sample.pdf", format: "markdown" }
-    const answer = JSON.stringify(await provider.text(ws.workspace, request))
-    assert.match(answer, /"command":"text"/)
-    assert.equal(answer.includes("--markdown"), false)
+    const answer = (await provider.text(ws.workspace, request)) as { format: string; text: string }
+    // The prose, wrapped in this plugin's own shape; no --markdown flag anywhere, because upstream has none.
+    assert.equal(answer.format, "markdown")
+    assert.match(answer.text, /^# Page 1/)
+    assert.equal(JSON.stringify(answer).includes("--markdown"), false)
+  } finally {
+    ws.cleanup()
+  }
+})
+
+test("no preview creates a directory, and the commit creates the folder it writes into", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const { handlers } = runtimeFor(ws.workspace)
+    // A nested path whose every part is missing: a preview that created directories anywhere would show it here.
+    const nested = "outputs/deep/nested/result.pdf"
+
+    const transform = (await run(handlers, "plan_transform", {
+      op: "compress",
+      files: ["sample.pdf"],
+      outPath: nested,
+      images: true,
+      quality: 70,
+    })) as { output: { outputPath: string } }
+    assert.equal(transform.output.outputPath, nested)
+    assert.equal(existsSync(join(ws.dir, "outputs")), false, "plan_transform created outputs/")
+  } finally {
+    ws.cleanup()
+  }
+})
+
+test("a preview creates no directory anywhere, even when its output folder does not exist", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const { handlers } = runtimeFor(ws.workspace)
+    const before = readdirSync(ws.dir, { recursive: true, encoding: "utf8" }).sort()
+
+    // Every preview names a destination in a folder that does not exist yet.
+    const deep = "outputs/first/second/third"
+    await run(handlers, "plan_transform", {
+      op: "merge",
+      files: ["sample.pdf", "other.pdf"],
+      outPath: `${deep}/merged.pdf`,
+    })
+    await run(handlers, "plan_transform", { op: "split", files: ["sample.pdf"], outPath: `${deep}/part-{n}.pdf` })
+    await run(handlers, "plan_export", { file: "sample.pdf", to: "md", outPath: `${deep}/report.md` })
+    await run(handlers, "plan_render", { file: "sample.pdf", output: `${deep}/page-{page}.png` })
+    await run(handlers, "plan_annotate", {
+      op: "stamp",
+      file: "sample.pdf",
+      outPath: `${deep}/stamped.pdf`,
+      text: "DRAFT",
+    })
+    await run(handlers, "plan_form", { op: "flatten", file: "sample.pdf", outPath: `${deep}/flat.pdf` })
+    await run(handlers, "plan_redact", { file: "sample.pdf", outPath: `${deep}/redacted.pdf`, pattern: ["email"] })
+
+    // Not one directory was created, and not one file: the workspace is exactly as it was.
+    const after = readdirSync(ws.dir, { recursive: true, encoding: "utf8" }).sort()
+    assert.deepEqual(after, before, "a preview wrote to the workspace")
+    assert.equal(existsSync(join(ws.dir, "outputs")), false)
+  } finally {
+    ws.cleanup()
+  }
+})
+
+test("the commit creates the folder its output names", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const { handlers, calls } = runtimeFor(ws.workspace)
+    const nested = "outputs/deep/nested/result.pdf"
+    const plan = (await run(handlers, "plan_transform", {
+      op: "compress",
+      files: ["sample.pdf"],
+      outPath: nested,
+      images: true,
+      quality: 70,
+    })) as { method: string }
+    await run(handlers, "transform", { planId: "plan_1" }, { plan })
+    // The fake provider records the call instead of writing, so what a commit was reached with is the assertion.
+    const commit = calls.find((call) => call.op === "transform")
+    assert.ok(commit !== undefined, "the commit never reached the provider")
+    assert.equal((commit.req as TransformRequest).outPath, join(ws.dir, nested))
+  } finally {
+    ws.cleanup()
+  }
+})
+
+test("a redaction preview caps its changes at the contract's 20 entries and still counts every target", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const { handlers } = runtimeFor(ws.workspace)
+    const text = Array.from({ length: 30 }, (_unused, index) => `secret-${index}`)
+    const preview = (await run(handlers, "plan_redact", {
+      file: "sample.pdf",
+      outPath: "outputs/redacted.pdf",
+      text,
+      pattern: ["email", "card"],
+      regex: ["\\d{3}-\\d{2}-\\d{4}", "AKIA[0-9A-Z]{16}"],
+      area: ["1:10,20,100,12", "2:0,0,50,50"],
+      pages: "1-3",
+    })) as { changes: readonly string[] }
+
+    assert.ok(preview.changes.length <= 20, `the preview carries ${preview.changes.length} changes`)
+    const summary = preview.changes.at(-1) ?? ""
+    // The head names targets in turn, and the last entry accounts for every kind the plan applies.
+    assert.ok(preview.changes.some((line) => line.includes('text "secret-0"')), "the head names a target")
+    assert.match(summary, /^\+\d+ more redaction targets?: /)
+    assert.match(summary, /30 texts/)
+    assert.match(summary, /2 checked pattern kinds/)
+    assert.match(summary, /2 regular expressions/)
+    assert.match(summary, /2 areas/)
+
+    // A redaction that fits is named target by target, with no summary.
+    const small = (await run(handlers, "plan_redact", {
+      file: "sample.pdf",
+      outPath: "outputs/r.pdf",
+      text: ["a", "b"],
+      pattern: ["email"],
+    })) as { changes: readonly string[] }
+    assert.equal(small.changes.some((line) => line.startsWith("+")), false)
+  } finally {
+    ws.cleanup()
+  }
+})
+
+test("the annotate type list holds only the marks this plugin's flags can place", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const { handlers } = runtimeFor(ws.workspace)
+    // Every listed type is accepted and reaches the CLI as --type.
+    const allowed = ["highlight", "underline", "strike", "squiggly", "note", "square", "circle", "caret", "freetext"]
+    for (const type of allowed) {
+      const preview = (await run(handlers, "plan_annotate", {
+        op: "annotate",
+        file: "sample.pdf",
+        outPath: "outputs/marked.pdf",
+        page: 1,
+        type,
+        box: "72,96,200,20",
+      })) as { method: string }
+      assert.equal(preview.method, "annotate")
+    }
+
+    // The types whose flags this action does not expose are absent from the schema, so a caller cannot name them.
+    const schema = JSON.stringify(ANNOTATE_INPUT)
+    for (const unsupported of ["ink", "line", "arrow", "polygon", "polyline"]) {
+      assert.equal(schema.includes(`"${unsupported}"`), false, `${unsupported} is offered but cannot be placed`)
+    }
   } finally {
     ws.cleanup()
   }

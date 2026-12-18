@@ -43,7 +43,7 @@ trailing comment, so a tag moved upstream cannot change what runs here.
 ## `release.yml`
 
 A `v*` tag on a `master` commit whose CI passed creates the GitHub Release. The workflow checks that the tag names
-`package.json`'s version, runs the gate, writes the renamed copy's conformance report, packs the package, writes
+`package.json`'s version, runs the gate, writes the conformance report, packs the package, writes
 bare-filename `SHA256SUMS`, checks the files against it and creates the non-draft Release. Nothing is published to npm.
 
 ## What the bundle proves

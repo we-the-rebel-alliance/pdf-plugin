@@ -716,18 +716,13 @@
                 "strike",
                 "squiggly",
                 "note",
-                "ink",
                 "square",
                 "circle",
-                "line",
-                "arrow",
-                "polygon",
-                "polyline",
                 "caret",
                 "freetext"
               ],
               "title": "Annotation type",
-              "description": "The kind of markup to add."
+              "description": "The kind of markup to add: a text mark, a note, a shape, a caret or a text box."
             },
             "box": {
               "type": "string",

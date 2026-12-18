@@ -36,18 +36,36 @@ export type FormOp = "fill" | "flatten"
 /** `--outline` of `split`, `merge` and `pages`. */
 export type OutlineMode = "keep" | "files" | "none"
 
-/** One PP-OCR model directory the pin expects, and whether it holds a readable `inference.onnx`. */
+/**
+ * One model's part in OCR, as upstream assigns it (`crates/ocr/src/paddle.rs`).
+ *
+ * `detection` and `recognition` are the two halves recognition cannot run without, and each has alternatives upstream
+ * takes the first available of, so one present model in each group is enough. `optional` marks a model upstream uses
+ * when it is installed and carries on without: the Arabic recogniser, the orientation model and the fast pair.
+ */
+export type OcrModelGroup = "detection" | "recognition" | "optional"
+
+/** One PP-OCR model directory the pin expects, whether it holds `inference.onnx`, and its part in OCR. */
 export interface OcrModelStatus {
   readonly id: string
   readonly present: boolean
+  readonly group: OcrModelGroup
 }
 
-/** What `status` learned about the local OCR models: the path searched, the pinned variant, and every model. */
+/**
+ * What `status` learned about the local OCR models: the path searched, the pinned variant, every model, and two
+ * separate verdicts.
+ *
+ * `ready` is upstream's own test, one detection and one recognition model present, which is what OCR needs to run.
+ * `complete` is every model the pin lists, which the optional Arabic, orientation and fast models decide. A machine
+ * with the pair and nothing else reads scanned pages, so it is ready and not complete.
+ */
 export interface OcrStatus {
   readonly modelsDir?: string | undefined
   readonly variant?: string | undefined
   readonly models: readonly OcrModelStatus[]
   readonly ready: boolean
+  readonly complete: boolean
 }
 
 export interface BinaryStatus {

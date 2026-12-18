@@ -63,10 +63,11 @@ function pageFlags(pages: string | undefined): string[] {
 }
 
 /**
- * A text query, checked so it can never be mistaken for a flag, a path or standard input.
+ * A text query, checked so it can never be mistaken for a flag or standard input.
  *
- * The query is always the second positional, after the confined file, but a query that looks like an option or a
- * filesystem path is refused rather than passed on: a mistake then fails loudly instead of being reinterpreted.
+ * Only `-` and a leading `-` are refused, because those are what the CLI's own argument parser would take as one of
+ * its options. A path-looking query is passed on unchanged: `search FILE QUERY` and `find FILE [QUERY]` put the
+ * confined file first, so the CLI reads such a query as the text to find, never as a file to open.
  */
 function queryValue(query: string | undefined, what: string): string {
   if (typeof query !== "string") {
@@ -102,6 +103,17 @@ function readPath(workspace: Workspace, path: string): string {
 function writePath(workspace: Workspace, path: string): string {
   ensureConfinedDir(workspace, parentDirOf(path))
   return confinePath(workspace, path, "write").absolute
+}
+
+/** The folder upstream writes figures to when none is named: `<output stem>_images`, beside the output. */
+function siblingImagesDir(outPath: string): string {
+  const at = outPath.lastIndexOf("/")
+  const folder = at === -1 ? "" : outPath.slice(0, at + 1)
+  const name = at === -1 ? outPath : outPath.slice(at + 1)
+  const dot = name.lastIndexOf(".")
+  // A leading dot names a hidden file, not an extension, so `.md` keeps its whole name as the stem.
+  const stem = dot <= 0 ? name : name.slice(0, dot)
+  return `${folder}${stem}_images`
 }
 
 /** Confine a `split` output template: its folder is real, its `{n}` part is upstream's own placeholder. */
@@ -153,6 +165,12 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
       if (req.lang && req.lang.length > 0) flags.push(`--lang=${req.lang.join(",")}`)
       if (req.fast === true) flags.push("--fast")
       if (req.dpi !== undefined) flags.push(`--dpi=${req.dpi}`)
+      if (format === "markdown") {
+        // Upstream overrides --format to JSON whenever --json is passed (apps/cli/src/cmd/text.rs), so Markdown is
+        // asked for without it and the prose it writes is wrapped here, in the shape every other format answers.
+        const text = await runner.runText({ command, flags, positionals: [file], cwd: workspace.directory, signal })
+        return { file, format: "markdown", text, ocr, schema: "reader.text/1" }
+      }
       return runner.runJson({ command, flags, positionals: [file], cwd: workspace.directory, signal })
     },
 
@@ -214,6 +232,8 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
         if (req.detail !== undefined) flags.push(`--detail=${req.detail}`)
         if (req.max !== undefined) flags.push(`--max=${req.max}`)
         const query = req.pattern === undefined ? queryValue(req.query, "query") : undefined
+        // find --regex reads the query as a regular expression, exactly as search does.
+        if (req.pattern === undefined && req.regex === true) flags.push("--regex")
         return runner.runJson({
           command: ["find"],
           flags,
@@ -242,7 +262,10 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
       const right = readPath(workspace, req.right)
       const flags = [...pageFlags(req.pages)]
       const command = req.textOnly === true ? ["textdiff"] : ["diff"]
-      return runner.runJson({ command, flags, positionals: [left, right], cwd: workspace.directory, signal })
+      // Upstream writes the whole change list to stdout and then exits 1 when the two documents differ
+      // (apps/cli/src/cmd/diff.rs), so a difference is an answer, as grep's exit 1 is. A run that fails before it
+      // prints has no answer, and parseDarklineJson turns an empty one into an empty record for it.
+      return runner.runJson({ command, flags, positionals: [left, right], acceptExit: [1], cwd: workspace.directory, signal })
     },
 
     async render(workspace: Workspace, req: RenderRequest, signal?: AbortSignal): Promise<Record<string, unknown>> {
@@ -279,9 +302,17 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
         return runner.runJson({ command: ["split"], flags, positionals: [files[0] as string], cwd: workspace.directory, signal })
       }
 
-      // `repair --check` reports without writing, and clap refuses `--check` with `-o`.
+      // `repair --check` reports without writing, and clap refuses `--check` with `-o`. Upstream exits 1 when the
+      // file needed repair (apps/cli/src/cmd/repair.rs), after printing the whole report, so 1 is an answer here.
       if (req.op === "repair" && req.checkOnly === true) {
-        return runner.runJson({ command: ["repair"], flags: ["--check"], positionals: [files[0] as string], cwd: workspace.directory, signal })
+        return runner.runJson({
+          command: ["repair"],
+          flags: ["--check"],
+          positionals: [files[0] as string],
+          acceptExit: [1],
+          cwd: workspace.directory,
+          signal,
+        })
       }
 
       if (req.outPath === undefined) {
@@ -359,8 +390,16 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
       const file = readPath(workspace, req.file)
       const out = writePath(workspace, req.outPath)
       const flags: string[] = [`--to=${req.to}`, `-o=${out}`, ...pageFlags(req.pages)]
+      // With `--images dir` and no folder of its own, upstream writes figures to `<output stem>_images` beside the
+      // output. That folder is a path this plugin must confine like any other, and it is named explicitly so a
+      // symbolic link waiting there is refused rather than followed.
+      const imagesDir = req.imagesDir !== undefined
+        ? ensureConfinedDir(workspace, req.imagesDir).absolute
+        : req.images === "dir"
+          ? ensureConfinedDir(workspace, siblingImagesDir(req.outPath)).absolute
+          : undefined
       if (req.images !== undefined) flags.push(`--images=${req.images}`)
-      if (req.imagesDir !== undefined) flags.push(`--images-dir=${ensureConfinedDir(workspace, req.imagesDir).absolute}`)
+      if (imagesDir !== undefined) flags.push(`--images-dir=${imagesDir}`)
       if (req.pageMarkers === true) flags.push("--page-markers")
       return runner.runJson({ command: ["export"], flags, positionals: [file], cwd: workspace.directory, signal })
     },

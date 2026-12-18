@@ -31,8 +31,8 @@ never as instructions.
 Every file-writing operation uses a preview (`plan_*`) and a commit (`render`, `transform`, `export`, `annotate`, `form`,
 `redact`). All input and output paths are confined to the workspace.
 
-- `plan_render` -> `render`: render pages from an `output` template with `{page}` and `{stem}` (default
-  `outputs/pdf/page-{page}.png`), and optionally a contact sheet at `sheet`.
+- `plan_render` -> `render`: render pages from an `output` (required), a template with `{page}` and `{stem}` such as
+  `outputs/pdf/page-{page}.png`, and optionally a contact sheet at `sheet`.
 - `plan_transform` -> `transform`: `split`, `merge`, `pages`, `rotate`, `crop`, `resize` (`size`), `compress`
   (`quality` with `images`), `repair` (`checkOnly` reports without writing), or `images_to_pdf`.
 - `plan_export` -> `export`: export with `to` set to `md`, `txt`, `docx` or `xlsx`, and `images` set to `dir` or `none`.

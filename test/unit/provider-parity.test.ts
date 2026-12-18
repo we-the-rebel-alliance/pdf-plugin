@@ -8,7 +8,7 @@
  * positional of `search` and `find`, and that an outside path cannot ride in on the query.
  */
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -191,18 +191,55 @@ test("render writes with -o and --sheet, never --out-dir or --contact-sheet", as
   }
 })
 
-test("text selects Markdown with --format markdown, and words with the words subcommand", async () => {
+test("text asks for Markdown without --json, because upstream would override the format, and wraps the prose", async () => {
   const h = harness()
   try {
-    // `text` streams one record per page, so the answer carries them as records; each names the command it ran.
-    // `text` streams one record per page, so the answer carries them as records; each names the command it ran.
-    const markdown = JSON.stringify(await h.provider.text(h.workspace, { file: "sample.pdf", format: "markdown" }))
-    assert.match(markdown, /"command":"text"/)
-    assert.match(markdown, /"--format/)
-    assert.equal(markdown.includes("--markdown"), false)
+    const markdown = (await h.provider.text(h.workspace, { file: "sample.pdf", format: "markdown" })) as {
+      format: string
+      text: string
+      file: string
+    }
+    // The answer is the Markdown upstream wrote, not the page records a --json run would have produced.
+    assert.equal(markdown.format, "markdown")
+    assert.match(markdown.text, /^# Page 1/)
+    assert.match(markdown.text, /Page 2 text/)
+    assert.equal(markdown.file, join(h.dir, "sample.pdf"))
+
+    // A structured format still asks for JSON, and answers records.
+    const plain = (await h.provider.text(h.workspace, { file: "sample.pdf" })) as unknown as { records: unknown[] }
+    assert.equal(Array.isArray(plain.records), true)
 
     const words = JSON.stringify(await h.provider.text(h.workspace, { file: "sample.pdf", format: "words" }))
     assert.match(words, /"command":"words"/)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a run that asks for Markdown passes no --json, and one that asks for structure does", async () => {
+  const h = harness()
+  try {
+    // The runner decides the argument list, so the test reads what it was handed.
+    const seen: string[][] = []
+    const runner = new DarklineRunner({
+      options: readOptions({ binaryPath: writeFakeDarklineScript(h.dir) }),
+      exec: async (_file, args) => {
+        seen.push([...args])
+        return args.includes("--json")
+          ? { stdout: '{"schema":"reader.text/1","page":1,"text":"Page 1 text"}\n', stderr: "" }
+          : { stdout: "# Markdown\n", stderr: "" }
+      },
+    })
+    const provider = createDarklineProvider(runner)
+    await provider.text(h.workspace, { file: "sample.pdf", format: "markdown" })
+    const markdownArgs = seen[0] ?? []
+    assert.equal(markdownArgs.includes("--json"), false, `a Markdown run passed --json: ${markdownArgs.join(" ")}`)
+    assert.ok(markdownArgs.includes("--format=markdown"))
+    assert.ok(markdownArgs.includes("--quiet"))
+
+    await provider.text(h.workspace, { file: "sample.pdf" })
+    const plainArgs = seen[1] ?? []
+    assert.ok(plainArgs.includes("--json"), `a structured run did not pass --json: ${plainArgs.join(" ")}`)
   } finally {
     h.cleanup()
   }
@@ -450,6 +487,132 @@ test("no password flag, no network command and no stdin path can reach a child p
       () => h.provider.info(h.workspace, { file: "-" }),
       isSourceError("INPUT_INVALID"),
     )
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("diff, textdiff and repair --check answer their JSON when upstream exits 1, not UNAVAILABLE", async () => {
+  const h = harness()
+  try {
+    // The fake binary decides what it found from the file names, so the documents it compares exist.
+    writeFileSync(join(h.dir, "different.pdf"), "%PDF-1.7\n3 0 obj<<>>endobj\n")
+    writeFileSync(join(h.dir, "damaged.pdf"), "%PDF-1.7\n4 0 obj<<>>endobj\n")
+
+    // A difference and damage are answers, and upstream signals them with exit status 1 after printing everything.
+    const diff = (await h.provider.diff(h.workspace, { left: "sample.pdf", right: "different.pdf" })) as unknown as {
+      command: string
+      identical: boolean
+    }
+    assert.equal(diff.command, "diff")
+    assert.equal(diff.identical, false)
+
+    const textdiff = (await h.provider.diff(h.workspace, {
+      left: "sample.pdf",
+      right: "different.pdf",
+      textOnly: true,
+    })) as unknown as { command: string; identical: boolean }
+    assert.equal(textdiff.command, "textdiff")
+    assert.equal(textdiff.identical, false)
+
+    const repair = (await h.provider.transform(h.workspace, {
+      op: "repair",
+      files: ["damaged.pdf"],
+      checkOnly: true,
+    })) as unknown as { damaged: boolean; pages_found: number }
+    assert.equal(repair.damaged, true)
+    assert.equal(repair.pages_found, 3)
+
+    // A run that found nothing exits 0, and answers the same shape.
+    const same = (await h.provider.diff(h.workspace, { left: "sample.pdf", right: "other.pdf" })) as unknown as {
+      identical: boolean
+    }
+    assert.equal(same.identical, true)
+    const sound = (await h.provider.transform(h.workspace, {
+      op: "repair",
+      files: ["sample.pdf"],
+      checkOnly: true,
+    })) as unknown as { damaged: boolean }
+    assert.equal(sound.damaged, false)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("diff still refuses a failure that carries no answer", async () => {
+  const h = harness()
+  try {
+    writeFileSync(join(h.dir, "invalid.pdf"), "%PDF")
+    await assert.rejects(
+      () => h.provider.diff(h.workspace, { left: "invalid.pdf", right: "sample.pdf" }),
+      isSourceError("INPUT_INVALID"),
+    )
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("find forwards --regex when the query is a regular expression", async () => {
+  const h = harness()
+  try {
+    const regex = (await h.provider.search(h.workspace, {
+      mode: "find",
+      files: ["sample.pdf"],
+      query: "inv[0-9]+",
+      regex: true,
+    })) as unknown as Answer
+    assert.equal(regex.command, "find")
+    assert.ok(regex.flags.includes("--regex"))
+    assert.deepEqual(regex.positionals, [join(h.dir, "sample.pdf"), "inv[0-9]+"])
+
+    // A literal query passes no --regex.
+    const literal = (await h.provider.search(h.workspace, { mode: "find", files: ["sample.pdf"], query: "invoice" })) as unknown as Answer
+    assert.equal(literal.flags.includes("--regex"), false)
+
+    // A pattern kind takes no query, so --regex would be meaningless there.
+    const pattern = (await h.provider.search(h.workspace, {
+      mode: "find",
+      files: ["sample.pdf"],
+      pattern: "email",
+      regex: true,
+    })) as unknown as Answer
+    assert.equal(pattern.flags.includes("--regex"), false)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("export confines the sibling <stem>_images folder, and refuses a link there", async () => {
+  const h = harness()
+  try {
+    const extracting = (await h.provider.exportPdf(h.workspace, {
+      file: "sample.pdf",
+      to: "md",
+      outPath: "outputs/report.md",
+      images: "dir",
+    })) as unknown as Answer
+    assert.equal(extracting.command, "export")
+    // The folder upstream would write to is named explicitly, so it was confined rather than assumed.
+    assert.ok(extracting.flags.includes("--images-dir"))
+    assert.ok(existsSync(join(h.dir, "outputs/report_images")))
+
+    // A symbolic link waiting at that name is refused instead of followed.
+    const escaped = mkdtempSync(join(tmpdir(), "pdf-export-outside-"))
+    try {
+      mkdirSync(join(h.dir, "second"), { recursive: true })
+      symlinkSync(escaped, join(h.dir, "second", "leak_images"))
+      await assert.rejects(
+        () => h.provider.exportPdf(h.workspace, {
+          file: "sample.pdf",
+          to: "md",
+          outPath: "second/leak.md",
+          images: "dir",
+        }),
+        isSourceError("INPUT_INVALID"),
+      )
+    } finally {
+      rmSync(escaped, { recursive: true, force: true })
+    }
   } finally {
     h.cleanup()
   }

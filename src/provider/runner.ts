@@ -8,12 +8,13 @@
  * list is refused with `INPUT_INVALID` before anything runs.
  */
 import { execFile as execFileCallback } from "node:child_process"
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import pin from "../../manifest/darkline.json" with { type: "json" }
 import type { PdfOptions } from "../options.ts"
-import type { BinaryStatus, OcrModelStatus } from "./types.ts"
+import type { BinaryStatus, OcrModelGroup, OcrModelStatus } from "./types.ts"
 
 /** The upstream commands this plugin may run, with every flag each one takes that the provider can reach. */
 const COMMANDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
@@ -54,25 +55,50 @@ const COMMANDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   redact: ["--text", "--pattern", "--regex", "--area", "--id", "--pages", "--fill", "--allow-incomplete", "--remove-hidden", "-o", "--output"],
 })
 
-/** The pinned model directories this plugin's manifest expects, read from `manifest/darkline.json`. */
-const PIN_MANIFEST = new URL("../../manifest/darkline.json", import.meta.url)
+/**
+ * The group each model belongs to, by upstream's own rules (`crates/ocr/src/paddle.rs`, `from_models_dir`).
+ *
+ * Detection and recognition each have a set upstream takes the first available of, so one model in each group is
+ * what OCR needs. Everything else is used when it exists and skipped when it does not.
+ */
+const MODEL_GROUPS: Readonly<Record<string, OcrModelGroup>> = Object.freeze({
+  "PP-OCRv6_small_det": "detection",
+  "PP-OCRv5_mobile_det": "detection",
+  "PP-OCRv6_small_rec": "recognition",
+  "PP-OCRv5_mobile_rec": "recognition",
+  "arabic_PP-OCRv5_mobile_rec": "optional",
+  "PP-OCRv6_tiny_det": "optional",
+  "PP-OCRv6_tiny_rec": "optional",
+  "PP-LCNet_x1_0_doc_ori": "optional",
+})
+
+/** The group a model belongs to; one this plugin has not seen is optional, so it can never make OCR look broken. */
+export function ocrModelGroup(id: string): OcrModelGroup {
+  return MODEL_GROUPS[id] ?? "optional"
+}
 
 interface PinFile {
   readonly ocrModels?: { readonly variant?: unknown; readonly files?: ReadonlyArray<{ readonly model?: unknown }> }
 }
 
-/** The OCR models the pin expects, by id, and the variant, or empty when the manifest cannot be read. */
+/**
+ * The models the pin lists, with the variant an installer places.
+ *
+ * The import is static, so esbuild inlines the pin into `dist/index.js`: resolving `manifest/darkline.json` at run
+ * time worked only from source and pointed outside the package once bundled.
+ */
 export function pinnedOcrModels(): { readonly variant?: string | undefined; readonly models: readonly string[] } {
-  try {
-    const text = readFileSync(PIN_MANIFEST, "utf8")
-    const parsed = JSON.parse(text) as PinFile
-    const files = parsed.ocrModels?.files ?? []
-    const ids = [...new Set(files.map((entry) => entry.model).filter((id): id is string => typeof id === "string" && id !== ""))]
-    const variant = typeof parsed.ocrModels?.variant === "string" ? parsed.ocrModels.variant : undefined
-    return { ...(variant === undefined ? {} : { variant }), models: ids }
-  } catch {
-    return { models: [] }
-  }
+  const parsed = pin as PinFile
+  const files = parsed.ocrModels?.files ?? []
+  const ids = [...new Set(files.map((entry) => entry.model).filter((id): id is string => typeof id === "string" && id !== ""))]
+  const variant = typeof parsed.ocrModels?.variant === "string" ? parsed.ocrModels.variant : undefined
+  return { ...(variant === undefined ? {} : { variant }), models: ids }
+}
+
+/** Whether OCR can run with these models: one detection and one recognition model present, as upstream requires. */
+export function ocrReady(models: readonly OcrModelStatus[]): boolean {
+  const has = (group: OcrModelGroup) => models.some((model) => model.group === group && model.present)
+  return has("detection") && has("recognition")
 }
 
 const PRESERVED_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "TZ"] as const
@@ -205,14 +231,15 @@ export function resolveOcrModelsDir(
   return undefined
 }
 
-/** Every pinned model's `inference.onnx` under `modelsDir`, as `status` reports it. */
+/** Every model under `modelsDir`, with its group, as `status` reports it. */
 export function ocrModelsIn(modelsDir: string | undefined, models: readonly string[]): readonly OcrModelStatus[] {
-  if (modelsDir === undefined) return models.map((id) => ({ id, present: false }))
   return models.map((id) => {
+    const group = ocrModelGroup(id)
+    if (modelsDir === undefined) return { id, present: false, group }
     try {
-      return { id, present: statSync(join(modelsDir, id, "inference.onnx")).isFile() }
+      return { id, present: statSync(join(modelsDir, id, "inference.onnx")).isFile(), group }
     } catch {
-      return { id, present: false }
+      return { id, present: false, group }
     }
   })
 }
@@ -399,13 +426,17 @@ export class DarklineRunner {
 
   async checkStatus(signal?: AbortSignal): Promise<BinaryStatus> {
     const binaryPath = resolveDarklineBinary(this.options, this.env)
-    const pin = pinnedOcrModels()
+    const pinned = pinnedOcrModels()
     const ocrModelsDir = resolveOcrModelsDir(this.options, this.env, binaryPath)
+    const models = ocrModelsIn(ocrModelsDir, pinned.models)
+    // `ready` is upstream's own test, one detection and one recognition model. `complete` is every pinned model,
+    // which the optional Arabic, orientation and fast models decide.
     const ocr = {
       ...(ocrModelsDir === undefined ? {} : { modelsDir: ocrModelsDir }),
-      ...(pin.variant === undefined ? {} : { variant: pin.variant }),
-      models: ocrModelsIn(ocrModelsDir, pin.models),
-      ready: ocrModelsDir !== undefined && ocrModelsIn(ocrModelsDir, pin.models).every((model) => model.present),
+      ...(pinned.variant === undefined ? {} : { variant: pinned.variant }),
+      models,
+      ready: ocrReady(models),
+      complete: ocrModelsDir !== undefined && models.every((model) => model.present),
     }
     if (binaryPath === undefined) {
       return {
@@ -437,11 +468,42 @@ export class DarklineRunner {
     readonly command: readonly string[]
     readonly flags?: readonly string[] | undefined
     readonly positionals?: readonly string[] | undefined
-    /** Exit statuses that carry a usable answer, such as `grep`'s 1 for no match. */
+    /** Exit statuses that carry a usable answer, such as grep's 1 for no match. */
     readonly acceptExit?: readonly number[] | undefined
     readonly cwd: string
     readonly signal?: AbortSignal | undefined
   }): Promise<Record<string, unknown>> {
+    return parseDarklineJson(await this.run(input))
+  }
+
+  /**
+   * Run an allowed command and answer its standard output exactly as written.
+   *
+   * `text --format markdown` is the one command whose answer is prose: upstream overrides `--format` to JSON when
+   * `--json` is given (`apps/cli/src/cmd/text.rs`), so asking for JSON there silently returns records instead of
+   * Markdown. This path keeps the raw bytes and lets the provider wrap them in a structured answer of its own.
+   */
+  async runText(input: {
+    readonly command: readonly string[]
+    readonly flags?: readonly string[] | undefined
+    readonly positionals?: readonly string[] | undefined
+    readonly cwd: string
+    readonly signal?: AbortSignal | undefined
+  }): Promise<string> {
+    return this.run({ ...input, json: false })
+  }
+
+  /** Run an allowed command and answer its standard output, accepting the listed exit statuses as answers. */
+  private async run(input: {
+    readonly command: readonly string[]
+    readonly flags?: readonly string[] | undefined
+    readonly positionals?: readonly string[] | undefined
+    readonly acceptExit?: readonly number[] | undefined
+    /** Whether to ask for JSON. A Markdown run writes prose, so it is asked without. */
+    readonly json?: boolean | undefined
+    readonly cwd: string
+    readonly signal?: AbortSignal | undefined
+  }): Promise<string> {
     assertAllowed(input.command, input.flags ?? [])
     const binaryPath = resolveDarklineBinary(this.options, this.env)
     if (binaryPath === undefined) {
@@ -452,7 +514,12 @@ export class DarklineRunner {
       })
     }
     const ocrModelsDir = resolveOcrModelsDir(this.options, this.env, binaryPath)
-    const argv: string[] = [...input.command, "--json", "--quiet", ...(input.flags ?? [])]
+    const argv: string[] = [
+      ...input.command,
+      ...(input.json === false ? [] : ["--json"]),
+      "--quiet",
+      ...(input.flags ?? []),
+    ]
     if ((input.positionals?.length ?? 0) > 0) {
       argv.push("--", ...(input.positionals ?? []))
     }
@@ -464,11 +531,11 @@ export class DarklineRunner {
         maxBuffer: this.options.maxOutputBytes,
         signal: input.signal,
       })
-      return parseDarklineJson(stdout)
+      return stdout
     } catch (error) {
       const err = failureOf(error)
       if (err.code !== undefined && (input.acceptExit ?? []).includes(err.code)) {
-        return parseDarklineJson(err.stdout)
+        return err.stdout
       }
       throw mapFailure(error)
     }

@@ -23409,9 +23409,12 @@ var ANNOTATE_INPUT = {
     page: { type: "integer", minimum: 1, title: "Page", description: "The 1-based page for an annotation or link." },
     type: {
       type: "string",
-      enum: ["highlight", "underline", "strike", "squiggly", "note", "ink", "square", "circle", "line", "arrow", "polygon", "polyline", "caret", "freetext"],
+      // Only the marks this plugin's flags can place: a line, arrow, polygon or polyline needs --from, --to or
+      // --points and an ink mark needs --points, none of which this action exposes, so offering them would promise
+      // a mark that could only ever be refused.
+      enum: ["highlight", "underline", "strike", "squiggly", "note", "square", "circle", "caret", "freetext"],
       title: "Annotation type",
-      description: "The kind of markup to add."
+      description: "The kind of markup to add: a text mark, a note, a shape, a caret or a text box."
     },
     box: { type: "string", minLength: 1, title: "Box", description: "The area in page points, x,y,w,h, such as 72,96,200,20." },
     text: { type: "string", minLength: 1, title: "Text", description: "The stamp words, or an annotation's note." },
@@ -23663,7 +23666,6 @@ function planTransformHandler(deps) {
           );
         }
         const out = confinePath(ws, raw.outPath, "write");
-        ensureConfinedDir(ws, folderOf(raw.outPath));
         const req = { ...raw, files, outPath: out.absolute };
         const isTemplate = out.relative.includes("{n}") || out.relative.includes("{start}");
         const changes = [
@@ -23869,14 +23871,29 @@ function commitFormHandler(deps) {
     }
   };
 }
-function redactTargets(raw) {
+var MAX_CHANGES = 20;
+function counted(total, one) {
+  return `${total} ${total === 1 ? one : `${one}s`}`;
+}
+function redactTargets(raw, budget) {
   const lines = [];
   for (const value of raw.text ?? []) lines.push(`Remove every occurrence of the text "${value}".`);
   for (const kind of raw.pattern ?? []) lines.push(`Remove every checked ${kind} pattern match.`);
   for (const expression of raw.regex ?? []) lines.push(`Remove every match of the regular expression /${expression}/.`);
   for (const area of raw.area ?? []) lines.push(`Clear the area ${area} entirely.`);
   if (raw.pages !== void 0) lines.push(`Search pages ${raw.pages} for text, patterns and regular expressions.`);
-  return lines;
+  if (lines.length <= budget) return lines;
+  const held = lines.slice(budget - 1);
+  const kinds = [
+    (raw.text ?? []).length === 0 ? void 0 : counted((raw.text ?? []).length, "text"),
+    (raw.pattern ?? []).length === 0 ? void 0 : counted((raw.pattern ?? []).length, "checked pattern kind"),
+    (raw.regex ?? []).length === 0 ? void 0 : counted((raw.regex ?? []).length, "regular expression"),
+    (raw.area ?? []).length === 0 ? void 0 : counted((raw.area ?? []).length, "area")
+  ].filter((kind) => kind !== void 0);
+  return [
+    ...lines.slice(0, budget - 1),
+    `+${counted(held.length, "more redaction target")}: ${kinds.join(", ")} in all, every one applied.`
+  ];
 }
 function planRedactHandler(deps) {
   return {
@@ -23900,14 +23917,12 @@ function planRedactHandler(deps) {
         const file3 = confinePath(ws, raw.file, "read");
         const out = confinePath(ws, raw.outPath, "write");
         const req = { ...raw, file: file3.absolute, outPath: out.absolute };
+        const opening = `Permanently redact from "${file3.relative}", writing "${out.relative}".`;
+        const notice = overwriteNotice(out.absolute, out.relative);
         return {
           method: "redact",
           output: { operation: "redact", outputPath: out.relative },
-          changes: [
-            `Permanently redact from "${file3.relative}", writing "${out.relative}".`,
-            ...redactTargets(raw),
-            ...overwriteNotice(out.absolute, out.relative)
-          ],
+          changes: [opening, ...redactTargets(raw, MAX_CHANGES - 1 - notice.length), ...notice],
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req
@@ -24182,6 +24197,14 @@ function writePath(workspace, path) {
   ensureConfinedDir(workspace, parentDirOf(path));
   return confinePath(workspace, path, "write").absolute;
 }
+function siblingImagesDir(outPath) {
+  const at = outPath.lastIndexOf("/");
+  const folder = at === -1 ? "" : outPath.slice(0, at + 1);
+  const name = at === -1 ? outPath : outPath.slice(at + 1);
+  const dot = name.lastIndexOf(".");
+  const stem = dot <= 0 ? name : name.slice(0, dot);
+  return `${folder}${stem}_images`;
+}
 function templatePath(workspace, template) {
   if (!template.includes("{n}") && !template.includes("{start}")) {
     throw invalid(
@@ -24225,6 +24248,10 @@ function createDarklineProvider(runner) {
       if (req.lang && req.lang.length > 0) flags.push(`--lang=${req.lang.join(",")}`);
       if (req.fast === true) flags.push("--fast");
       if (req.dpi !== void 0) flags.push(`--dpi=${req.dpi}`);
+      if (format === "markdown") {
+        const text3 = await runner.runText({ command, flags, positionals: [file3], cwd: workspace.directory, signal });
+        return { file: file3, format: "markdown", text: text3, ocr, schema: "reader.text/1" };
+      }
       return runner.runJson({ command, flags, positionals: [file3], cwd: workspace.directory, signal });
     },
     async search(workspace, req, signal) {
@@ -24276,6 +24303,7 @@ function createDarklineProvider(runner) {
         if (req.detail !== void 0) flags2.push(`--detail=${req.detail}`);
         if (req.max !== void 0) flags2.push(`--max=${req.max}`);
         const query2 = req.pattern === void 0 ? queryValue(req.query, "query") : void 0;
+        if (req.pattern === void 0 && req.regex === true) flags2.push("--regex");
         return runner.runJson({
           command: ["find"],
           flags: flags2,
@@ -24301,7 +24329,7 @@ function createDarklineProvider(runner) {
       const right = readPath(workspace, req.right);
       const flags = [...pageFlags(req.pages)];
       const command = req.textOnly === true ? ["textdiff"] : ["diff"];
-      return runner.runJson({ command, flags, positionals: [left, right], cwd: workspace.directory, signal });
+      return runner.runJson({ command, flags, positionals: [left, right], acceptExit: [1], cwd: workspace.directory, signal });
     },
     async render(workspace, req, signal) {
       const file3 = readPath(workspace, req.file);
@@ -24334,7 +24362,14 @@ function createDarklineProvider(runner) {
         return runner.runJson({ command: ["split"], flags: flags2, positionals: [files[0]], cwd: workspace.directory, signal });
       }
       if (req.op === "repair" && req.checkOnly === true) {
-        return runner.runJson({ command: ["repair"], flags: ["--check"], positionals: [files[0]], cwd: workspace.directory, signal });
+        return runner.runJson({
+          command: ["repair"],
+          flags: ["--check"],
+          positionals: [files[0]],
+          acceptExit: [1],
+          cwd: workspace.directory,
+          signal
+        });
       }
       if (req.outPath === void 0) {
         throw invalid(`"${req.op}" needs an output path`, "Pass outPath for the result.");
@@ -24409,8 +24444,9 @@ function createDarklineProvider(runner) {
       const file3 = readPath(workspace, req.file);
       const out = writePath(workspace, req.outPath);
       const flags = [`--to=${req.to}`, `-o=${out}`, ...pageFlags(req.pages)];
+      const imagesDir = req.imagesDir !== void 0 ? ensureConfinedDir(workspace, req.imagesDir).absolute : req.images === "dir" ? ensureConfinedDir(workspace, siblingImagesDir(req.outPath)).absolute : void 0;
       if (req.images !== void 0) flags.push(`--images=${req.images}`);
-      if (req.imagesDir !== void 0) flags.push(`--images-dir=${ensureConfinedDir(workspace, req.imagesDir).absolute}`);
+      if (imagesDir !== void 0) flags.push(`--images-dir=${imagesDir}`);
       if (req.pageMarkers === true) flags.push("--page-markers");
       return runner.runJson({ command: ["export"], flags, positionals: [file3], cwd: workspace.directory, signal });
     },
@@ -24548,9 +24584,123 @@ function createDarklineProvider(runner) {
 
 // src/provider/runner.ts
 import { execFile as execFileCallback } from "node:child_process";
-import { existsSync as existsSync4, readFileSync as readFileSync4, statSync as statSync2 } from "node:fs";
+import { existsSync as existsSync4, statSync as statSync2 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { delimiter, dirname as dirname4, join as join3 } from "node:path";
+
+// manifest/darkline.json
+var darkline_default = {
+  schemaVersion: 1,
+  upstream: {
+    repository: "anomalyco/darkline",
+    commit: "4bb67b36ad796df38636b937e23631f845661c3e",
+    license: "MIT OR Apache-2.0",
+    rustToolchain: "1.99.1"
+  },
+  targets: {
+    "linux-x64-musl": {
+      triple: "x86_64-unknown-linux-musl",
+      binary: "darkline",
+      static: true
+    },
+    "linux-arm64-musl": {
+      triple: "aarch64-unknown-linux-musl",
+      binary: "darkline",
+      static: true
+    },
+    "darwin-arm64": {
+      triple: "aarch64-apple-darwin",
+      binary: "darkline",
+      static: false
+    },
+    "darwin-x64": {
+      triple: "x86_64-apple-darwin",
+      binary: "darkline",
+      static: false
+    }
+  },
+  ocrModels: {
+    variant: "fp16",
+    license: "Apache-2.0",
+    baseUrl: "https://anoma.ly/release/darkline/files",
+    files: [
+      {
+        model: "PP-OCRv6_small_det",
+        filename: "inference.onnx",
+        publishedName: "PP-OCRv6_small_det-fp16.onnx",
+        sha256: "b53dc00c618e9c77d2602b815527d9c4ac74a4916b54971e4da9643bbc8364cc"
+      },
+      {
+        model: "PP-OCRv6_small_det",
+        filename: "inference.yml",
+        publishedName: "PP-OCRv6_small_det.yml",
+        sha256: "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516"
+      },
+      {
+        model: "PP-OCRv6_small_rec",
+        filename: "inference.onnx",
+        publishedName: "PP-OCRv6_small_rec-fp16.onnx",
+        sha256: "3d994c22285b8dba95d3e92add80191640054e92c316bb04b6b303a562947743"
+      },
+      {
+        model: "PP-OCRv6_small_rec",
+        filename: "inference.yml",
+        publishedName: "PP-OCRv6_small_rec.yml",
+        sha256: "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+      },
+      {
+        model: "PP-OCRv6_tiny_det",
+        filename: "inference.onnx",
+        publishedName: "PP-OCRv6_tiny_det-fp16.onnx",
+        sha256: "ff8cc3111288b0b1c2c364a5c9c0f4187278a701c9874718ce6eccbc00e76a8f"
+      },
+      {
+        model: "PP-OCRv6_tiny_det",
+        filename: "inference.yml",
+        publishedName: "PP-OCRv6_tiny_det.yml",
+        sha256: "3ac018be6f97499a08faa3bbdeb33640968d9307f6736d152902747a9f259593"
+      },
+      {
+        model: "PP-OCRv6_tiny_rec",
+        filename: "inference.onnx",
+        publishedName: "PP-OCRv6_tiny_rec-fp16.onnx",
+        sha256: "4831ab3e84fc176b8a0839da81076a550301a7468f3c3eb3e9b3cdb8e8721cad"
+      },
+      {
+        model: "PP-OCRv6_tiny_rec",
+        filename: "inference.yml",
+        publishedName: "PP-OCRv6_tiny_rec.yml",
+        sha256: "66170210bad538e83fff3c4a3867e547d6bf20b50d64b20347c4b913f3034ea1"
+      },
+      {
+        model: "arabic_PP-OCRv5_mobile_rec",
+        filename: "inference.onnx",
+        publishedName: "arabic_PP-OCRv5_mobile_rec-fp16.onnx",
+        sha256: "c02343e2bc220ef58e608eeec727479577c000734e56acbbe32c4a918c5ac4af"
+      },
+      {
+        model: "arabic_PP-OCRv5_mobile_rec",
+        filename: "inference.yml",
+        publishedName: "arabic_PP-OCRv5_mobile_rec.yml",
+        sha256: "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6"
+      },
+      {
+        model: "PP-LCNet_x1_0_doc_ori",
+        filename: "inference.onnx",
+        publishedName: "PP-LCNet_x1_0_doc_ori-fp16.onnx",
+        sha256: "552057248332dde371c3685526fa3e3376e1a6bf5d69e2a340960222f114b659"
+      },
+      {
+        model: "PP-LCNet_x1_0_doc_ori",
+        filename: "inference.yml",
+        publishedName: "PP-LCNet_x1_0_doc_ori.yml",
+        sha256: "9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26"
+      }
+    ]
+  }
+};
+
+// src/provider/runner.ts
 var COMMANDS = Object.freeze({
   info: ["--pages", "--no-analysis", "--no-structure"],
   outline: ["--flat"],
@@ -24588,18 +24738,29 @@ var COMMANDS = Object.freeze({
   "form flatten": ["-o", "--output", "--pages", "-p"],
   redact: ["--text", "--pattern", "--regex", "--area", "--id", "--pages", "--fill", "--allow-incomplete", "--remove-hidden", "-o", "--output"]
 });
-var PIN_MANIFEST = new URL("../../manifest/darkline.json", import.meta.url);
+var MODEL_GROUPS = Object.freeze({
+  "PP-OCRv6_small_det": "detection",
+  "PP-OCRv5_mobile_det": "detection",
+  "PP-OCRv6_small_rec": "recognition",
+  "PP-OCRv5_mobile_rec": "recognition",
+  "arabic_PP-OCRv5_mobile_rec": "optional",
+  "PP-OCRv6_tiny_det": "optional",
+  "PP-OCRv6_tiny_rec": "optional",
+  "PP-LCNet_x1_0_doc_ori": "optional"
+});
+function ocrModelGroup(id) {
+  return MODEL_GROUPS[id] ?? "optional";
+}
 function pinnedOcrModels() {
-  try {
-    const text3 = readFileSync4(PIN_MANIFEST, "utf8");
-    const parsed = JSON.parse(text3);
-    const files = parsed.ocrModels?.files ?? [];
-    const ids = [...new Set(files.map((entry) => entry.model).filter((id) => typeof id === "string" && id !== ""))];
-    const variant = typeof parsed.ocrModels?.variant === "string" ? parsed.ocrModels.variant : void 0;
-    return { ...variant === void 0 ? {} : { variant }, models: ids };
-  } catch {
-    return { models: [] };
-  }
+  const parsed = darkline_default;
+  const files = parsed.ocrModels?.files ?? [];
+  const ids = [...new Set(files.map((entry) => entry.model).filter((id) => typeof id === "string" && id !== ""))];
+  const variant = typeof parsed.ocrModels?.variant === "string" ? parsed.ocrModels.variant : void 0;
+  return { ...variant === void 0 ? {} : { variant }, models: ids };
+}
+function ocrReady(models) {
+  const has = (group) => models.some((model) => model.group === group && model.present);
+  return has("detection") && has("recognition");
 }
 var PRESERVED_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "TZ"];
 var defaultExec = (file3, args, options) => new Promise((resolve4, reject) => {
@@ -24688,12 +24849,13 @@ function resolveOcrModelsDir(options, env = process.env, binaryPath) {
   return void 0;
 }
 function ocrModelsIn(modelsDir, models) {
-  if (modelsDir === void 0) return models.map((id) => ({ id, present: false }));
   return models.map((id) => {
+    const group = ocrModelGroup(id);
+    if (modelsDir === void 0) return { id, present: false, group };
     try {
-      return { id, present: statSync2(join3(modelsDir, id, "inference.onnx")).isFile() };
+      return { id, present: statSync2(join3(modelsDir, id, "inference.onnx")).isFile(), group };
     } catch {
-      return { id, present: false };
+      return { id, present: false, group };
     }
   });
 }
@@ -24841,13 +25003,15 @@ var DarklineRunner = class {
   }
   async checkStatus(signal) {
     const binaryPath = resolveDarklineBinary(this.options, this.env);
-    const pin = pinnedOcrModels();
+    const pinned = pinnedOcrModels();
     const ocrModelsDir = resolveOcrModelsDir(this.options, this.env, binaryPath);
+    const models = ocrModelsIn(ocrModelsDir, pinned.models);
     const ocr = {
       ...ocrModelsDir === void 0 ? {} : { modelsDir: ocrModelsDir },
-      ...pin.variant === void 0 ? {} : { variant: pin.variant },
-      models: ocrModelsIn(ocrModelsDir, pin.models),
-      ready: ocrModelsDir !== void 0 && ocrModelsIn(ocrModelsDir, pin.models).every((model) => model.present)
+      ...pinned.variant === void 0 ? {} : { variant: pinned.variant },
+      models,
+      ready: ocrReady(models),
+      complete: ocrModelsDir !== void 0 && models.every((model) => model.present)
     };
     if (binaryPath === void 0) {
       return {
@@ -24875,6 +25039,20 @@ var DarklineRunner = class {
     }
   }
   async runJson(input) {
+    return parseDarklineJson(await this.run(input));
+  }
+  /**
+   * Run an allowed command and answer its standard output exactly as written.
+   *
+   * `text --format markdown` is the one command whose answer is prose: upstream overrides `--format` to JSON when
+   * `--json` is given (`apps/cli/src/cmd/text.rs`), so asking for JSON there silently returns records instead of
+   * Markdown. This path keeps the raw bytes and lets the provider wrap them in a structured answer of its own.
+   */
+  async runText(input) {
+    return this.run({ ...input, json: false });
+  }
+  /** Run an allowed command and answer its standard output, accepting the listed exit statuses as answers. */
+  async run(input) {
     assertAllowed(input.command, input.flags ?? []);
     const binaryPath = resolveDarklineBinary(this.options, this.env);
     if (binaryPath === void 0) {
@@ -24885,7 +25063,12 @@ var DarklineRunner = class {
       });
     }
     const ocrModelsDir = resolveOcrModelsDir(this.options, this.env, binaryPath);
-    const argv = [...input.command, "--json", "--quiet", ...input.flags ?? []];
+    const argv = [
+      ...input.command,
+      ...input.json === false ? [] : ["--json"],
+      "--quiet",
+      ...input.flags ?? []
+    ];
     if ((input.positionals?.length ?? 0) > 0) {
       argv.push("--", ...input.positionals ?? []);
     }
@@ -24897,11 +25080,11 @@ var DarklineRunner = class {
         maxBuffer: this.options.maxOutputBytes,
         signal: input.signal
       });
-      return parseDarklineJson(stdout);
+      return stdout;
     } catch (error2) {
       const err = failureOf2(error2);
       if (err.code !== void 0 && (input.acceptExit ?? []).includes(err.code)) {
-        return parseDarklineJson(err.stdout);
+        return err.stdout;
       }
       throw mapFailure(error2);
     }
@@ -24910,7 +25093,7 @@ var DarklineRunner = class {
 
 // src/skills.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { readdirSync, readFileSync as readFileSync5 } from "node:fs";
+import { readdirSync, readFileSync as readFileSync4 } from "node:fs";
 import { join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Skill } from "@opencode/plugin";
@@ -24951,7 +25134,7 @@ function readSkills(directory = SKILLS) {
     const file3 = `skills/${name}/SKILL.md`;
     let text3;
     try {
-      text3 = readFileSync5(join4(directory, name, "SKILL.md"), "utf8");
+      text3 = readFileSync4(join4(directory, name, "SKILL.md"), "utf8");
     } catch {
       throw invalid2(file3, "is missing");
     }

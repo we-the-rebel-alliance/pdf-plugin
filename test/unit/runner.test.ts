@@ -9,6 +9,7 @@ import {
   buildChildEnv,
   DarklineRunner,
   ocrModelsIn,
+  ocrReady,
   parseDarklineJson,
   pinnedOcrModels,
   resolveDarklineBinary,
@@ -45,9 +46,11 @@ test("DarklineRunner executes allowlisted commands with -- separation, scrubbed 
     assert.equal(st.version, "darkline 1.0.0-fake")
     assert.equal(st.ocr.modelsDir, modelsDir)
     assert.equal(st.ocr.variant, "fp16")
-    assert.equal(st.ocr.ready, false)
-    assert.equal(st.ocr.models.every((model) => model.id === "PP-OCRv6_small_det" || model.id === "PP-OCRv6_small_rec" || !model.present), true)
-    assert.ok(st.ocr.models.some((model) => model.id === "PP-OCRv6_small_det" && model.present))
+    // The required pair is installed, so OCR is ready; the pin's optional models are not, so it is not complete.
+    assert.equal(st.ocr.ready, true)
+    assert.equal(st.ocr.complete, false)
+    assert.ok(st.ocr.models.some((model) => model.id === "PP-OCRv6_small_det" && model.present && model.group === "detection"))
+    assert.ok(st.ocr.models.some((model) => model.id === "PP-OCRv6_small_rec" && model.present && model.group === "recognition"))
 
     const info = await runner.runJson({
       command: ["info"],
@@ -177,13 +180,29 @@ test("OCR model status names every pinned model and whether its inference.onnx i
     assert.ok(pin.models.includes("PP-OCRv6_small_det"))
     assert.ok(pin.models.includes("PP-OCRv6_small_rec"))
 
-    const partial = modelsAt(root, ["PP-OCRv6_small_det"])
-    const status = ocrModelsIn(partial, ["PP-OCRv6_small_det", "PP-OCRv6_small_rec"])
-    assert.deepEqual(status, [
-      { id: "PP-OCRv6_small_det", present: true },
-      { id: "PP-OCRv6_small_rec", present: false },
+    // The required pair only: upstream's own test says OCR can run, and the pin is not complete.
+    const partial = modelsAt(root, ["PP-OCRv6_small_det", "PP-OCRv6_small_rec"])
+    const pair = ocrModelsIn(partial, ["PP-OCRv6_small_det", "PP-OCRv6_small_rec"])
+    assert.deepEqual(pair, [
+      { id: "PP-OCRv6_small_det", present: true, group: "detection" },
+      { id: "PP-OCRv6_small_rec", present: true, group: "recognition" },
     ])
-    assert.deepEqual(ocrModelsIn(undefined, ["PP-OCRv6_small_det"]), [{ id: "PP-OCRv6_small_det", present: false }])
+    assert.equal(ocrReady(pair), true)
+    assert.equal(pair.every((model) => model.present), true)
+
+    // Detection alone cannot recognise, so OCR is not ready.
+    const detectionOnly = modelsAt(join(root, "det"), ["PP-OCRv6_small_det"])
+    const half = ocrModelsIn(detectionOnly, ["PP-OCRv6_small_det", "PP-OCRv6_small_rec"])
+    assert.equal(ocrReady(half), false)
+
+    // An optional model present makes the set complete, and never decides readiness.
+    const full = modelsAt(join(root, "full"), ["PP-OCRv6_small_det", "PP-OCRv6_small_rec", "arabic_PP-OCRv5_mobile_rec"])
+    const complete = ocrModelsIn(full, ["PP-OCRv6_small_det", "PP-OCRv6_small_rec", "arabic_PP-OCRv5_mobile_rec"])
+    assert.equal(ocrReady(complete), true)
+    assert.deepEqual(complete.map((model) => model.group), ["detection", "recognition", "optional"])
+
+    // No directory at all reports every model absent, and nothing is ready.
+    assert.equal(ocrModelsIn(undefined, ["PP-OCRv6_small_det"]).every((model) => !model.present), true)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

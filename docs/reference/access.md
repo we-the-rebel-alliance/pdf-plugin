@@ -9,9 +9,10 @@
 | `read-only` | yes | no |
 
 Pdf declares five reads (`status`, `info`, `text`, `search`, `diff`) and six preview-then-commit actions in five
-write methods: `render`, `transform`, `export`, `annotate` and `form`. Each of those five is class `write`, and each
-follows `access`: under `all` it runs, under `ask-changes` the person confirms it first, and under `read-only` it is
-refused with `PERMISSION_DENIED`. Every read runs at all three levels.
+writing methods: `render`, `transform`, `export`, `annotate` and `form`. Four of them are class `write` and follow
+`access`; `export` is class `export`, which the contract gates exactly as it gates a write. Under `all` each runs,
+under `ask-changes` the person confirms it first, and under `read-only` it is refused with `PERMISSION_DENIED`. Every
+read runs at all three levels.
 
 `redact` is different. It permanently destroys content, so its method is class `delete`, its action declares
 `effect: "irreversible"`, and its method declares `effect: "ask"`. That narrows every level: under `all` and under
@@ -20,7 +21,8 @@ refused with `PERMISSION_DENIED`. Every read runs at all three levels.
 | Method | Class | Under `all` | Under `ask-changes` | Under `read-only` |
 |---|---|---|---|---|
 | `status`, `info`, `text`, `search`, `diff` | read | runs | runs | runs |
-| `render`, `transform`, `export`, `annotate`, `form` | write | runs | asks | refused |
+| `render`, `transform`, `annotate`, `form` | write | runs | asks | refused |
+| `export` | export | runs | asks | refused |
 | `redact` | delete, `effect: "ask"` | asks | asks | refused |
 
 ## How a write asks

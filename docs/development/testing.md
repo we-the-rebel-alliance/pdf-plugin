@@ -26,6 +26,7 @@ npm test
 | `test/unit/grants.test.ts` | Ed25519 grant key reading and single-use `jti` ledger |
 | `test/unit/docs-drift.test.ts` | OpenCode version, contract pin, nav coverage, error table, and test suite list |
 | `test/conformance/fixture.test.ts` | recorded `fixtures/conformance.json` status and all 6 actions replay cleanly |
+| `test/host/bundle.test.ts` | the shipped `dist/index.js` itself: the pinned OCR models are inlined, so `status` reports them once installed, with the pair alone and with every model |
 | `test/host/act.test.ts` | all 6 actions preview and commit end-to-end via `act()` and `register()`, plus `read-only` / `ask` rules, a refused `ask-changes` commit, and refused missing, mis-signed and replayed grants |
 | `test/host/entry.test.ts` | `Plugin.define` `setup()` wires grant verification and drives `pdf.redact` against fake `darkline` CLI |
 | `test/host/host.test.ts` | host compatibility gate (`>=2.4.5 <2.6.0`, tested on `2.5.1`, `allowUntestedHost`) |

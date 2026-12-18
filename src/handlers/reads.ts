@@ -1,5 +1,5 @@
 /**
- * Read-only handlers (`status`, `pdf_info`, `pdf_text`, `pdf_search`, `pdf_diff`). Every data answer returns
+ * Read-only handlers (`status`, `info`, `text`, `search`, `diff`). Every data answer returns
  * `trust: "untrusted"` so PDF content, OCR text, and metadata are treated strictly as data.
  *
  * Paths are confined exactly once here, and the confined absolute path is handed to the provider, which confines it

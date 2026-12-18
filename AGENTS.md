@@ -44,7 +44,7 @@ excluded).
 - `test/unit/notice.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
 - `test/unit/provider-parity.test.ts`, `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`
 - `test/conformance/fixture.test.ts`
-- `test/host/act.test.ts`, `test/host/entry.test.ts`, `test/host/host.test.ts`, `test/host/skills.test.ts`
+- `test/host/act.test.ts`, `test/host/bundle.test.ts`, `test/host/entry.test.ts`, `test/host/host.test.ts`, `test/host/skills.test.ts`
 
 <!-- org-baseline:start -->
 ## Organisation baseline

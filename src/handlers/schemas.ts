@@ -212,9 +212,12 @@ export const ANNOTATE_INPUT = {
     page: { type: "integer", minimum: 1, title: "Page", description: "The 1-based page for an annotation or link." },
     type: {
       type: "string",
-      enum: ["highlight", "underline", "strike", "squiggly", "note", "ink", "square", "circle", "line", "arrow", "polygon", "polyline", "caret", "freetext"],
+      // Only the marks this plugin's flags can place: a line, arrow, polygon or polyline needs --from, --to or
+      // --points and an ink mark needs --points, none of which this action exposes, so offering them would promise
+      // a mark that could only ever be refused.
+      enum: ["highlight", "underline", "strike", "squiggly", "note", "square", "circle", "caret", "freetext"],
       title: "Annotation type",
-      description: "The kind of markup to add.",
+      description: "The kind of markup to add: a text mark, a note, a shape, a caret or a text box.",
     },
     box: { type: "string", minLength: 1, title: "Box", description: "The area in page points, x,y,w,h, such as 72,96,200,20." },
     text: { type: "string", minLength: 1, title: "Text", description: "The stamp words, or an annotation's note." },

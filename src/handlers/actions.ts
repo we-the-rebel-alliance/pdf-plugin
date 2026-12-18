@@ -8,7 +8,7 @@
  */
 import { TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
 import { RegisterError, refusal, type MethodCall, type MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
-import { confinePath, ensureConfinedDir } from "../confine.ts"
+import { confinePath } from "../confine.ts"
 import type {
   AnnotateRequest,
   ExportRequest,
@@ -134,8 +134,10 @@ export function planTransformHandler(deps: HandlerDeps): MethodHandler {
             refusal("INPUT_INVALID", `${raw.op} needs an output path.`, "Pass outPath for the result, or checkOnly for repair."),
           )
         }
+        // A preview only resolves and checks the path. `confinePath` keeps the missing segments of the nearest
+        // existing ancestor, so the plan names a folder that does not exist yet without writing to disk; the folder
+        // is created in the commit, the only place a preview-then-commit write may touch the filesystem.
         const out = confinePath(ws, raw.outPath, "write")
-        ensureConfinedDir(ws, folderOf(raw.outPath))
         const req: TransformRequest = { ...raw, files, outPath: out.absolute }
         // A split template names many parts, so which of them already exist is not knowable from the preview alone.
         const isTemplate = out.relative.includes("{n}") || out.relative.includes("{start}")
@@ -356,15 +358,43 @@ export function commitFormHandler(deps: HandlerDeps): MethodHandler {
   }
 }
 
-/** Every active redaction target, as the sentences the person confirms. */
-function redactTargets(raw: RedactRequest): string[] {
+/** The most sentences a preview may carry: the contract refuses a plan with more (`planOutputSchema`). */
+const MAX_CHANGES = 20
+
+/** A count with its noun, so a sentence reads "1 text" and "30 texts". */
+function counted(total: number, one: string): string {
+  return `${total} ${total === 1 ? one : `${one}s`}`
+}
+
+/**
+ * The redaction targets as the sentences a person confirms, capped at what a preview may carry.
+ *
+ * `changes` is the confirmation, so it must name every target; a redaction can also name more targets than the
+ * contract lets one plan hold. The head names each target in turn, and when they do not all fit the last entry says
+ * how many were held back and which kinds they were, so nothing is silently dropped and the plan is never refused
+ * with `PLAN_INVALID` for being too long.
+ */
+function redactTargets(raw: RedactRequest, budget: number): string[] {
   const lines: string[] = []
   for (const value of raw.text ?? []) lines.push(`Remove every occurrence of the text "${value}".`)
   for (const kind of raw.pattern ?? []) lines.push(`Remove every checked ${kind} pattern match.`)
   for (const expression of raw.regex ?? []) lines.push(`Remove every match of the regular expression /${expression}/.`)
   for (const area of raw.area ?? []) lines.push(`Clear the area ${area} entirely.`)
   if (raw.pages !== undefined) lines.push(`Search pages ${raw.pages} for text, patterns and regular expressions.`)
-  return lines
+
+  // The contract's own ceiling is the budget, whatever the mix of targets.
+  if (lines.length <= budget) return lines
+  const held = lines.slice(budget - 1)
+  const kinds = [
+    (raw.text ?? []).length === 0 ? undefined : counted((raw.text ?? []).length, "text"),
+    (raw.pattern ?? []).length === 0 ? undefined : counted((raw.pattern ?? []).length, "checked pattern kind"),
+    (raw.regex ?? []).length === 0 ? undefined : counted((raw.regex ?? []).length, "regular expression"),
+    (raw.area ?? []).length === 0 ? undefined : counted((raw.area ?? []).length, "area"),
+  ].filter((kind): kind is string => kind !== undefined)
+  return [
+    ...lines.slice(0, budget - 1),
+    `+${counted(held.length, "more redaction target")}: ${kinds.join(", ")} in all, every one applied.`,
+  ]
 }
 
 export function planRedactHandler(deps: HandlerDeps): MethodHandler {
@@ -389,14 +419,13 @@ export function planRedactHandler(deps: HandlerDeps): MethodHandler {
         const file = confinePath(ws, raw.file, "read")
         const out = confinePath(ws, raw.outPath, "write")
         const req: RedactRequest = { ...raw, file: file.absolute, outPath: out.absolute }
+        // The opening sentence and the overwrite notice share the contract's budget with the targets themselves.
+        const opening = `Permanently redact from "${file.relative}", writing "${out.relative}".`
+        const notice = overwriteNotice(out.absolute, out.relative)
         return {
           method: "redact",
           output: { operation: "redact", outputPath: out.relative },
-          changes: [
-            `Permanently redact from "${file.relative}", writing "${out.relative}".`,
-            ...redactTargets(raw),
-            ...overwriteNotice(out.absolute, out.relative),
-          ],
+          changes: [opening, ...redactTargets(raw, MAX_CHANGES - 1 - notice.length), ...notice],
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req,
