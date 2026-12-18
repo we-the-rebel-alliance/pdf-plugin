@@ -111,7 +111,12 @@ export const PDF_DIFF_INPUT = {
     left: { type: "string", minLength: 1, title: "Left PDF", description: "Workspace path to the first PDF." },
     right: { type: "string", minLength: 1, title: "Right PDF", description: "Workspace path to the second PDF." },
     textOnly: { type: "boolean", title: "Text diff only", description: "Compare text page by page without a pixel diff." },
-    pages: { type: "string", minLength: 1, title: "Pages", description: "Optional 1-based pages to compare." },
+    pages: {
+      type: "string",
+      minLength: 1,
+      title: "Pages",
+      description: "Optional 1-based pages for a text diff (textOnly). A whole-document diff compares every page.",
+    },
   },
   required: ["left", "right"],
   additionalProperties: false,

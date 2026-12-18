@@ -23312,7 +23312,12 @@ var PDF_DIFF_INPUT = {
     left: { type: "string", minLength: 1, title: "Left PDF", description: "Workspace path to the first PDF." },
     right: { type: "string", minLength: 1, title: "Right PDF", description: "Workspace path to the second PDF." },
     textOnly: { type: "boolean", title: "Text diff only", description: "Compare text page by page without a pixel diff." },
-    pages: { type: "string", minLength: 1, title: "Pages", description: "Optional 1-based pages to compare." }
+    pages: {
+      type: "string",
+      minLength: 1,
+      title: "Pages",
+      description: "Optional 1-based pages for a text diff (textOnly). A whole-document diff compares every page."
+    }
   },
   required: ["left", "right"],
   additionalProperties: false
@@ -23872,28 +23877,15 @@ function commitFormHandler(deps) {
   };
 }
 var MAX_CHANGES = 20;
-function counted(total, one) {
-  return `${total} ${total === 1 ? one : `${one}s`}`;
-}
-function redactTargets(raw, budget) {
+var MAX_REDACT_TARGETS = 16;
+function redactTargets(raw) {
   const lines = [];
   for (const value of raw.text ?? []) lines.push(`Remove every occurrence of the text "${value}".`);
   for (const kind of raw.pattern ?? []) lines.push(`Remove every checked ${kind} pattern match.`);
   for (const expression of raw.regex ?? []) lines.push(`Remove every match of the regular expression /${expression}/.`);
   for (const area of raw.area ?? []) lines.push(`Clear the area ${area} entirely.`);
   if (raw.pages !== void 0) lines.push(`Search pages ${raw.pages} for text, patterns and regular expressions.`);
-  if (lines.length <= budget) return lines;
-  const held = lines.slice(budget - 1);
-  const kinds = [
-    (raw.text ?? []).length === 0 ? void 0 : counted((raw.text ?? []).length, "text"),
-    (raw.pattern ?? []).length === 0 ? void 0 : counted((raw.pattern ?? []).length, "checked pattern kind"),
-    (raw.regex ?? []).length === 0 ? void 0 : counted((raw.regex ?? []).length, "regular expression"),
-    (raw.area ?? []).length === 0 ? void 0 : counted((raw.area ?? []).length, "area")
-  ].filter((kind) => kind !== void 0);
-  return [
-    ...lines.slice(0, budget - 1),
-    `+${counted(held.length, "more redaction target")}: ${kinds.join(", ")} in all, every one applied.`
-  ];
+  return lines;
 }
 function planRedactHandler(deps) {
   return {
@@ -23914,15 +23906,33 @@ function planRedactHandler(deps) {
             )
           );
         }
+        if (active > MAX_REDACT_TARGETS) {
+          throw new RegisterError(
+            refusal(
+              "INPUT_INVALID",
+              `redact names ${active} targets, and one redaction shows at most ${MAX_REDACT_TARGETS} in full.`,
+              `Split it into calls of ${MAX_REDACT_TARGETS} targets or fewer, so every target is reviewed before it is removed.`
+            )
+          );
+        }
         const file3 = confinePath(ws, raw.file, "read");
         const out = confinePath(ws, raw.outPath, "write");
         const req = { ...raw, file: file3.absolute, outPath: out.absolute };
         const opening = `Permanently redact from "${file3.relative}", writing "${out.relative}".`;
-        const notice = overwriteNotice(out.absolute, out.relative);
+        const changes = [opening, ...redactTargets(raw), ...overwriteNotice(out.absolute, out.relative)];
+        if (changes.length > MAX_CHANGES) {
+          throw new RegisterError(
+            refusal(
+              "INPUT_INVALID",
+              `The preview would carry ${changes.length} changes, over the ${MAX_CHANGES} the contract allows.`,
+              `Name ${MAX_REDACT_TARGETS} targets or fewer.`
+            )
+          );
+        }
         return {
           method: "redact",
           output: { operation: "redact", outputPath: out.relative },
-          changes: [opening, ...redactTargets(raw, MAX_CHANGES - 1 - notice.length), ...notice],
+          changes,
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req
@@ -24327,9 +24337,15 @@ function createDarklineProvider(runner) {
     async diff(workspace, req, signal) {
       const left = readPath(workspace, req.left);
       const right = readPath(workspace, req.right);
-      const flags = [...pageFlags(req.pages)];
       const command = req.textOnly === true ? ["textdiff"] : ["diff"];
-      return runner.runJson({ command, flags, positionals: [left, right], acceptExit: [1], cwd: workspace.directory, signal });
+      if (command[0] === "diff" && req.pages !== void 0) {
+        throw invalid(
+          "A whole-document diff takes no page selection",
+          "Compare every page, or set textOnly true for a page-by-page text diff, which does take pages."
+        );
+      }
+      const flags = [...pageFlags(req.pages)];
+      return runner.runJson({ command, flags, positionals: [left, right], acceptExit: [1], answerRequired: true, cwd: workspace.directory, signal });
     },
     async render(workspace, req, signal) {
       const file3 = readPath(workspace, req.file);
@@ -24367,6 +24383,7 @@ function createDarklineProvider(runner) {
           flags: ["--check"],
           positionals: [files[0]],
           acceptExit: [1],
+          answerRequired: true,
           cwd: workspace.directory,
           signal
         });
@@ -24444,7 +24461,8 @@ function createDarklineProvider(runner) {
       const file3 = readPath(workspace, req.file);
       const out = writePath(workspace, req.outPath);
       const flags = [`--to=${req.to}`, `-o=${out}`, ...pageFlags(req.pages)];
-      const imagesDir = req.imagesDir !== void 0 ? ensureConfinedDir(workspace, req.imagesDir).absolute : req.images === "dir" ? ensureConfinedDir(workspace, siblingImagesDir(req.outPath)).absolute : void 0;
+      const writesFigures = req.to === "md" && req.images !== "none";
+      const imagesDir = req.imagesDir !== void 0 ? ensureConfinedDir(workspace, req.imagesDir).absolute : writesFigures ? ensureConfinedDir(workspace, siblingImagesDir(req.outPath)).absolute : void 0;
       if (req.images !== void 0) flags.push(`--images=${req.images}`);
       if (imagesDir !== void 0) flags.push(`--images-dir=${imagesDir}`);
       if (req.pageMarkers === true) flags.push("--page-markers");
@@ -25084,6 +25102,13 @@ var DarklineRunner = class {
     } catch (error2) {
       const err = failureOf2(error2);
       if (err.code !== void 0 && (input.acceptExit ?? []).includes(err.code)) {
+        if (input.answerRequired === true && err.stdout.trim() === "") {
+          throw new SourceError({
+            code: "UNAVAILABLE",
+            what: `darkline exited ${err.code} without printing an answer`,
+            next: "Check the PDF files and options, then try again; the darkline binary may be broken."
+          });
+        }
         return err.stdout;
       }
       throw mapFailure(error2);

@@ -470,6 +470,13 @@ export class DarklineRunner {
     readonly positionals?: readonly string[] | undefined
     /** Exit statuses that carry a usable answer, such as grep's 1 for no match. */
     readonly acceptExit?: readonly number[] | undefined
+    /**
+     * Whether an accepted non-zero exit must have printed an answer.
+     *
+     * `diff`, `textdiff` and `repair --check` always print their JSON and then exit 1, so empty output there means
+     * the run failed. `grep` prints nothing when nothing matched, which is its own answer, so it leaves this false.
+     */
+    readonly answerRequired?: boolean | undefined
     readonly cwd: string
     readonly signal?: AbortSignal | undefined
   }): Promise<Record<string, unknown>> {
@@ -499,6 +506,7 @@ export class DarklineRunner {
     readonly flags?: readonly string[] | undefined
     readonly positionals?: readonly string[] | undefined
     readonly acceptExit?: readonly number[] | undefined
+    readonly answerRequired?: boolean | undefined
     /** Whether to ask for JSON. A Markdown run writes prose, so it is asked without. */
     readonly json?: boolean | undefined
     readonly cwd: string
@@ -535,6 +543,15 @@ export class DarklineRunner {
     } catch (error) {
       const err = failureOf(error)
       if (err.code !== undefined && (input.acceptExit ?? []).includes(err.code)) {
+        // Where a command always prints its answer before a non-zero status, empty output means it failed before it
+        // could report, and reading that as an empty answer would hide the failure.
+        if (input.answerRequired === true && err.stdout.trim() === "") {
+          throw new SourceError({
+            code: "UNAVAILABLE",
+            what: `darkline exited ${err.code} without printing an answer`,
+            next: "Check the PDF files and options, then try again; the darkline binary may be broken.",
+          })
+        }
         return err.stdout
       }
       throw mapFailure(error)

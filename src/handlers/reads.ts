@@ -38,8 +38,8 @@ export function statusHandler(deps: HandlerDeps): MethodHandler {
     output: STATUS_SCHEMA,
     async run(_input, call: MethodCall) {
       const bin = await deps.provider.status(call.signal)
-      // OCR is optional, so a machine with no model directory is still ready; a directory holding only part of the
-      // pinned set is a broken install, and the sentence names the path, the variant and the models that are missing.
+      // OCR is optional, so a machine with no model directory is still ready. Only a missing detection or recognition
+      // model, the pair OCR cannot run without, is a problem, and the sentence names the path, the variant and it.
       const incomplete = bin.ocr.models.length > 0 && bin.ocr.modelsDir !== undefined && !bin.ocr.ready
       const problems = [
         ...(deps.problems ?? []),

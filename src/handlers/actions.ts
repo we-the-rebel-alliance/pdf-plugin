@@ -33,7 +33,12 @@ import { mapError, overwriteNotice, readPlanPayload, workspaceOf, type HandlerDe
 const LOCAL_COST = "Runs locally with no external network call or fee."
 const DEFAULT_RENDER_TEMPLATE = "outputs/pdf/page-{page}.png"
 
-/** The folder part of an output template, so a preview can create and confine it. */
+/**
+ * The folder part of an output template, so a preview can confine and name it.
+ *
+ * A preview never creates it: `confinePath` keeps the missing segments of the nearest existing ancestor, so the plan
+ * names a folder that does not exist yet without writing to disk. The folder is created in the commit.
+ */
 function folderOf(template: string): string {
   const at = template.lastIndexOf("/")
   return at === -1 ? "." : template.slice(0, at)
@@ -361,40 +366,25 @@ export function commitFormHandler(deps: HandlerDeps): MethodHandler {
 /** The most sentences a preview may carry: the contract refuses a plan with more (`planOutputSchema`). */
 const MAX_CHANGES = 20
 
-/** A count with its noun, so a sentence reads "1 text" and "30 texts". */
-function counted(total: number, one: string): string {
-  return `${total} ${total === 1 ? one : `${one}s`}`
-}
-
 /**
- * The redaction targets as the sentences a person confirms, capped at what a preview may carry.
+ * The most redaction targets one call may name.
  *
- * `changes` is the confirmation, so it must name every target; a redaction can also name more targets than the
- * contract lets one plan hold. The head names each target in turn, and when they do not all fit the last entry says
- * how many were held back and which kinds they were, so nothing is silently dropped and the plan is never refused
- * with `PLAN_INVALID` for being too long.
+ * A preview must show every target in full, and `changes` holds at most 20 sentences: the opening, the page note and
+ * the overwrite notice leave room for 16 targets. Refusing a wider call with a clear message is what keeps the
+ * confirmation honest, because a person confirming an irreversible redaction must see every target rather than a
+ * count of the ones that did not fit.
  */
-function redactTargets(raw: RedactRequest, budget: number): string[] {
+const MAX_REDACT_TARGETS = 16
+
+/** The redaction targets as the sentences a person confirms, every one of them, in the order they were named. */
+function redactTargets(raw: RedactRequest): string[] {
   const lines: string[] = []
   for (const value of raw.text ?? []) lines.push(`Remove every occurrence of the text "${value}".`)
   for (const kind of raw.pattern ?? []) lines.push(`Remove every checked ${kind} pattern match.`)
   for (const expression of raw.regex ?? []) lines.push(`Remove every match of the regular expression /${expression}/.`)
   for (const area of raw.area ?? []) lines.push(`Clear the area ${area} entirely.`)
   if (raw.pages !== undefined) lines.push(`Search pages ${raw.pages} for text, patterns and regular expressions.`)
-
-  // The contract's own ceiling is the budget, whatever the mix of targets.
-  if (lines.length <= budget) return lines
-  const held = lines.slice(budget - 1)
-  const kinds = [
-    (raw.text ?? []).length === 0 ? undefined : counted((raw.text ?? []).length, "text"),
-    (raw.pattern ?? []).length === 0 ? undefined : counted((raw.pattern ?? []).length, "checked pattern kind"),
-    (raw.regex ?? []).length === 0 ? undefined : counted((raw.regex ?? []).length, "regular expression"),
-    (raw.area ?? []).length === 0 ? undefined : counted((raw.area ?? []).length, "area"),
-  ].filter((kind): kind is string => kind !== undefined)
-  return [
-    ...lines.slice(0, budget - 1),
-    `+${counted(held.length, "more redaction target")}: ${kinds.join(", ")} in all, every one applied.`,
-  ]
+  return lines
 }
 
 export function planRedactHandler(deps: HandlerDeps): MethodHandler {
@@ -416,16 +406,37 @@ export function planRedactHandler(deps: HandlerDeps): MethodHandler {
             ),
           )
         }
+        if (active > MAX_REDACT_TARGETS) {
+          // The preview has to name every target, and the contract's 20-sentence budget holds 16 of them. Refusing is
+          // the honest answer: the alternative is a confirmation that hides what the commit will remove.
+          throw new RegisterError(
+            refusal(
+              "INPUT_INVALID",
+              `redact names ${active} targets, and one redaction shows at most ${MAX_REDACT_TARGETS} in full.`,
+              `Split it into calls of ${MAX_REDACT_TARGETS} targets or fewer, so every target is reviewed before it is removed.`,
+            ),
+          )
+        }
         const file = confinePath(ws, raw.file, "read")
         const out = confinePath(ws, raw.outPath, "write")
         const req: RedactRequest = { ...raw, file: file.absolute, outPath: out.absolute }
-        // The opening sentence and the overwrite notice share the contract's budget with the targets themselves.
         const opening = `Permanently redact from "${file.relative}", writing "${out.relative}".`
-        const notice = overwriteNotice(out.absolute, out.relative)
+        const changes = [opening, ...redactTargets(raw), ...overwriteNotice(out.absolute, out.relative)]
+        // The target cap keeps this inside the contract's ceiling; the assertion is a guard on that arithmetic, not a
+        // truncation, so a future change to the numbers fails here instead of at a person's confirmation.
+        if (changes.length > MAX_CHANGES) {
+          throw new RegisterError(
+            refusal(
+              "INPUT_INVALID",
+              `The preview would carry ${changes.length} changes, over the ${MAX_CHANGES} the contract allows.`,
+              `Name ${MAX_REDACT_TARGETS} targets or fewer.`,
+            ),
+          )
+        }
         return {
           method: "redact",
           output: { operation: "redact", outputPath: out.relative },
-          changes: [opening, ...redactTargets(raw, MAX_CHANGES - 1 - notice.length), ...notice],
+          changes,
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req,

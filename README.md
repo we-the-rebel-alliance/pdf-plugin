@@ -46,7 +46,7 @@ form filling, and redaction.
 - **Extracts text and OCR (`text`).** Extracts plain text, Markdown, layout-preserved columns, or word coordinates, with `ocr: "off"`, `"auto"`, or `"force"` via local PP-OCR ONNX models (`rten`).
 - **Searches and compares (`search`, `diff`).** Runs `search` for text or a regular expression, `find` for text or a checked kind (`email`, `phone`, `iban`, `card`, `date`, `url`), `grep` across several PDFs, and a text or visual diff.
 - **Preview-then-commit writes.** Pairs read-only `plan_*` previews with gated commits for `render`, `transform`, `export`, `annotate`, `form`, and `redact` (`effect: "ask"`). Every preview names its destination, says when it overwrites an existing file, and `plan_redact` lists every text, pattern, regular expression and area it will remove.
-- **Reports readiness (`status`).** Reports plugin version, OpenCode host compatibility, `darkline` binary availability, the local OCR model directory, variant and installed models, and unguarded agents.
+- **Reports readiness (`status`).** Reports the plugin version, OpenCode host compatibility and unguarded agents, and answers `state: "error"` with a one-line `nextStep` when the `darkline` binary cannot run or a required OCR model is missing. The contract's status answer has no per-model field, so the model detail is not returned.
 
 ## Contract
 

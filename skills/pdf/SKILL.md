@@ -13,8 +13,9 @@ network egress (`scan` is disabled).
 
 ## Read and inspect
 
-- `tools.pdf.status` reports the plugin version, host range, `darkline` binary status, and the local OCR model
-  directory, variant and installed models.
+- `tools.pdf.status` reports the plugin version, the host range, and whether it is ready. When the `darkline` binary
+  cannot run, or the OCR detection or recognition model local OCR needs is missing, `state` is `error` and `nextStep`
+  names the missing piece. It reports no per-model detail: the contract's status answer has no field for one.
 - `tools.pdf.info` reads metadata, page count, dimensions, security, and optional sections (`outline`, `forms`,
   `annotations`, `layers`, `attachments`, `fonts`).
 - `tools.pdf.text` extracts plain text, Markdown, layout-preserved text, or word coordinates, with `ocr: "off"`,

@@ -260,12 +260,20 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
     async diff(workspace: Workspace, req: DiffRequest, signal?: AbortSignal): Promise<Record<string, unknown>> {
       const left = readPath(workspace, req.left)
       const right = readPath(workspace, req.right)
-      const flags = [...pageFlags(req.pages)]
       const command = req.textOnly === true ? ["textdiff"] : ["diff"]
+      if (command[0] === "diff" && req.pages !== undefined) {
+        // `diff --json` compares the whole documents and never reads `--pages` (apps/cli/src/cmd/diff.rs, the change
+        // list), so passing one would look like it narrowed the comparison when it did not. Only `textdiff` honours it.
+        throw invalid(
+          "A whole-document diff takes no page selection",
+          "Compare every page, or set textOnly true for a page-by-page text diff, which does take pages.",
+        )
+      }
+      const flags = [...pageFlags(req.pages)]
       // Upstream writes the whole change list to stdout and then exits 1 when the two documents differ
       // (apps/cli/src/cmd/diff.rs), so a difference is an answer, as grep's exit 1 is. A run that fails before it
-      // prints has no answer, and parseDarklineJson turns an empty one into an empty record for it.
-      return runner.runJson({ command, flags, positionals: [left, right], acceptExit: [1], cwd: workspace.directory, signal })
+      // prints has no answer, which `run` refuses rather than reading as an empty one.
+      return runner.runJson({ command, flags, positionals: [left, right], acceptExit: [1], answerRequired: true, cwd: workspace.directory, signal })
     },
 
     async render(workspace: Workspace, req: RenderRequest, signal?: AbortSignal): Promise<Record<string, unknown>> {
@@ -310,6 +318,7 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
           flags: ["--check"],
           positionals: [files[0] as string],
           acceptExit: [1],
+          answerRequired: true,
           cwd: workspace.directory,
           signal,
         })
@@ -390,12 +399,14 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
       const file = readPath(workspace, req.file)
       const out = writePath(workspace, req.outPath)
       const flags: string[] = [`--to=${req.to}`, `-o=${out}`, ...pageFlags(req.pages)]
-      // With `--images dir` and no folder of its own, upstream writes figures to `<output stem>_images` beside the
-      // output. That folder is a path this plugin must confine like any other, and it is named explicitly so a
-      // symbolic link waiting there is refused rather than followed.
+      // Upstream writes figures to `<output stem>_images` beside the output whenever `--to md` has an output file and
+      // `--images` does not say `none` (`apps/cli/src/cmd/export.rs`: `images.unwrap_or(Dir)`), so leaving `images`
+      // out is the common case and still writes there. That folder is confined whenever it will be written, and named
+      // explicitly, so a symbolic link waiting at it is refused rather than followed.
+      const writesFigures = req.to === "md" && req.images !== "none"
       const imagesDir = req.imagesDir !== undefined
         ? ensureConfinedDir(workspace, req.imagesDir).absolute
-        : req.images === "dir"
+        : writesFigures
           ? ensureConfinedDir(workspace, siblingImagesDir(req.outPath)).absolute
           : undefined
       if (req.images !== undefined) flags.push(`--images=${req.images}`)

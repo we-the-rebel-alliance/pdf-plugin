@@ -617,3 +617,112 @@ test("export confines the sibling <stem>_images folder, and refuses a link there
     h.cleanup()
   }
 })
+
+test("a Markdown export that names no images still confines <stem>_images, because upstream writes there", async () => {
+  const h = harness()
+  try {
+    // Upstream defaults `images` to `dir` for Markdown with an output file, so omitting it writes figures beside the
+    // output. The plugin must confine that folder even when the caller never mentions images.
+    const implicit = (await h.provider.exportPdf(h.workspace, {
+      file: "sample.pdf",
+      to: "md",
+      outPath: "outputs/implicit.md",
+    })) as unknown as Answer
+    assert.equal(implicit.command, "export")
+    assert.ok(implicit.flags.includes("--images-dir"), "an implicit figures folder was not confined")
+    assert.equal(existsSync(join(h.dir, "outputs/implicit_images")), true)
+
+    // A symbolic link waiting at that name is refused instead of followed, with no `images` in the call at all.
+    const escaped = mkdtempSync(join(tmpdir(), "pdf-export-implicit-"))
+    try {
+      mkdirSync(join(h.dir, "third"), { recursive: true })
+      symlinkSync(escaped, join(h.dir, "third", "leak_images"))
+      await assert.rejects(
+        () => h.provider.exportPdf(h.workspace, { file: "sample.pdf", to: "md", outPath: "third/leak.md" }),
+        isSourceError("INPUT_INVALID"),
+      )
+    } finally {
+      rmSync(escaped, { recursive: true, force: true })
+    }
+
+    // `images: "none"` writes no figures, so nothing is confined and nothing is created.
+    const none = (await h.provider.exportPdf(h.workspace, {
+      file: "sample.pdf",
+      to: "md",
+      outPath: "outputs/plain.md",
+      images: "none",
+    })) as unknown as Answer
+    assert.equal(none.flags.includes("--images-dir"), false)
+    assert.equal(existsSync(join(h.dir, "outputs/plain_images")), false)
+
+    // A non-Markdown export writes no figures either.
+    const txt = (await h.provider.exportPdf(h.workspace, {
+      file: "sample.pdf",
+      to: "txt",
+      outPath: "outputs/plain.txt",
+    })) as unknown as Answer
+    assert.equal(txt.flags.includes("--images-dir"), false)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("diff refuses a page selection, because upstream's whole-document change list ignores it", async () => {
+  const h = harness()
+  try {
+    await assert.rejects(
+      () => h.provider.diff(h.workspace, { left: "sample.pdf", right: "other.pdf", pages: "1-2" }),
+      isSourceError("INPUT_INVALID"),
+    )
+    // A text diff does honour pages, so it is passed on there.
+    const textdiff = (await h.provider.diff(h.workspace, {
+      left: "sample.pdf",
+      right: "other.pdf",
+      textOnly: true,
+      pages: "1-2",
+    })) as unknown as Answer
+    assert.equal(textdiff.command, "textdiff")
+    assert.ok(textdiff.flags.includes("--pages"))
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("an accepted exit 1 with empty stdout fails closed, and grep's quiet exit 1 is still an empty result", async () => {
+  const h = harness()
+  try {
+    // A `diff` that exits 1 must have printed its change list. If it printed nothing, the run failed, and reading
+    // that as an empty answer would hide the failure.
+    const seen: string[][] = []
+    const runner = new DarklineRunner({
+      options: readOptions({ binaryPath: writeFakeDarklineScript(h.dir) }),
+      exec: async (_file, args) => {
+        seen.push([...args])
+        const failure = Object.assign(new Error("exited 1"), { code: 1, stdout: "", stderr: "" })
+        throw failure
+      },
+    })
+    const provider = createDarklineProvider(runner)
+    await assert.rejects(
+      () => provider.diff(h.workspace, { left: "sample.pdf", right: "other.pdf" }),
+      isSourceError("UNAVAILABLE"),
+    )
+    assert.ok((seen[0] ?? []).includes("--json"), "the diff run asked for JSON")
+
+    // grep prints nothing when nothing matched, which is its own answer, so its exit 1 stays an empty result.
+    const quiet = new DarklineRunner({
+      options: readOptions({ binaryPath: writeFakeDarklineScript(h.dir) }),
+      exec: async () => {
+        throw Object.assign(new Error("exited 1"), { code: 1, stdout: "", stderr: "" })
+      },
+    })
+    const answer = await createDarklineProvider(quiet).search(h.workspace, {
+      mode: "grep",
+      files: ["sample.pdf"],
+      query: "nothing",
+    })
+    assert.deepEqual(answer.matches, [])
+  } finally {
+    h.cleanup()
+  }
+})

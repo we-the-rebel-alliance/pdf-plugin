@@ -84,7 +84,7 @@ async function statusOf(options: Readonly<Record<string, unknown>>, directory: s
   }
   const dispose = await plugin.setup(context)
   try {
-    const answer = await methods["status"]?.(
+    const answer = await methods.status?.(
       { sessionID: "ses_bundle", input: {} },
       { signal: new AbortController().signal, error: (type: string, message: string, data: unknown) => Object.assign(new Error(message), { type, data }) },
     )
@@ -122,21 +122,21 @@ test("the shipped bundle reports the pinned OCR models, so status does not go bl
     // Two of six: the detection and recognition pair alone. OCR runs, so nothing is wrong.
     const pair = modelsAt(join(dir, "pair"), ["PP-OCRv6_small_det", "PP-OCRv6_small_rec"])
     const partial = await statusOf({ binaryPath: fakeBinary(dir), ocrModelsDir: pair }, dir)
-    assert.equal(partial["state"], "ready")
-    assert.equal(partial["nextStep"], null)
+    assert.equal(partial.state, "ready")
+    assert.equal(partial.nextStep, null)
 
     // Every pinned model: still ready, and the same answer, because optional models never change the verdict.
     const full = modelsAt(join(dir, "full"), pin)
     const complete = await statusOf({ binaryPath: fakeBinary(dir), ocrModelsDir: full }, dir)
-    assert.equal(complete["state"], "ready")
-    assert.equal(complete["nextStep"], null)
+    assert.equal(complete.state, "ready")
+    assert.equal(complete.nextStep, null)
 
     // Detection without recognition cannot OCR, and the refusal names the model and the directory.
     const detectionOnly = modelsAt(join(dir, "det"), ["PP-OCRv6_small_det"])
     const broken = await statusOf({ binaryPath: fakeBinary(dir), ocrModelsDir: detectionOnly }, dir)
-    assert.equal(broken["state"], "error")
-    assert.match(String(broken["nextStep"]), /PP-OCRv6_small_rec/)
-    assert.match(String(broken["nextStep"]), new RegExp(detectionOnly.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+    assert.equal(broken.state, "error")
+    assert.match(String(broken.nextStep), /PP-OCRv6_small_rec/)
+    assert.match(String(broken.nextStep), new RegExp(detectionOnly.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

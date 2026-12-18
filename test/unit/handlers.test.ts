@@ -389,32 +389,62 @@ test("the commit creates the folder its output names", async () => {
   }
 })
 
-test("a redaction preview caps its changes at the contract's 20 entries and still counts every target", async () => {
+test("a redaction preview lists every target in full, and refuses a call that could not fit them all", async () => {
   const ws = createTempWorkspace()
   try {
     const { handlers } = runtimeFor(ws.workspace)
-    const text = Array.from({ length: 30 }, (_unused, index) => `secret-${index}`)
-    const preview = (await run(handlers, "plan_redact", {
+
+    // The widest call the preview can carry: 16 targets, mixed by kind, plus the page note and the opening sentence.
+    const sixteen = (await run(handlers, "plan_redact", {
       file: "sample.pdf",
       outPath: "outputs/redacted.pdf",
-      text,
+      text: Array.from({ length: 10 }, (_unused, index) => `secret-${index}`),
       pattern: ["email", "card"],
       regex: ["\\d{3}-\\d{2}-\\d{4}", "AKIA[0-9A-Z]{16}"],
       area: ["1:10,20,100,12", "2:0,0,50,50"],
       pages: "1-3",
     })) as { changes: readonly string[] }
 
-    assert.ok(preview.changes.length <= 20, `the preview carries ${preview.changes.length} changes`)
-    const summary = preview.changes.at(-1) ?? ""
-    // The head names targets in turn, and the last entry accounts for every kind the plan applies.
-    assert.ok(preview.changes.some((line) => line.includes('text "secret-0"')), "the head names a target")
-    assert.match(summary, /^\+\d+ more redaction targets?: /)
-    assert.match(summary, /30 texts/)
-    assert.match(summary, /2 checked pattern kinds/)
-    assert.match(summary, /2 regular expressions/)
-    assert.match(summary, /2 areas/)
+    assert.ok(sixteen.changes.length <= 20, `the preview carries ${sixteen.changes.length} changes`)
+    // Every target is named; nothing is folded into a count.
+    assert.equal(sixteen.changes.some((line) => line.startsWith("+")), false, "a target was hidden behind a summary")
+    assert.equal(sixteen.changes.filter((line) => line.startsWith("Remove") || line.startsWith("Clear")).length, 16)
+    assert.ok(sixteen.changes.some((line) => line.includes('text "secret-0"')))
+    assert.ok(sixteen.changes.some((line) => line.includes('text "secret-9"')))
+    assert.ok(sixteen.changes.some((line) => line.includes("checked email pattern")))
+    assert.ok(sixteen.changes.some((line) => line.includes("area 2:0,0,50,50")))
+    assert.ok(sixteen.changes.some((line) => line.includes("pages 1-3")))
 
-    // A redaction that fits is named target by target, with no summary.
+    // One target more than the limit is refused, so a person is never asked to confirm targets that were not shown.
+    await assert.rejects(
+      () => run(handlers, "plan_redact", {
+        file: "sample.pdf",
+        outPath: "outputs/too-many.pdf",
+        text: Array.from({ length: 17 }, (_unused, index) => `secret-${index}`),
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof RegisterError, "the refusal is a RegisterError")
+        assert.match(error.message, /INPUT_INVALID:/)
+        assert.match(error.message, /17 targets/)
+        assert.match(error.message, /at most 16/)
+        return true
+      },
+    )
+
+    // The limit counts every kind together, not each list on its own.
+    await assert.rejects(
+      () => run(handlers, "plan_redact", {
+        file: "sample.pdf",
+        outPath: "outputs/mixed.pdf",
+        text: Array.from({ length: 10 }, (_unused, index) => `secret-${index}`),
+        pattern: ["email", "card"],
+        regex: ["a", "b"],
+        area: ["1:0,0,10,10", "2:0,0,10,10", "3:0,0,10,10"],
+      }),
+      (error: unknown) => error instanceof RegisterError && /at most 16/.test(error.message),
+    )
+
+    // A small call is still named target by target, with no summary.
     const small = (await run(handlers, "plan_redact", {
       file: "sample.pdf",
       outPath: "outputs/r.pdf",
@@ -422,6 +452,7 @@ test("a redaction preview caps its changes at the contract's 20 entries and stil
       pattern: ["email"],
     })) as { changes: readonly string[] }
     assert.equal(small.changes.some((line) => line.startsWith("+")), false)
+    assert.equal(small.changes.filter((line) => line.startsWith("Remove")).length, 3)
   } finally {
     ws.cleanup()
   }
