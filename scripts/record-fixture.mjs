@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { signGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
 import { manifestHash } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { manifest, packageName } from "../src/manifest.ts"
-import { createTempWorkspace, run, runtimeFor } from "../test/support/handlers.ts"
+import { createTempWorkspace, normaliseWorkspace, run, runtimeFor } from "../test/support/handlers.ts"
 
 const ws = createTempWorkspace("pdf-fixture-ws-")
 try {
@@ -11,12 +11,12 @@ try {
   const status = await run(handlers, "status", {})
 
   const actionCases = [
-    { id: "pdf.render", plan: "plan_render", commit: "render", input: { file: "fixtures/sample.pdf", pages: "1" } },
-    { id: "pdf.transform", plan: "plan_transform", commit: "transform", input: { op: "compress", files: ["fixtures/sample.pdf"], outPath: "outputs/compressed.pdf" } },
-    { id: "pdf.export", plan: "plan_export", commit: "export", input: { file: "fixtures/sample.pdf", format: "markdown", outPath: "outputs/sample.md" } },
+    { id: "pdf.render", plan: "plan_render", commit: "render", input: { file: "fixtures/sample.pdf", pages: "1", output: "outputs/pdf/page-{page}.png" } },
+    { id: "pdf.transform", plan: "plan_transform", commit: "transform", input: { op: "compress", files: ["fixtures/sample.pdf"], outPath: "outputs/compressed.pdf", images: true, quality: 70 } },
+    { id: "pdf.export", plan: "plan_export", commit: "export", input: { file: "fixtures/sample.pdf", to: "md", outPath: "outputs/sample.md" } },
     { id: "pdf.annotate", plan: "plan_annotate", commit: "annotate", input: { op: "stamp", file: "fixtures/sample.pdf", outPath: "outputs/stamped.pdf", text: "DRAFT" } },
     { id: "pdf.form", plan: "plan_form", commit: "form", input: { op: "flatten", file: "fixtures/sample.pdf", outPath: "outputs/flattened.pdf" } },
-    { id: "pdf.redact", plan: "plan_redact", commit: "redact", input: { file: "fixtures/sample.pdf", outPath: "outputs/redacted.pdf", pattern: "email" } },
+    { id: "pdf.redact", plan: "plan_redact", commit: "redact", input: { file: "fixtures/sample.pdf", outPath: "outputs/redacted.pdf", pattern: ["email"] } },
   ]
 
   const actions = []
@@ -35,7 +35,7 @@ try {
           trust: planned.trust,
         },
       },
-      commit: { answer: committed },
+      commit: { answer: normaliseWorkspace(committed, ws.dir) },
     })
   }
 

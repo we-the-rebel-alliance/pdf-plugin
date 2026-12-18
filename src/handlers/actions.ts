@@ -2,10 +2,13 @@
  * Preview-then-commit action handlers (`pdf.render`, `pdf.transform`, `pdf.export`, `pdf.annotate`, `pdf.form`, and
  * `pdf.redact`). Every preview checks workspace path confinement without writing anything; every commit verifies
  * `call.plan`, executes the confined operation, and answers `{ output, trust: "untrusted" }`.
+ *
+ * A preview names every change the commit will make. `plan_redact` lists every active target, so the person confirming
+ * an irreversible redaction sees exactly the text, pattern kinds, regular expressions and areas that will be applied.
  */
 import { TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
 import { RegisterError, refusal, type MethodCall, type MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
-import { confinePath } from "../confine.ts"
+import { confinePath, ensureConfinedDir } from "../confine.ts"
 import type {
   AnnotateRequest,
   ExportRequest,
@@ -25,31 +28,52 @@ import {
   TRANSFORM_INPUT,
   planOutputSchema,
 } from "./schemas.ts"
-import { mapError, readPlanPayload, workspaceOf, type HandlerDeps } from "./shared.ts"
+import { mapError, overwriteNotice, readPlanPayload, workspaceOf, type HandlerDeps } from "./shared.ts"
 
-const DEFAULT_RENDER_DIR = "outputs/pdf"
 const LOCAL_COST = "Runs locally with no external network call or fee."
+const DEFAULT_RENDER_TEMPLATE = "outputs/pdf/page-{page}.png"
+
+/** The folder part of an output template, so a preview can create and confine it. */
+function folderOf(template: string): string {
+  const at = template.lastIndexOf("/")
+  return at === -1 ? "." : template.slice(0, at)
+}
 
 export function planRenderHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Preview rendering PDF pages or contact sheets to workspace PNG/JPEG files without writing anything.",
+    description: "Preview rendering PDF pages or a contact sheet to workspace PNG/JPEG images without writing anything.",
     input: RENDER_INPUT,
     output: planOutputSchema("render"),
     async run(input) {
       try {
         const ws = workspaceOf(deps)
-        const raw = input as { readonly file: string; readonly outDir?: string }
+        const raw = input as { readonly file: string; readonly output?: string; readonly sheet?: string; readonly format?: "png" | "jpeg" }
         const file = confinePath(ws, raw.file, "read")
-        const outDir = confinePath(ws, raw.outDir ?? DEFAULT_RENDER_DIR, "dir")
+        const extension = raw.format === "jpeg" ? "jpg" : "png"
+        const named = raw.output ?? DEFAULT_RENDER_TEMPLATE
+        const template = named.endsWith(`.${extension}`) ? named : `${named}.${extension}`
+        const folder = confinePath(ws, folderOf(template), "dir")
+        const sheet = raw.sheet === undefined ? undefined : confinePath(ws, raw.sheet, "write")
+        const changes = [`Render pages from "${file.relative}" into workspace folder "${folder.relative}".`]
+        // A template with no placeholder names one file, so its overwrite is knowable; a per-page template is not.
+        if (!template.includes("{page}") && !template.includes("{stem}")) {
+          changes.push(...overwriteNotice(confinePath(ws, template, "write").absolute, template))
+        }
+        if (sheet !== undefined) {
+          changes.push(...overwriteNotice(sheet.absolute, sheet.relative), `Also write a contact sheet at "${sheet.relative}".`)
+        } else {
+          changes.push(`Write one image per page, following "${template}".`)
+        }
         const req: RenderRequest = {
           ...(input as unknown as RenderRequest),
-          file: file.relative,
-          outDir: outDir.relative,
+          file: file.absolute,
+          output: template,
+          ...(sheet === undefined ? {} : { sheet: sheet.absolute }),
         }
         return {
           method: "render",
-          output: { operation: "render", outputPath: outDir.relative },
-          changes: [`Render pages from "${file.relative}" into workspace folder "${outDir.relative}".`],
+          output: { operation: "render", outputPath: folder.relative },
+          changes,
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req,
@@ -71,7 +95,7 @@ export function commitRenderHandler(deps: HandlerDeps): MethodHandler {
         const req = readPlanPayload<RenderRequest>(call, "render")
         const result = await deps.provider.render(workspaceOf(deps), req, call.signal)
         return {
-          output: { operation: "render", outputPath: req.outDir, result },
+          output: { operation: "render", outputPath: folderOf(req.output), result },
           trust: TRUST,
         }
       } catch (error) {
@@ -93,13 +117,36 @@ export function planTransformHandler(deps: HandlerDeps): MethodHandler {
         if (raw.files.length === 0) {
           throw new RegisterError(refusal("INPUT_INVALID", "At least one input file is required.", "Provide one or more workspace files."))
         }
-        const files = raw.files.map((item) => confinePath(ws, item, "read").relative)
-        const out = confinePath(ws, raw.outPath, raw.op === "split" ? "dir" : "write")
-        const req: TransformRequest = { ...raw, files, outPath: out.relative }
+        const files = raw.files.map((item) => confinePath(ws, item, "read").absolute)
+        if (raw.op === "repair" && raw.checkOnly === true) {
+          const req: TransformRequest = { ...raw, files, outPath: undefined }
+          return {
+            method: "transform",
+            output: { operation: req.op, outputPath: files[0] as string },
+            changes: ["Check the file for damage and report it, without writing anything."],
+            cost: LOCAL_COST,
+            trust: TRUST,
+            payload: req,
+          }
+        }
+        if (raw.outPath === undefined) {
+          throw new RegisterError(
+            refusal("INPUT_INVALID", `${raw.op} needs an output path.`, "Pass outPath for the result, or checkOnly for repair."),
+          )
+        }
+        const out = confinePath(ws, raw.outPath, "write")
+        ensureConfinedDir(ws, folderOf(raw.outPath))
+        const req: TransformRequest = { ...raw, files, outPath: out.absolute }
+        // A split template names many parts, so which of them already exist is not knowable from the preview alone.
+        const isTemplate = out.relative.includes("{n}") || out.relative.includes("{start}")
+        const changes = [
+          `Apply "${raw.op}" to ${files.map((path) => confinePath(ws, path, "read").relative).join(", ")} and write "${out.relative}".`,
+          ...(isTemplate ? [] : overwriteNotice(out.absolute, out.relative)),
+        ]
         return {
           method: "transform",
           output: { operation: raw.op, outputPath: out.relative },
-          changes: [`Apply "${raw.op}" to ${files.join(", ")} and write "${out.relative}".`],
+          changes,
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req,
@@ -119,9 +166,11 @@ export function commitTransformHandler(deps: HandlerDeps): MethodHandler {
     async run(_input, call: MethodCall) {
       try {
         const req = readPlanPayload<TransformRequest>(call, "transform")
-        const result = await deps.provider.transform(workspaceOf(deps), req, call.signal)
+        const ws = workspaceOf(deps)
+        const result = await deps.provider.transform(ws, req, call.signal)
+        const outputPath = req.outPath === undefined ? req.files[0] ?? "" : confinePath(ws, req.outPath, "write").relative
         return {
-          output: { operation: req.op, outputPath: req.outPath, result },
+          output: { operation: req.op, outputPath, result },
           trust: TRUST,
         }
       } catch (error) {
@@ -142,11 +191,14 @@ export function planExportHandler(deps: HandlerDeps): MethodHandler {
         const raw = input as unknown as ExportRequest
         const file = confinePath(ws, raw.file, "read")
         const out = confinePath(ws, raw.outPath, "write")
-        const req: ExportRequest = { ...raw, file: file.relative, outPath: out.relative }
+        const req: ExportRequest = { ...raw, file: file.absolute, outPath: out.absolute }
         return {
           method: "export",
-          output: { operation: `export:${raw.format}`, outputPath: out.relative },
-          changes: [`Export "${file.relative}" as ${raw.format} to "${out.relative}".`],
+          output: { operation: `export:${raw.to}`, outputPath: out.relative },
+          changes: [
+            `Export "${file.relative}" as ${raw.to} to "${out.relative}".`,
+            ...overwriteNotice(out.absolute, out.relative),
+          ],
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req,
@@ -166,15 +218,36 @@ export function commitExportHandler(deps: HandlerDeps): MethodHandler {
     async run(_input, call: MethodCall) {
       try {
         const req = readPlanPayload<ExportRequest>(call, "export")
-        const result = await deps.provider.exportPdf(workspaceOf(deps), req, call.signal)
+        const ws = workspaceOf(deps)
+        const result = await deps.provider.exportPdf(ws, req, call.signal)
         return {
-          output: { operation: `export:${req.format}`, outputPath: req.outPath, result },
+          output: { operation: `export:${req.to}`, outputPath: confinePath(ws, req.outPath, "write").relative, result },
           trust: TRUST,
         }
       } catch (error) {
         mapError(error)
       }
     },
+  }
+}
+
+/** The one line a preview uses for an annotation, naming the flags the commit will pass. */
+function annotateChange(raw: AnnotateRequest): string {
+  switch (raw.op) {
+    case "annotate":
+      return `Add a ${raw.type ?? "markup"} annotation on page ${raw.page ?? "?"}${raw.box === undefined ? "" : ` in box ${raw.box}`}.`
+    case "stamp":
+      return `Stamp "${raw.text ?? ""}"${raw.diagonal === true ? " diagonally" : ""} on the selected pages.`
+    case "number":
+      return raw.bates === undefined
+        ? `Number pages from ${raw.start ?? 1} as "${raw.numberFormat ?? "{n"}".`
+        : `Number pages with the Bates prefix "${raw.bates}" from ${raw.start ?? 1}.`
+    case "link":
+      return `Add a link on page ${raw.page ?? "?"} in box ${raw.box ?? "?"} to ${raw.uri ?? raw.dest ?? `page ${raw.gotoPage ?? "?"}`}.`
+    case "metadata":
+      return "Set the document metadata named in the plan."
+    default:
+      return `Apply "${String(raw.op)}".`
   }
 }
 
@@ -189,11 +262,14 @@ export function planAnnotateHandler(deps: HandlerDeps): MethodHandler {
         const raw = input as unknown as AnnotateRequest
         const file = confinePath(ws, raw.file, "read")
         const out = confinePath(ws, raw.outPath, "write")
-        const req: AnnotateRequest = { ...raw, file: file.relative, outPath: out.relative }
+        const req: AnnotateRequest = { ...raw, file: file.absolute, outPath: out.absolute }
         return {
           method: "annotate",
           output: { operation: raw.op, outputPath: out.relative },
-          changes: [`Apply "${raw.op}" on "${file.relative}" and write "${out.relative}".`],
+          changes: [
+            `${annotateChange(raw)} Target "${file.relative}", written to "${out.relative}".`,
+            ...overwriteNotice(out.absolute, out.relative),
+          ],
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req,
@@ -213,9 +289,10 @@ export function commitAnnotateHandler(deps: HandlerDeps): MethodHandler {
     async run(_input, call: MethodCall) {
       try {
         const req = readPlanPayload<AnnotateRequest>(call, "annotate")
-        const result = await deps.provider.annotate(workspaceOf(deps), req, call.signal)
+        const ws = workspaceOf(deps)
+        const result = await deps.provider.annotate(ws, req, call.signal)
         return {
-          output: { operation: req.op, outputPath: req.outPath, result },
+          output: { operation: req.op, outputPath: confinePath(ws, req.outPath, "write").relative, result },
           trust: TRUST,
         }
       } catch (error) {
@@ -239,11 +316,14 @@ export function planFormHandler(deps: HandlerDeps): MethodHandler {
         }
         const file = confinePath(ws, raw.file, "read")
         const out = confinePath(ws, raw.outPath, "write")
-        const req: FormRequest = { ...raw, file: file.relative, outPath: out.relative }
+        const req: FormRequest = { ...raw, file: file.absolute, outPath: out.absolute }
+        const change = raw.op === "flatten"
+          ? `Flatten form fields in "${file.relative}" and write "${out.relative}".`
+          : `Fill ${Object.keys(raw.fields ?? {}).length} form field(s) in "${file.relative}" and write "${out.relative}", with the document's own scripts not run.`
         return {
           method: "form",
           output: { operation: `form:${raw.op}`, outputPath: out.relative },
-          changes: [`${raw.op === "flatten" ? "Flatten" : "Fill"} form fields in "${file.relative}" and write "${out.relative}".`],
+          changes: [change, ...overwriteNotice(out.absolute, out.relative)],
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req,
@@ -263,9 +343,10 @@ export function commitFormHandler(deps: HandlerDeps): MethodHandler {
     async run(_input, call: MethodCall) {
       try {
         const req = readPlanPayload<FormRequest>(call, "form")
-        const result = await deps.provider.form(workspaceOf(deps), req, call.signal)
+        const ws = workspaceOf(deps)
+        const result = await deps.provider.form(ws, req, call.signal)
         return {
-          output: { operation: `form:${req.op}`, outputPath: req.outPath, result },
+          output: { operation: `form:${req.op}`, outputPath: confinePath(ws, req.outPath, "write").relative, result },
           trust: TRUST,
         }
       } catch (error) {
@@ -275,28 +356,47 @@ export function commitFormHandler(deps: HandlerDeps): MethodHandler {
   }
 }
 
+/** Every active redaction target, as the sentences the person confirms. */
+function redactTargets(raw: RedactRequest): string[] {
+  const lines: string[] = []
+  for (const value of raw.text ?? []) lines.push(`Remove every occurrence of the text "${value}".`)
+  for (const kind of raw.pattern ?? []) lines.push(`Remove every checked ${kind} pattern match.`)
+  for (const expression of raw.regex ?? []) lines.push(`Remove every match of the regular expression /${expression}/.`)
+  for (const area of raw.area ?? []) lines.push(`Clear the area ${area} entirely.`)
+  if (raw.pages !== undefined) lines.push(`Search pages ${raw.pages} for text, patterns and regular expressions.`)
+  return lines
+}
+
 export function planRedactHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Preview irreversible redaction of matched text, patterns, or boxes in a PDF without modifying any file.",
+    description: "Preview irreversible redaction of every named text, pattern, regular expression and area in a PDF without modifying any file.",
     input: REDACT_INPUT,
     output: planOutputSchema("redact"),
     async run(input) {
       try {
         const ws = workspaceOf(deps)
         const raw = input as unknown as RedactRequest
-        if (raw.match === undefined && raw.pattern === undefined && raw.rect === undefined) {
+        const active = (raw.text?.length ?? 0) + (raw.pattern?.length ?? 0) + (raw.regex?.length ?? 0) + (raw.area?.length ?? 0)
+        if (active === 0) {
           throw new RegisterError(
-            refusal("INPUT_INVALID", "redact requires match, pattern, or rect.", "Specify text, a pattern kind, or a rectangle to redact."),
+            refusal(
+              "INPUT_INVALID",
+              "redact requires at least one of text, pattern, regex, or area.",
+              "Name what to remove: the text, a checked pattern kind, a regular expression, or a page area.",
+            ),
           )
         }
         const file = confinePath(ws, raw.file, "read")
         const out = confinePath(ws, raw.outPath, "write")
-        const req: RedactRequest = { ...raw, file: file.relative, outPath: out.relative }
-        const target = raw.pattern ?? raw.match ?? (raw.rect ? `rect[${raw.rect.join(",")}]` : "selection")
+        const req: RedactRequest = { ...raw, file: file.absolute, outPath: out.absolute }
         return {
           method: "redact",
           output: { operation: "redact", outputPath: out.relative },
-          changes: [`Permanently redact (${target}) from "${file.relative}" and write "${out.relative}".`],
+          changes: [
+            `Permanently redact from "${file.relative}", writing "${out.relative}".`,
+            ...redactTargets(raw),
+            ...overwriteNotice(out.absolute, out.relative),
+          ],
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req,
@@ -316,9 +416,10 @@ export function commitRedactHandler(deps: HandlerDeps): MethodHandler {
     async run(_input, call: MethodCall) {
       try {
         const req = readPlanPayload<RedactRequest>(call, "redact")
-        const result = await deps.provider.redact(workspaceOf(deps), req, call.signal)
+        const ws = workspaceOf(deps)
+        const result = await deps.provider.redact(ws, req, call.signal)
         return {
-          output: { operation: "redact", outputPath: req.outPath, result },
+          output: { operation: "redact", outputPath: confinePath(ws, req.outPath, "write").relative, result },
           trust: TRUST,
         }
       } catch (error) {

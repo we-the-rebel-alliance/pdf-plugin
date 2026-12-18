@@ -23146,8 +23146,29 @@ function checkRawPath(raw) {
   }
   return trimmed;
 }
+function assertNoDanglingLink(candidate) {
+  let cursor = resolve3(candidate);
+  while (true) {
+    let isLink = false;
+    try {
+      isLink = lstatSync(cursor).isSymbolicLink();
+    } catch {
+      isLink = false;
+    }
+    if (isLink && !existsSync2(cursor)) {
+      throw inputInvalid(
+        `"${cursor}" is a symbolic link whose target does not exist`,
+        "Replace the link with a real file, or point it at a file inside the workspace."
+      );
+    }
+    const parent = dirname2(cursor);
+    if (parent === cursor) return;
+    cursor = parent;
+  }
+}
 function resolveRoots(workspace) {
-  return [workspace.directory, workspace.projectDirectory].filter((root) => typeof root === "string" && root.trim() !== "").map((root) => realish(root));
+  const roots = [workspace.directory, workspace.projectDirectory].filter((root) => typeof root === "string" && root.trim() !== "").map((root) => realish(root));
+  return [...new Set(roots)];
 }
 function toPosixRelative(root, target) {
   const rel = relative(root, target) || ".";
@@ -23160,6 +23181,7 @@ function confinePath(workspace, rawPath, mode) {
     throw inputInvalid("No workspace root is configured", "Open a workspace folder before calling PDF tools.");
   }
   const candidate = resolve3(workspace.directory, trimmed);
+  assertNoDanglingLink(candidate);
   const real = realish(candidate);
   const matchedRoot = roots.find((root) => inside(root, real));
   if (matchedRoot === void 0) {
@@ -23178,10 +23200,12 @@ function confinePath(workspace, rawPath, mode) {
       throw inputInvalid(`"${trimmed}" is not a regular file`, "Pass a regular PDF or image file inside the workspace.");
     }
   }
-  const primaryRoot = roots[0] ?? real;
+  const primaryRoot = roots[0] ?? matchedRoot;
+  const reportRoot = inside(primaryRoot, real) ? primaryRoot : matchedRoot;
   return {
     absolute: real,
-    relative: toPosixRelative(primaryRoot, real)
+    relative: toPosixRelative(reportRoot, real),
+    root: matchedRoot
   };
 }
 function ensureConfinedDir(workspace, rawDir) {
@@ -23227,9 +23251,14 @@ var PDF_TEXT_INPUT = {
   type: "object",
   properties: {
     file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the PDF file." },
-    pages: { type: "string", minLength: 1, title: "Pages", description: 'Optional 1-based page range such as "1-3,5".' },
-    format: { type: "string", enum: ["plain", "markdown", "words"], title: "Format", description: "Extracted text layout format." },
-    layout: { type: "boolean", title: "Preserve layout", description: "Keep multi-column layout spacing when reading plain text." },
+    pages: { type: "string", minLength: 1, title: "Pages", description: 'Optional 1-based pages such as "1-3,5" or "all".' },
+    format: {
+      type: "string",
+      enum: ["plain", "markdown", "words"],
+      title: "Format",
+      description: "Plain text, Markdown, or word boxes with coordinates."
+    },
+    layout: { type: "boolean", title: "Preserve layout", description: "Keep columns and indentation when reading plain text." },
     ocr: { type: "string", enum: ["off", "auto", "force"], title: "OCR mode", description: "When to run local OCR on scanned pages or images." },
     lang: {
       type: "array",
@@ -23239,7 +23268,7 @@ var PDF_TEXT_INPUT = {
       maxItems: 8
     },
     fast: { type: "boolean", title: "Fast OCR", description: "Use faster, lower-resolution OCR models." },
-    dpi: { type: "number", minimum: 72, maximum: 600, title: "OCR DPI", description: "Render DPI used during OCR." }
+    dpi: { type: "number", minimum: 72, maximum: 600, title: "OCR DPI", description: "Render resolution used during OCR." }
   },
   required: ["file"],
   additionalProperties: false
@@ -23247,20 +23276,32 @@ var PDF_TEXT_INPUT = {
 var PDF_SEARCH_INPUT = {
   type: "object",
   properties: {
-    mode: { type: "string", enum: ["search", "find", "grep"], title: "Search mode", description: "search (one PDF), find (structured patterns), or grep (many PDFs)." },
+    mode: { type: "string", enum: ["search", "find", "grep"], title: "Search mode", description: "search (one PDF), find (one PDF, text or a checked kind), or grep (many PDFs)." },
     files: {
       type: "array",
       title: "PDF files",
-      description: "One or more workspace PDF paths.",
+      description: "One or more workspace PDF paths. search and find read the first; grep reads them all.",
       items: { type: "string", minLength: 1 },
       minItems: 1,
       maxItems: 100
     },
-    query: { type: "string", minLength: 1, title: "Query", description: "Literal text or regular expression to match." },
-    pattern: { type: "string", enum: ["email", "phone", "iban", "card", "date", "url"], title: "Pattern kind", description: "Structured data pattern for find mode." },
-    regex: { type: "boolean", title: "Regular expression", description: "Treat query as a regular expression." },
-    pages: { type: "string", minLength: 1, title: "Pages", description: 'Optional 1-based page range such as "1-5".' },
-    ocr: { type: "string", enum: ["off", "auto", "force"], title: "OCR mode", description: "Run local OCR before searching scanned pages." }
+    query: {
+      type: "string",
+      minLength: 1,
+      maxLength: 4096,
+      title: "Query",
+      description: "The words to find, or with regex a regular expression. grep is regex unless regex is false."
+    },
+    pattern: { type: "string", enum: ["email", "phone", "iban", "card", "date", "url"], title: "Pattern kind", description: "A checked kind of text for find instead of a query." },
+    regex: {
+      type: "boolean",
+      title: "Regular expression",
+      description: "Treat the query as a regular expression. grep searches by regex by default, so set false for literal text."
+    },
+    pages: { type: "string", minLength: 1, title: "Pages", description: 'Optional 1-based pages such as "1-5".' },
+    ocr: { type: "string", enum: ["off", "auto", "force"], title: "OCR mode", description: "Run local OCR before searching scanned pages. search only." },
+    detail: { type: "string", enum: ["count", "ids", "text"], title: "Detail", description: "What find says about each match: a count, ids, or text with context." },
+    max: { type: "integer", minimum: 1, maximum: 1e6, title: "Most matches", description: "The most matches find lists." }
   },
   required: ["mode", "files"],
   additionalProperties: false
@@ -23270,8 +23311,8 @@ var PDF_DIFF_INPUT = {
   properties: {
     left: { type: "string", minLength: 1, title: "Left PDF", description: "Workspace path to the first PDF." },
     right: { type: "string", minLength: 1, title: "Right PDF", description: "Workspace path to the second PDF." },
-    textOnly: { type: "boolean", title: "Text diff only", description: "Compare text page by page without visual pixel diff." },
-    pages: { type: "string", minLength: 1, title: "Pages", description: "Optional 1-based page range." }
+    textOnly: { type: "boolean", title: "Text diff only", description: "Compare text page by page without a pixel diff." },
+    pages: { type: "string", minLength: 1, title: "Pages", description: "Optional 1-based pages to compare." }
   },
   required: ["left", "right"],
   additionalProperties: false
@@ -23280,14 +23321,23 @@ var RENDER_INPUT = {
   type: "object",
   properties: {
     file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the PDF file." },
-    outDir: { type: "string", minLength: 1, title: "Output folder", description: "Workspace folder where rendered images are written (default outputs/pdf)." },
-    pages: { type: "string", minLength: 1, title: "Pages", description: 'Optional 1-based page range such as "1-3".' },
+    output: {
+      type: "string",
+      minLength: 1,
+      title: "Output template",
+      description: 'Workspace path for the images, with {page} and {stem} as placeholders, such as "outputs/pdf/page-{page}.png".'
+    },
+    sheet: { type: "string", minLength: 1, title: "Contact sheet", description: "Optional workspace path for one contact sheet image of the pages." },
+    pages: { type: "string", minLength: 1, title: "Pages", description: 'Optional 1-based pages such as "1-3".' },
     format: { type: "string", enum: ["png", "jpeg"], title: "Image format", description: "Output image format (png or jpeg)." },
-    dpi: { type: "number", minimum: 36, maximum: 600, title: "DPI", description: "Render resolution in DPI." },
-    scale: { type: "number", minimum: 0.1, maximum: 8, title: "Scale", description: "Scale factor relative to 72 DPI." },
-    contactSheet: { type: "boolean", title: "Contact sheet", description: "Render a thumbnail contact sheet instead of one image per page." }
+    dpi: { type: "number", minimum: 36, maximum: 600, title: "DPI", description: "Render resolution in dots per inch." },
+    scale: { type: "number", minimum: 0.1, maximum: 8, title: "Scale", description: "Pixels per point (1 is 72 DPI)." },
+    thumbnail: { type: "integer", minimum: 16, maximum: 4096, title: "Thumbnail size", description: "Fit each page in a square of this many pixels." },
+    quality: { type: "integer", minimum: 1, maximum: 100, title: "JPEG quality", description: "JPEG quality from 1 to 100." },
+    background: { type: "string", minLength: 1, title: "Paper colour", description: 'Page colour: "white", "transparent" or #rrggbb.' },
+    columns: { type: "integer", minimum: 1, maximum: 64, title: "Sheet columns", description: "Columns of the contact sheet." }
   },
-  required: ["file"],
+  required: ["file", "output"],
   additionalProperties: false
 };
 var TRANSFORM_INPUT = {
@@ -23307,47 +23357,83 @@ var TRANSFORM_INPUT = {
       minItems: 1,
       maxItems: 100
     },
-    outPath: { type: "string", minLength: 1, title: "Output path", description: "Workspace destination path (or folder for split)." },
-    pages: { type: "string", minLength: 1, title: "Pages", description: "1-based page range or selection." },
-    degrees: { type: "integer", enum: [90, 180, 270], title: "Rotation degrees", description: "Clockwise rotation angle for rotate." },
-    box: { type: "string", minLength: 1, title: "Crop box", description: "Crop box or margins specification." },
-    paper: { type: "string", minLength: 1, title: "Paper size", description: 'Target paper size for resize, such as "a4" or "letter".' },
-    splitEvery: { type: "integer", minimum: 1, title: "Pages per split", description: "Split every N pages." },
-    quality: { type: "string", enum: ["low", "medium", "high"], title: "Compression quality", description: "Image recompression quality for compress." },
-    checkOnly: { type: "boolean", title: "Check only", description: "For repair, inspect damage without writing." }
+    outPath: {
+      type: "string",
+      minLength: 1,
+      title: "Output path",
+      description: "The result path, a template with {n} for split, or nothing for repair with checkOnly."
+    },
+    pages: { type: "string", minLength: 1, title: "Pages", description: "1-based pages to act on." },
+    degrees: { type: "integer", title: "Rotation degrees", description: "Degrees, a multiple of 90; negative turns counter-clockwise." },
+    absolute: { type: "boolean", title: "Set rotation", description: "Set the rotation to degrees instead of adding to it." },
+    box: { type: "string", minLength: 1, title: "Box", description: "The visible area in page points, x,y,w,h." },
+    size: { type: "string", minLength: 1, title: "Page size", description: 'The new paper for resize: "a4", "letter" or "210x297mm".' },
+    center: { type: "boolean", title: "Centre content", description: "Keep the content at its size, centred, instead of scaling it to fit." },
+    quality: { type: "integer", minimum: 1, maximum: 100, title: "Image quality", description: "JPEG quality for compress, 1 to 100; needs images." },
+    images: { type: "boolean", title: "Recompress images", description: "Also re-encode images when compressing, keeping each only when smaller." },
+    maxDpi: { type: "number", minimum: 36, maximum: 600, title: "Highest resolution", description: "With images, the highest resolution images keep, as drawn." },
+    checkOnly: { type: "boolean", title: "Check only", description: "For repair, report the damage without writing anything." },
+    every: { type: "integer", minimum: 1, title: "Pages per part", description: "Split a new file every N pages." },
+    ranges: { type: "string", minLength: 1, title: "Ranges", description: "One part per range, separated by semicolons, such as 1-3;4,6;7-." },
+    at: { type: "string", minLength: 1, title: "Split at pages", description: "Start a new part at each of these pages, such as 5,10." },
+    deletePages: { type: "string", minLength: 1, title: "Delete pages", description: "Pages to leave out when reordering." },
+    reverse: { type: "boolean", title: "Reverse", description: "Reverse the page order." },
+    pageSize: { type: "string", minLength: 1, title: "Image page size", description: 'For images_to_pdf: "fit", "a4", "letter" or WxH in points.' },
+    margin: { type: "number", minimum: 0, title: "Margin", description: "Margin on fixed page sizes, in points." },
+    landscape: { type: "boolean", title: "Landscape", description: "Swap the width and height of a fixed page size." },
+    outline: { type: "string", enum: ["keep", "files", "none"], title: "Outline", description: "What happens to the outline in the result." }
   },
-  required: ["op", "files", "outPath"],
+  required: ["op", "files"],
   additionalProperties: false
 };
 var EXPORT_INPUT = {
   type: "object",
   properties: {
     file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the source PDF." },
-    format: { type: "string", enum: ["markdown", "text", "docx", "xlsx"], title: "Export format", description: "Target format to export." },
+    to: { type: "string", enum: ["md", "txt", "docx", "xlsx"], title: "Export format", description: "Markdown, plain text, Word or Excel." },
     outPath: { type: "string", minLength: 1, title: "Output path", description: "Workspace destination file path." },
-    pages: { type: "string", minLength: 1, title: "Pages", description: "Optional 1-based page range." },
-    images: { type: "boolean", title: "Extract images", description: "Save embedded figures beside Markdown output." }
+    pages: { type: "string", minLength: 1, title: "Pages", description: "Optional 1-based pages to export." },
+    images: { type: "string", enum: ["none", "dir"], title: "Figures", description: 'Save figures in a folder beside the output ("dir"), or leave them out ("none").' },
+    imagesDir: { type: "string", minLength: 1, title: "Images folder", description: "The folder for figures, instead of NAME_images beside the output." },
+    pageMarkers: { type: "boolean", title: "Page markers", description: "Write a page marker before each page of Markdown." }
   },
-  required: ["file", "format", "outPath"],
+  required: ["file", "to", "outPath"],
   additionalProperties: false
 };
 var ANNOTATE_INPUT = {
   type: "object",
   properties: {
-    op: { type: "string", enum: ["annotate", "stamp", "number", "link", "metadata"], title: "Operation", description: "Annotation or metadata operation." },
+    op: { type: "string", enum: ["annotate", "stamp", "number", "link", "metadata"], title: "Operation", description: "Which annotation, numbering, link or metadata change to make." },
     file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the source PDF." },
     outPath: { type: "string", minLength: 1, title: "Output path", description: "Workspace destination PDF path." },
-    page: { type: "integer", minimum: 1, title: "Page", description: "1-based page number." },
-    kind: { type: "string", minLength: 1, title: "Annotation kind", description: "Markup kind such as highlight, underline, strike, note, or rectangle." },
-    text: { type: "string", minLength: 1, title: "Text", description: "Annotation note, stamp text, or link label." },
-    rect: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, title: "Rectangle", description: "Bounding box [x0, y0, x1, y1] in PDF points." },
-    color: { type: "string", minLength: 1, title: "Colour", description: "Colour name or #rrggbb hex string." },
-    url: { type: "string", minLength: 1, title: "Link URL", description: "Target URI for link operations." },
-    position: { type: "string", minLength: 1, title: "Position", description: "Stamp or numbering placement." },
-    title: { type: "string", title: "Title", description: "Document title for metadata." },
-    author: { type: "string", title: "Author", description: "Document author for metadata." },
-    start: { type: "integer", minimum: 1, title: "Start number", description: "Starting number for page or Bates numbering." },
-    prefix: { type: "string", title: "Prefix", description: "Optional prefix for Bates numbering." }
+    page: { type: "integer", minimum: 1, title: "Page", description: "The 1-based page for an annotation or link." },
+    type: {
+      type: "string",
+      enum: ["highlight", "underline", "strike", "squiggly", "note", "ink", "square", "circle", "line", "arrow", "polygon", "polyline", "caret", "freetext"],
+      title: "Annotation type",
+      description: "The kind of markup to add."
+    },
+    box: { type: "string", minLength: 1, title: "Box", description: "The area in page points, x,y,w,h, such as 72,96,200,20." },
+    text: { type: "string", minLength: 1, title: "Text", description: "The stamp words, or an annotation's note." },
+    color: { type: "string", minLength: 1, title: "Colour", description: "A colour name or #rrggbb." },
+    fill: { type: "string", minLength: 1, title: "Fill", description: "The interior of a shape: a colour name or #rrggbb." },
+    opacity: { type: "number", minimum: 0, maximum: 1, title: "Opacity", description: "From 0 (invisible) to 1 (opaque)." },
+    size: { type: "number", minimum: 1, title: "Type size", description: "Font size in points." },
+    rotate: { type: "number", title: "Rotation", description: "Degrees counter-clockwise." },
+    diagonal: { type: "boolean", title: "Diagonal watermark", description: "A large, light, 45 degree watermark across the page centre." },
+    under: { type: "boolean", title: "Beneath content", description: "Draw beneath the page content." },
+    position: { type: "string", minLength: 1, title: "Position", description: "top-left, top, top-right, left, center, right, bottom-left, bottom or bottom-right." },
+    uri: { type: "string", minLength: 1, title: "Link URI", description: "The address a link opens." },
+    gotoPage: { type: "integer", minimum: 1, title: "Link page", description: "A page of this document a link goes to." },
+    dest: { type: "string", minLength: 1, title: "Destination", description: "A named destination a link goes to." },
+    start: { type: "integer", minimum: 1, title: "Start number", description: "The first page number." },
+    bates: { type: "string", minLength: 1, title: "Bates prefix", description: "Bates numbering: this prefix and a zero-padded number." },
+    digits: { type: "integer", minimum: 1, maximum: 12, title: "Bates digits", description: "Digits of a Bates number." },
+    numberFormat: { type: "string", minLength: 1, title: "Number label", description: "The label: {n} the number, {pages} the page count, {page} the physical page." },
+    title: { type: "string", title: "Title", description: "The document title." },
+    author: { type: "string", title: "Author", description: "The document author." },
+    subject: { type: "string", title: "Subject", description: "The document subject." },
+    keywords: { type: "string", title: "Keywords", description: "The document keywords." }
   },
   required: ["op", "file", "outPath"],
   additionalProperties: false
@@ -23355,16 +23441,16 @@ var ANNOTATE_INPUT = {
 var FORM_INPUT = {
   type: "object",
   properties: {
-    op: { type: "string", enum: ["fill", "flatten"], title: "Form operation", description: "Fill field values or flatten form widgets." },
+    op: { type: "string", enum: ["fill", "flatten"], title: "Form operation", description: "Fill field values, or bake their appearances into the page." },
     file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the source PDF." },
     outPath: { type: "string", minLength: 1, title: "Output path", description: "Workspace destination PDF path." },
     fields: {
       type: "object",
       title: "Field values",
-      description: "Map of form field names to string or boolean values when filling.",
+      description: "Form field names mapped to string or boolean values. The document's own scripts never run.",
       additionalProperties: { type: ["string", "boolean"] }
     },
-    pages: { type: "string", minLength: 1, title: "Pages", description: "Optional 1-based page range." }
+    pages: { type: "string", minLength: 1, title: "Pages", description: "Pages whose fields are flattened." }
   },
   required: ["op", "file", "outPath"],
   additionalProperties: false
@@ -23374,11 +23460,35 @@ var REDACT_INPUT = {
   properties: {
     file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the source PDF." },
     outPath: { type: "string", minLength: 1, title: "Output path", description: "Workspace destination PDF path." },
-    match: { type: "string", minLength: 1, title: "Match text", description: "Literal text or regular expression to redact permanently." },
-    pattern: { type: "string", enum: ["email", "phone", "iban", "card", "date", "url"], title: "Pattern kind", description: "Structured data pattern to redact permanently." },
-    regex: { type: "boolean", title: "Regular expression", description: "Treat match as a regular expression." },
-    rect: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, title: "Rectangle", description: "Bounding box [x0, y0, x1, y1] in PDF points to redact." },
-    pages: { type: "string", minLength: 1, title: "Pages", description: "Optional 1-based page range." }
+    text: {
+      type: "array",
+      title: "Text",
+      description: "Every occurrence of this text is removed, case-insensitive and whitespace-flexible.",
+      items: { type: "string", minLength: 1 },
+      maxItems: 50
+    },
+    pattern: {
+      type: "array",
+      title: "Pattern kinds",
+      description: "Checked kinds of text to remove, such as email or card.",
+      items: { type: "string", enum: ["email", "phone", "iban", "card", "date", "url"] },
+      maxItems: 6
+    },
+    regex: {
+      type: "array",
+      title: "Regular expressions",
+      description: "Every match of each regular expression is removed, such as \\d{3}-\\d{2}-\\d{4}.",
+      items: { type: "string", minLength: 1 },
+      maxItems: 20
+    },
+    area: {
+      type: "array",
+      title: "Areas",
+      description: 'Boxes to clear, written PAGE:x,y,w,h in points from the top left, such as "1:72,96,200,20".',
+      items: { type: "string", minLength: 1 },
+      maxItems: 50
+    },
+    pages: { type: "string", minLength: 1, title: "Pages", description: "Pages to search for text, patterns and regular expressions." }
   },
   required: ["file", "outPath"],
   additionalProperties: false
@@ -23419,6 +23529,7 @@ function planOutputSchema(methodName2) {
 }
 
 // src/handlers/shared.ts
+import { existsSync as existsSync3 } from "node:fs";
 function workspaceOf(deps) {
   return typeof deps.workspace === "function" ? deps.workspace() : deps.workspace;
 }
@@ -23434,7 +23545,8 @@ function untrusted(data) {
   return { ...data, trust: TRUST };
 }
 function readPlanPayload(call, expectedMethod) {
-  const plan = typeof call.plan === "object" && call.plan !== null && !Array.isArray(call.plan) ? call.plan : {};
+  const held = call.plan;
+  const plan = typeof held === "object" && held !== null && !Array.isArray(held) ? held : {};
   if (plan.method !== expectedMethod || typeof plan.payload !== "object" || plan.payload === null) {
     throw new RegisterError(
       refusal(
@@ -23446,13 +23558,21 @@ function readPlanPayload(call, expectedMethod) {
   }
   return plan.payload;
 }
+function overwriteNotice(absolutePath, relativePath) {
+  if (!existsSync3(absolutePath)) return [];
+  return [`Overwrites existing file "${relativePath}".`];
+}
 
 // src/handlers/actions.ts
-var DEFAULT_RENDER_DIR = "outputs/pdf";
 var LOCAL_COST = "Runs locally with no external network call or fee.";
+var DEFAULT_RENDER_TEMPLATE = "outputs/pdf/page-{page}.png";
+function folderOf(template) {
+  const at = template.lastIndexOf("/");
+  return at === -1 ? "." : template.slice(0, at);
+}
 function planRenderHandler(deps) {
   return {
-    description: "Preview rendering PDF pages or contact sheets to workspace PNG/JPEG files without writing anything.",
+    description: "Preview rendering PDF pages or a contact sheet to workspace PNG/JPEG images without writing anything.",
     input: RENDER_INPUT,
     output: planOutputSchema("render"),
     async run(input) {
@@ -23460,16 +23580,30 @@ function planRenderHandler(deps) {
         const ws = workspaceOf(deps);
         const raw = input;
         const file3 = confinePath(ws, raw.file, "read");
-        const outDir = confinePath(ws, raw.outDir ?? DEFAULT_RENDER_DIR, "dir");
+        const extension = raw.format === "jpeg" ? "jpg" : "png";
+        const named = raw.output ?? DEFAULT_RENDER_TEMPLATE;
+        const template = named.endsWith(`.${extension}`) ? named : `${named}.${extension}`;
+        const folder = confinePath(ws, folderOf(template), "dir");
+        const sheet = raw.sheet === void 0 ? void 0 : confinePath(ws, raw.sheet, "write");
+        const changes = [`Render pages from "${file3.relative}" into workspace folder "${folder.relative}".`];
+        if (!template.includes("{page}") && !template.includes("{stem}")) {
+          changes.push(...overwriteNotice(confinePath(ws, template, "write").absolute, template));
+        }
+        if (sheet !== void 0) {
+          changes.push(...overwriteNotice(sheet.absolute, sheet.relative), `Also write a contact sheet at "${sheet.relative}".`);
+        } else {
+          changes.push(`Write one image per page, following "${template}".`);
+        }
         const req = {
           ...input,
-          file: file3.relative,
-          outDir: outDir.relative
+          file: file3.absolute,
+          output: template,
+          ...sheet === void 0 ? {} : { sheet: sheet.absolute }
         };
         return {
           method: "render",
-          output: { operation: "render", outputPath: outDir.relative },
-          changes: [`Render pages from "${file3.relative}" into workspace folder "${outDir.relative}".`],
+          output: { operation: "render", outputPath: folder.relative },
+          changes,
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req
@@ -23490,7 +23624,7 @@ function commitRenderHandler(deps) {
         const req = readPlanPayload(call, "render");
         const result = await deps.provider.render(workspaceOf(deps), req, call.signal);
         return {
-          output: { operation: "render", outputPath: req.outDir, result },
+          output: { operation: "render", outputPath: folderOf(req.output), result },
           trust: TRUST
         };
       } catch (error2) {
@@ -23511,13 +23645,35 @@ function planTransformHandler(deps) {
         if (raw.files.length === 0) {
           throw new RegisterError(refusal("INPUT_INVALID", "At least one input file is required.", "Provide one or more workspace files."));
         }
-        const files = raw.files.map((item2) => confinePath(ws, item2, "read").relative);
-        const out = confinePath(ws, raw.outPath, raw.op === "split" ? "dir" : "write");
-        const req = { ...raw, files, outPath: out.relative };
+        const files = raw.files.map((item2) => confinePath(ws, item2, "read").absolute);
+        if (raw.op === "repair" && raw.checkOnly === true) {
+          const req2 = { ...raw, files, outPath: void 0 };
+          return {
+            method: "transform",
+            output: { operation: req2.op, outputPath: files[0] },
+            changes: ["Check the file for damage and report it, without writing anything."],
+            cost: LOCAL_COST,
+            trust: TRUST,
+            payload: req2
+          };
+        }
+        if (raw.outPath === void 0) {
+          throw new RegisterError(
+            refusal("INPUT_INVALID", `${raw.op} needs an output path.`, "Pass outPath for the result, or checkOnly for repair.")
+          );
+        }
+        const out = confinePath(ws, raw.outPath, "write");
+        ensureConfinedDir(ws, folderOf(raw.outPath));
+        const req = { ...raw, files, outPath: out.absolute };
+        const isTemplate = out.relative.includes("{n}") || out.relative.includes("{start}");
+        const changes = [
+          `Apply "${raw.op}" to ${files.map((path) => confinePath(ws, path, "read").relative).join(", ")} and write "${out.relative}".`,
+          ...isTemplate ? [] : overwriteNotice(out.absolute, out.relative)
+        ];
         return {
           method: "transform",
           output: { operation: raw.op, outputPath: out.relative },
-          changes: [`Apply "${raw.op}" to ${files.join(", ")} and write "${out.relative}".`],
+          changes,
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req
@@ -23536,9 +23692,11 @@ function commitTransformHandler(deps) {
     async run(_input, call) {
       try {
         const req = readPlanPayload(call, "transform");
-        const result = await deps.provider.transform(workspaceOf(deps), req, call.signal);
+        const ws = workspaceOf(deps);
+        const result = await deps.provider.transform(ws, req, call.signal);
+        const outputPath = req.outPath === void 0 ? req.files[0] ?? "" : confinePath(ws, req.outPath, "write").relative;
         return {
-          output: { operation: req.op, outputPath: req.outPath, result },
+          output: { operation: req.op, outputPath, result },
           trust: TRUST
         };
       } catch (error2) {
@@ -23558,11 +23716,14 @@ function planExportHandler(deps) {
         const raw = input;
         const file3 = confinePath(ws, raw.file, "read");
         const out = confinePath(ws, raw.outPath, "write");
-        const req = { ...raw, file: file3.relative, outPath: out.relative };
+        const req = { ...raw, file: file3.absolute, outPath: out.absolute };
         return {
           method: "export",
-          output: { operation: `export:${raw.format}`, outputPath: out.relative },
-          changes: [`Export "${file3.relative}" as ${raw.format} to "${out.relative}".`],
+          output: { operation: `export:${raw.to}`, outputPath: out.relative },
+          changes: [
+            `Export "${file3.relative}" as ${raw.to} to "${out.relative}".`,
+            ...overwriteNotice(out.absolute, out.relative)
+          ],
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req
@@ -23581,9 +23742,10 @@ function commitExportHandler(deps) {
     async run(_input, call) {
       try {
         const req = readPlanPayload(call, "export");
-        const result = await deps.provider.exportPdf(workspaceOf(deps), req, call.signal);
+        const ws = workspaceOf(deps);
+        const result = await deps.provider.exportPdf(ws, req, call.signal);
         return {
-          output: { operation: `export:${req.format}`, outputPath: req.outPath, result },
+          output: { operation: `export:${req.to}`, outputPath: confinePath(ws, req.outPath, "write").relative, result },
           trust: TRUST
         };
       } catch (error2) {
@@ -23591,6 +23753,22 @@ function commitExportHandler(deps) {
       }
     }
   };
+}
+function annotateChange(raw) {
+  switch (raw.op) {
+    case "annotate":
+      return `Add a ${raw.type ?? "markup"} annotation on page ${raw.page ?? "?"}${raw.box === void 0 ? "" : ` in box ${raw.box}`}.`;
+    case "stamp":
+      return `Stamp "${raw.text ?? ""}"${raw.diagonal === true ? " diagonally" : ""} on the selected pages.`;
+    case "number":
+      return raw.bates === void 0 ? `Number pages from ${raw.start ?? 1} as "${raw.numberFormat ?? "{n"}".` : `Number pages with the Bates prefix "${raw.bates}" from ${raw.start ?? 1}.`;
+    case "link":
+      return `Add a link on page ${raw.page ?? "?"} in box ${raw.box ?? "?"} to ${raw.uri ?? raw.dest ?? `page ${raw.gotoPage ?? "?"}`}.`;
+    case "metadata":
+      return "Set the document metadata named in the plan.";
+    default:
+      return `Apply "${String(raw.op)}".`;
+  }
 }
 function planAnnotateHandler(deps) {
   return {
@@ -23603,11 +23781,14 @@ function planAnnotateHandler(deps) {
         const raw = input;
         const file3 = confinePath(ws, raw.file, "read");
         const out = confinePath(ws, raw.outPath, "write");
-        const req = { ...raw, file: file3.relative, outPath: out.relative };
+        const req = { ...raw, file: file3.absolute, outPath: out.absolute };
         return {
           method: "annotate",
           output: { operation: raw.op, outputPath: out.relative },
-          changes: [`Apply "${raw.op}" on "${file3.relative}" and write "${out.relative}".`],
+          changes: [
+            `${annotateChange(raw)} Target "${file3.relative}", written to "${out.relative}".`,
+            ...overwriteNotice(out.absolute, out.relative)
+          ],
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req
@@ -23626,9 +23807,10 @@ function commitAnnotateHandler(deps) {
     async run(_input, call) {
       try {
         const req = readPlanPayload(call, "annotate");
-        const result = await deps.provider.annotate(workspaceOf(deps), req, call.signal);
+        const ws = workspaceOf(deps);
+        const result = await deps.provider.annotate(ws, req, call.signal);
         return {
-          output: { operation: req.op, outputPath: req.outPath, result },
+          output: { operation: req.op, outputPath: confinePath(ws, req.outPath, "write").relative, result },
           trust: TRUST
         };
       } catch (error2) {
@@ -23651,11 +23833,12 @@ function planFormHandler(deps) {
         }
         const file3 = confinePath(ws, raw.file, "read");
         const out = confinePath(ws, raw.outPath, "write");
-        const req = { ...raw, file: file3.relative, outPath: out.relative };
+        const req = { ...raw, file: file3.absolute, outPath: out.absolute };
+        const change = raw.op === "flatten" ? `Flatten form fields in "${file3.relative}" and write "${out.relative}".` : `Fill ${Object.keys(raw.fields ?? {}).length} form field(s) in "${file3.relative}" and write "${out.relative}", with the document's own scripts not run.`;
         return {
           method: "form",
           output: { operation: `form:${raw.op}`, outputPath: out.relative },
-          changes: [`${raw.op === "flatten" ? "Flatten" : "Fill"} form fields in "${file3.relative}" and write "${out.relative}".`],
+          changes: [change, ...overwriteNotice(out.absolute, out.relative)],
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req
@@ -23674,9 +23857,10 @@ function commitFormHandler(deps) {
     async run(_input, call) {
       try {
         const req = readPlanPayload(call, "form");
-        const result = await deps.provider.form(workspaceOf(deps), req, call.signal);
+        const ws = workspaceOf(deps);
+        const result = await deps.provider.form(ws, req, call.signal);
         return {
-          output: { operation: `form:${req.op}`, outputPath: req.outPath, result },
+          output: { operation: `form:${req.op}`, outputPath: confinePath(ws, req.outPath, "write").relative, result },
           trust: TRUST
         };
       } catch (error2) {
@@ -23685,28 +23869,45 @@ function commitFormHandler(deps) {
     }
   };
 }
+function redactTargets(raw) {
+  const lines = [];
+  for (const value of raw.text ?? []) lines.push(`Remove every occurrence of the text "${value}".`);
+  for (const kind of raw.pattern ?? []) lines.push(`Remove every checked ${kind} pattern match.`);
+  for (const expression of raw.regex ?? []) lines.push(`Remove every match of the regular expression /${expression}/.`);
+  for (const area of raw.area ?? []) lines.push(`Clear the area ${area} entirely.`);
+  if (raw.pages !== void 0) lines.push(`Search pages ${raw.pages} for text, patterns and regular expressions.`);
+  return lines;
+}
 function planRedactHandler(deps) {
   return {
-    description: "Preview irreversible redaction of matched text, patterns, or boxes in a PDF without modifying any file.",
+    description: "Preview irreversible redaction of every named text, pattern, regular expression and area in a PDF without modifying any file.",
     input: REDACT_INPUT,
     output: planOutputSchema("redact"),
     async run(input) {
       try {
         const ws = workspaceOf(deps);
         const raw = input;
-        if (raw.match === void 0 && raw.pattern === void 0 && raw.rect === void 0) {
+        const active = (raw.text?.length ?? 0) + (raw.pattern?.length ?? 0) + (raw.regex?.length ?? 0) + (raw.area?.length ?? 0);
+        if (active === 0) {
           throw new RegisterError(
-            refusal("INPUT_INVALID", "redact requires match, pattern, or rect.", "Specify text, a pattern kind, or a rectangle to redact.")
+            refusal(
+              "INPUT_INVALID",
+              "redact requires at least one of text, pattern, regex, or area.",
+              "Name what to remove: the text, a checked pattern kind, a regular expression, or a page area."
+            )
           );
         }
         const file3 = confinePath(ws, raw.file, "read");
         const out = confinePath(ws, raw.outPath, "write");
-        const req = { ...raw, file: file3.relative, outPath: out.relative };
-        const target = raw.pattern ?? raw.match ?? (raw.rect ? `rect[${raw.rect.join(",")}]` : "selection");
+        const req = { ...raw, file: file3.absolute, outPath: out.absolute };
         return {
           method: "redact",
           output: { operation: "redact", outputPath: out.relative },
-          changes: [`Permanently redact (${target}) from "${file3.relative}" and write "${out.relative}".`],
+          changes: [
+            `Permanently redact from "${file3.relative}", writing "${out.relative}".`,
+            ...redactTargets(raw),
+            ...overwriteNotice(out.absolute, out.relative)
+          ],
           cost: LOCAL_COST,
           trust: TRUST,
           payload: req
@@ -23725,9 +23926,10 @@ function commitRedactHandler(deps) {
     async run(_input, call) {
       try {
         const req = readPlanPayload(call, "redact");
-        const result = await deps.provider.redact(workspaceOf(deps), req, call.signal);
+        const ws = workspaceOf(deps);
+        const result = await deps.provider.redact(ws, req, call.signal);
         return {
-          output: { operation: "redact", outputPath: req.outPath, result },
+          output: { operation: "redact", outputPath: confinePath(ws, req.outPath, "write").relative, result },
           trust: TRUST
         };
       } catch (error2) {
@@ -23738,16 +23940,27 @@ function commitRedactHandler(deps) {
 }
 
 // src/handlers/reads.ts
+function ocrSentence(ocr) {
+  if (ocr.modelsDir === void 0) return void 0;
+  const flavour = ocr.variant === void 0 ? "PP-OCR" : `PP-OCR ${ocr.variant.toUpperCase()}`;
+  const installed = ocr.models.filter((model) => model.present).map((model) => model.id);
+  const missing = ocr.models.filter((model) => !model.present).map((model) => model.id);
+  if (ocr.models.length === 0) return `${flavour} models are read from ${ocr.modelsDir}.`;
+  if (ocr.ready) return `${flavour} models ${installed.join(", ")} are ready in ${ocr.modelsDir}.`;
+  return `${flavour} models in ${ocr.modelsDir}: installed ${installed.length === 0 ? "none" : installed.join(", ")}; missing ${missing.join(", ")}.`;
+}
 function statusHandler(deps) {
   return {
-    description: "Report pdf plugin version, host compatibility, darkline binary availability, OCR models status, and unguarded agents.",
+    description: "Report pdf plugin version, host compatibility, darkline binary availability, local OCR model status, and unguarded agents.",
     input: EMPTY_INPUT,
     output: STATUS_SCHEMA,
     async run(_input, call) {
       const bin = await deps.provider.status(call.signal);
+      const incomplete = bin.ocr.models.length > 0 && bin.ocr.modelsDir !== void 0 && !bin.ocr.ready;
       const problems = [
         ...deps.problems ?? [],
-        ...bin.available ? [] : [bin.problem ?? "darkline CLI binary is unavailable; install darkline or set options.binaryPath."]
+        ...bin.available ? [] : [bin.problem ?? "darkline CLI binary is unavailable; install darkline or set options.binaryPath."],
+        ...incomplete ? [ocrSentence(bin.ocr) ?? "The pinned OCR models are incomplete."] : []
       ];
       return statusAnswer({
         manifest: deps.manifest,
@@ -23770,7 +23983,7 @@ function pdfInfoHandler(deps) {
         const ws = workspaceOf(deps);
         const req = input;
         const file3 = confinePath(ws, req.file, "read");
-        const result = await deps.provider.info(ws, { ...req, file: file3.relative }, call.signal);
+        const result = await deps.provider.info(ws, { ...req, file: file3.absolute }, call.signal);
         return untrusted(result);
       } catch (error2) {
         mapError(error2);
@@ -23788,7 +24001,7 @@ function pdfTextHandler(deps) {
         const ws = workspaceOf(deps);
         const req = input;
         const file3 = confinePath(ws, req.file, "read");
-        const result = await deps.provider.text(ws, { ...req, file: file3.relative }, call.signal);
+        const result = await deps.provider.text(ws, { ...req, file: file3.absolute }, call.signal);
         return untrusted(result);
       } catch (error2) {
         mapError(error2);
@@ -23798,7 +24011,7 @@ function pdfTextHandler(deps) {
 }
 function pdfSearchHandler(deps) {
   return {
-    description: "Search one or more PDFs for literal text, regex, or structured patterns (email, phone, iban, card, date, url). Matches are untrusted data.",
+    description: "Search one or more PDFs for text, a regular expression, or a checked kind (email, phone, iban, card, date, url). Matches are untrusted data.",
     input: PDF_SEARCH_INPUT,
     output: UNTRUSTED_DATA_OUTPUT,
     async run(input, call) {
@@ -23808,7 +24021,7 @@ function pdfSearchHandler(deps) {
         if (!Array.isArray(req.files) || req.files.length === 0) {
           throw new RegisterError(refusal("INPUT_INVALID", "At least one workspace PDF file is required.", "Pass a non-empty files array."));
         }
-        const files = req.files.map((item2) => confinePath(ws, item2, "read").relative);
+        const files = req.files.map((item2) => confinePath(ws, item2, "read").absolute);
         const result = await deps.provider.search(ws, { ...req, files }, call.signal);
         return untrusted(result);
       } catch (error2) {
@@ -23828,7 +24041,7 @@ function pdfDiffHandler(deps) {
         const req = input;
         const left = confinePath(ws, req.left, "read");
         const right = confinePath(ws, req.right, "read");
-        const result = await deps.provider.diff(ws, { ...req, left: left.relative, right: right.relative }, call.signal);
+        const result = await deps.provider.diff(ws, { ...req, left: left.absolute, right: right.absolute }, call.signal);
         return untrusted(result);
       } catch (error2) {
         mapError(error2);
@@ -23921,37 +24134,79 @@ function readOptions(raw) {
 
 // src/provider/darkline.ts
 import { dirname as dirname3 } from "node:path";
-var VALID_PAGE_RANGE = /^[0-9,\-\s]+$/;
+var PAGE_TOKEN = /^(?:all|odd|even|last|\d+|last-\d+|\d+-last|\d*-\d*)$/;
+var MAX_QUERY = 4096;
+function invalid(what, next) {
+  return new SourceError({ code: "INPUT_INVALID", what, next });
+}
 function pageFlags(pages) {
   if (pages === void 0) return [];
   const trimmed = pages.trim();
   if (trimmed === "") return [];
-  if (!VALID_PAGE_RANGE.test(trimmed)) {
-    throw new SourceError({
-      code: "INPUT_INVALID",
-      what: `Invalid page range "${pages}"`,
-      next: 'Use 1-based page numbers or ranges such as "1-3,5".'
-    });
+  const tokens = trimmed.split(",").map((token) => token.trim());
+  if (tokens.some((token) => token === "" || !PAGE_TOKEN.test(token))) {
+    throw invalid(
+      `Invalid page selection "${pages}"`,
+      'Use 1-based pages or ranges such as "1-3,5", plus "last", "odd", "even" or "all".'
+    );
   }
-  return [`--pages=${trimmed}`];
+  return [`--pages=${tokens.join(",")}`];
+}
+function queryValue(query, what) {
+  if (typeof query !== "string") {
+    throw invalid(`No ${what} was given`, `Pass the ${what} to match.`);
+  }
+  const trimmed = query.trim();
+  if (trimmed === "") {
+    throw invalid(`The ${what} is empty`, `Pass a non-empty ${what}.`);
+  }
+  if (trimmed === "-") {
+    throw invalid(`"-" is standard input, not a ${what}`, `Pass the words to find as a ${what}.`);
+  }
+  if (trimmed.startsWith("-")) {
+    throw invalid(`"${trimmed}" looks like an option, not ${what}`, `Pass the words to find; an option cannot be a ${what}.`);
+  }
+  if (trimmed.includes("\0") || trimmed.length > MAX_QUERY) {
+    throw invalid(`The ${what} is not usable text`, `Pass ${what} shorter than ${MAX_QUERY} characters.`);
+  }
+  return trimmed;
 }
 function parentDirOf(filePath) {
   const dir = dirname3(filePath);
   return dir === "" ? "." : dir;
 }
+function readPath(workspace, path) {
+  return confinePath(workspace, path, "read").absolute;
+}
+function writePath(workspace, path) {
+  ensureConfinedDir(workspace, parentDirOf(path));
+  return confinePath(workspace, path, "write").absolute;
+}
+function templatePath(workspace, template) {
+  if (!template.includes("{n}") && !template.includes("{start}")) {
+    throw invalid(
+      `The split output "${template}" has no {n} part`,
+      "Name the parts, for example outputs/part-{n}.pdf."
+    );
+  }
+  ensureConfinedDir(workspace, parentDirOf(template));
+  const confined = confinePath(workspace, template, "write");
+  return confined.absolute;
+}
+var DEFAULT_SPLIT_TEMPLATE = "{stem}-{n}.pdf";
 function createDarklineProvider(runner) {
   return {
     status(signal) {
       return runner.checkStatus(signal);
     },
     async info(workspace, req, signal) {
-      const file3 = confinePath(workspace, req.file, "read");
+      const file3 = readPath(workspace, req.file);
       const sections = req.sections && req.sections.length > 0 ? req.sections : ["info"];
-      const out = { file: file3.relative };
+      const out = { file: file3 };
       for (const section of sections) {
         out[section] = await runner.runJson({
-          subcommand: section,
-          positionals: [file3.relative],
+          command: [section],
+          positionals: [file3],
           cwd: workspace.directory,
           signal
         });
@@ -23959,184 +24214,394 @@ function createDarklineProvider(runner) {
       return out;
     },
     async text(workspace, req, signal) {
-      const file3 = confinePath(workspace, req.file, "read");
+      const file3 = readPath(workspace, req.file);
       const ocr = req.ocr ?? "off";
-      if (ocr === "force") {
-        const flags2 = [...pageFlags(req.pages), "--force"];
-        if (req.lang && req.lang.length > 0) flags2.push(`--lang=${req.lang.join(",")}`);
-        if (req.fast === true) flags2.push("--fast");
-        if (req.dpi !== void 0) flags2.push(`--dpi=${req.dpi}`);
-        return runner.runJson({ subcommand: "ocr", flags: flags2, positionals: [file3.relative], cwd: workspace.directory, signal });
-      }
-      const subcommand = req.format === "words" ? "words" : "text";
+      const format = req.format ?? "plain";
       const flags = [...pageFlags(req.pages)];
-      if (subcommand === "text") {
-        if (req.format === "markdown") flags.push("--markdown");
-        if (req.layout === true) flags.push("--layout");
-        if (ocr === "auto") flags.push("--ocr=auto");
-        if (req.lang && req.lang.length > 0) flags.push(`--lang=${req.lang.join(",")}`);
-        if (req.fast === true) flags.push("--fast");
-        if (req.dpi !== void 0) flags.push(`--dpi=${req.dpi}`);
-      }
-      return runner.runJson({ subcommand, flags, positionals: [file3.relative], cwd: workspace.directory, signal });
+      const command = format === "words" ? ["words"] : ["text"];
+      if (format === "markdown") flags.push("--format=markdown");
+      if (format !== "words" && req.layout === true) flags.push("--layout");
+      if (ocr !== "off") flags.push(`--ocr=${ocr}`);
+      if (req.lang && req.lang.length > 0) flags.push(`--lang=${req.lang.join(",")}`);
+      if (req.fast === true) flags.push("--fast");
+      if (req.dpi !== void 0) flags.push(`--dpi=${req.dpi}`);
+      return runner.runJson({ command, flags, positionals: [file3], cwd: workspace.directory, signal });
     },
     async search(workspace, req, signal) {
       if (req.files.length === 0) {
-        throw new SourceError({ code: "INPUT_INVALID", what: "At least one PDF file is required", next: "Pass one or more workspace PDF paths." });
+        throw invalid("At least one PDF file is required", "Pass one or more workspace PDF paths.");
       }
-      const confinedFiles = req.files.map((item2) => confinePath(workspace, item2, "read").relative);
-      const flags = [...pageFlags(req.pages)];
-      if (req.regex === true) flags.push("--regex");
-      if (req.ocr === "auto" || req.ocr === "force") flags.push(`--ocr=${req.ocr}`);
-      if (req.mode === "find") {
-        if (req.pattern !== void 0) flags.push(`--kind=${req.pattern}`);
-        const positionals = req.query !== void 0 ? [req.query, ...confinedFiles] : confinedFiles;
-        return runner.runJson({ subcommand: "find", flags, positionals, cwd: workspace.directory, signal });
+      const files = req.files.map((item2) => readPath(workspace, item2));
+      if (req.mode !== "find" && (req.detail !== void 0 || req.max !== void 0 || req.pattern !== void 0)) {
+        throw invalid(
+          `"${req.mode}" takes no pattern, detail or max`,
+          "Use mode find for a checked pattern kind or a detail level."
+        );
       }
-      if (req.query === void 0 || req.query === "") {
-        throw new SourceError({ code: "INPUT_INVALID", what: "Search query is required for search and grep", next: "Provide a non-empty query string." });
+      if (req.mode !== "search" && req.ocr !== void 0 && req.ocr !== "off") {
+        throw invalid(
+          `"${req.mode}" takes no OCR mode`,
+          "Use mode search to run local OCR before searching."
+        );
       }
       if (req.mode === "grep") {
-        return runner.runJson({ subcommand: "grep", flags, positionals: [req.query, ...confinedFiles], cwd: workspace.directory, signal });
+        const pattern = queryValue(req.query, "pattern");
+        const flags2 = [...pageFlags(req.pages)];
+        if (req.regex === false) flags2.push("--fixed-strings");
+        const answer = await runner.runJson({
+          command: ["grep"],
+          flags: flags2,
+          positionals: [pattern, ...files],
+          acceptExit: [1],
+          cwd: workspace.directory,
+          signal
+        });
+        return Object.keys(answer).length === 0 ? { matches: [], records: [] } : answer;
       }
-      const firstFile = confinedFiles[0];
-      if (firstFile === void 0) {
-        throw new SourceError({ code: "INPUT_INVALID", what: "At least one file is required", next: "Pass a workspace PDF path." });
+      const first = files[0];
+      if (first === void 0) {
+        throw invalid("At least one PDF file is required", "Pass a workspace PDF path.");
       }
-      return runner.runJson({ subcommand: "search", flags, positionals: [req.query, firstFile], cwd: workspace.directory, signal });
+      if (req.mode === "find") {
+        const flags2 = [...pageFlags(req.pages)];
+        if (req.pattern !== void 0) {
+          if (req.query !== void 0 && req.query.trim() !== "") {
+            throw invalid(
+              "find takes a query or a pattern kind, not both",
+              "Pass a query for text, or pattern for a checked kind such as email."
+            );
+          }
+          flags2.push(`--pattern=${req.pattern}`);
+        }
+        if (req.detail !== void 0) flags2.push(`--detail=${req.detail}`);
+        if (req.max !== void 0) flags2.push(`--max=${req.max}`);
+        const query2 = req.pattern === void 0 ? queryValue(req.query, "query") : void 0;
+        return runner.runJson({
+          command: ["find"],
+          flags: flags2,
+          positionals: query2 === void 0 ? [first] : [first, query2],
+          cwd: workspace.directory,
+          signal
+        });
+      }
+      const query = queryValue(req.query, "query");
+      const flags = [...pageFlags(req.pages)];
+      if (req.regex === true) flags.push("--regex");
+      if (req.ocr !== void 0 && req.ocr !== "off") flags.push(`--ocr=${req.ocr}`);
+      return runner.runJson({
+        command: ["search"],
+        flags,
+        positionals: [first, query],
+        cwd: workspace.directory,
+        signal
+      });
     },
     async diff(workspace, req, signal) {
-      const left = confinePath(workspace, req.left, "read");
-      const right = confinePath(workspace, req.right, "read");
+      const left = readPath(workspace, req.left);
+      const right = readPath(workspace, req.right);
       const flags = [...pageFlags(req.pages)];
-      const subcommand = req.textOnly === true ? "textdiff" : "diff";
-      return runner.runJson({ subcommand, flags, positionals: [left.relative, right.relative], cwd: workspace.directory, signal });
+      const command = req.textOnly === true ? ["textdiff"] : ["diff"];
+      return runner.runJson({ command, flags, positionals: [left, right], cwd: workspace.directory, signal });
     },
     async render(workspace, req, signal) {
-      const file3 = confinePath(workspace, req.file, "read");
-      const outDir = ensureConfinedDir(workspace, req.outDir);
-      const flags = [...pageFlags(req.pages), `--out-dir=${outDir.relative}`];
-      if (req.format !== void 0) flags.push(`--format=${req.format}`);
+      const file3 = readPath(workspace, req.file);
+      const format = req.format ?? "png";
+      const extension = format === "jpeg" ? "jpg" : "png";
+      const flags = [...pageFlags(req.pages), `--format=${format}`];
+      const output = writePath(workspace, req.output.endsWith(`.${extension}`) ? req.output : `${req.output}.${extension}`);
+      flags.push(`-o=${output}`);
+      if (req.sheet !== void 0) flags.push(`--sheet=${writePath(workspace, req.sheet)}`);
       if (req.dpi !== void 0) flags.push(`--dpi=${req.dpi}`);
       if (req.scale !== void 0) flags.push(`--scale=${req.scale}`);
-      if (req.contactSheet === true) flags.push("--contact-sheet");
-      return runner.runJson({ subcommand: "render", flags, positionals: [file3.relative], cwd: workspace.directory, signal });
+      if (req.thumbnail !== void 0) flags.push(`--thumbnail=${req.thumbnail}`);
+      if (req.quality !== void 0) flags.push(`--quality=${req.quality}`);
+      if (req.background !== void 0) flags.push(`--background=${req.background}`);
+      if (req.columns !== void 0) flags.push(`--columns=${req.columns}`);
+      return runner.runJson({ command: ["render"], flags, positionals: [file3], cwd: workspace.directory, signal });
     },
     async transform(workspace, req, signal) {
       if (req.files.length === 0) {
-        throw new SourceError({ code: "INPUT_INVALID", what: "At least one input file is required", next: "Pass one or more workspace files." });
+        throw invalid("At least one input file is required", "Pass one or more workspace files.");
       }
-      const files = req.files.map((item2) => confinePath(workspace, item2, "read").relative);
-      const out = confinePath(workspace, req.outPath, "write");
-      if (req.op === "split") ensureConfinedDir(workspace, req.outPath);
-      else ensureConfinedDir(workspace, parentDirOf(req.outPath));
-      const flags = [`-o=${out.relative}`];
-      if (req.pages !== void 0) flags.push(...pageFlags(req.pages));
-      if (req.degrees !== void 0) flags.push(`--degrees=${req.degrees}`);
-      if (req.box !== void 0) flags.push(`--box=${req.box}`);
-      if (req.paper !== void 0) flags.push(`--paper=${req.paper}`);
-      if (req.splitEvery !== void 0) flags.push(`--every=${req.splitEvery}`);
-      if (req.quality !== void 0) flags.push(`--quality=${req.quality}`);
-      if (req.checkOnly === true) flags.push("--check");
-      const subcommand = req.op === "images_to_pdf" ? "images-to-pdf" : req.op;
-      return runner.runJson({ subcommand, flags, positionals: files, cwd: workspace.directory, signal });
-    },
-    async exportPdf(workspace, req, signal) {
-      const file3 = confinePath(workspace, req.file, "read");
-      const out = confinePath(workspace, req.outPath, "write");
-      ensureConfinedDir(workspace, parentDirOf(req.outPath));
-      const flags = [...pageFlags(req.pages), `--format=${req.format}`, `-o=${out.relative}`];
-      if (req.images === true) flags.push("--images");
-      return runner.runJson({ subcommand: "export", flags, positionals: [file3.relative], cwd: workspace.directory, signal });
-    },
-    async annotate(workspace, req, signal) {
-      const file3 = confinePath(workspace, req.file, "read");
-      const out = confinePath(workspace, req.outPath, "write");
-      ensureConfinedDir(workspace, parentDirOf(req.outPath));
-      const flags = [`-o=${out.relative}`];
-      if (req.page !== void 0) flags.push(`--page=${req.page}`);
-      if (req.kind !== void 0) flags.push(`--kind=${req.kind}`);
-      if (req.text !== void 0) flags.push(`--text=${req.text}`);
-      if (req.rect !== void 0) flags.push(`--rect=${req.rect.join(",")}`);
-      if (req.color !== void 0) flags.push(`--color=${req.color}`);
-      if (req.url !== void 0) flags.push(`--url=${req.url}`);
-      if (req.position !== void 0) flags.push(`--position=${req.position}`);
-      if (req.title !== void 0) flags.push(`--title=${req.title}`);
-      if (req.author !== void 0) flags.push(`--author=${req.author}`);
-      if (req.start !== void 0) flags.push(`--start=${req.start}`);
-      if (req.prefix !== void 0) flags.push(`--prefix=${req.prefix}`);
-      return runner.runJson({ subcommand: req.op, flags, positionals: [file3.relative], cwd: workspace.directory, signal });
-    },
-    async form(workspace, req, signal) {
-      const file3 = confinePath(workspace, req.file, "read");
-      const out = confinePath(workspace, req.outPath, "write");
-      ensureConfinedDir(workspace, parentDirOf(req.outPath));
-      const flags = [`-o=${out.relative}`, ...pageFlags(req.pages)];
-      if (req.op === "flatten") {
-        flags.push("--flatten");
-      } else if (req.fields !== void 0) {
-        for (const [k, v] of Object.entries(req.fields)) {
-          flags.push(`--set=${k}=${String(v)}`);
+      const files = req.files.map((item2) => readPath(workspace, item2));
+      if (req.op === "split") {
+        const template = templatePath(workspace, req.outPath ?? DEFAULT_SPLIT_TEMPLATE);
+        const flags2 = [`-o=${template}`];
+        if (req.every !== void 0) flags2.push(`--every=${req.every}`);
+        if (req.at !== void 0) flags2.push(`--at=${req.at}`);
+        if (req.ranges !== void 0) flags2.push(`--ranges=${req.ranges}`);
+        if (req.outline !== void 0) flags2.push(`--outline=${req.outline}`);
+        return runner.runJson({ command: ["split"], flags: flags2, positionals: [files[0]], cwd: workspace.directory, signal });
+      }
+      if (req.op === "repair" && req.checkOnly === true) {
+        return runner.runJson({ command: ["repair"], flags: ["--check"], positionals: [files[0]], cwd: workspace.directory, signal });
+      }
+      if (req.outPath === void 0) {
+        throw invalid(`"${req.op}" needs an output path`, "Pass outPath for the result.");
+      }
+      const out = writePath(workspace, req.outPath);
+      const flags = [`-o=${out}`];
+      switch (req.op) {
+        case "merge": {
+          if (req.outline !== void 0) flags.push(`--outline=${req.outline}`);
+          return runner.runJson({ command: ["merge"], flags, positionals: files, cwd: workspace.directory, signal });
+        }
+        case "pages": {
+          flags.push(...pageFlags(req.pages ?? "all"));
+          if (req.deletePages !== void 0) flags.push(`--delete=${req.deletePages}`);
+          if (req.reverse === true) flags.push("--reverse");
+          if (req.degrees !== void 0) flags.push(`--rotate=${req.degrees}`);
+          if (req.outline !== void 0) flags.push(`--outline=${req.outline}`);
+          return runner.runJson({ command: ["pages"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "rotate": {
+          if (req.degrees === void 0) {
+            throw invalid("rotate needs degrees", "Pass degrees as 90, 180 or 270.");
+          }
+          flags.push(`--degrees=${req.degrees}`);
+          if (req.absolute === true) flags.push("--absolute");
+          flags.push(...pageFlags(req.pages));
+          return runner.runJson({ command: ["rotate"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "crop": {
+          if (req.box !== void 0) flags.push(`--box=${req.box}`);
+          flags.push(...pageFlags(req.pages));
+          return runner.runJson({ command: ["crop"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "resize": {
+          if (req.size === void 0) {
+            throw invalid("resize needs a size", "Pass the target paper as a4, letter or WxH such as 210x297mm.");
+          }
+          flags.push(`--size=${req.size}`);
+          if (req.center === true) flags.push("--center");
+          flags.push(...pageFlags(req.pages));
+          return runner.runJson({ command: ["resize"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "compress": {
+          if (req.quality !== void 0) {
+            if (req.images !== true) {
+              throw invalid("compress takes a quality only with images", "Set images true to re-encode images at this quality.");
+            }
+            if (!Number.isInteger(req.quality) || req.quality < 1 || req.quality > 100) {
+              throw invalid(`Quality ${req.quality} is outside 1-100`, "Pass a whole number between 1 and 100.");
+            }
+            flags.push(`--quality=${req.quality}`);
+          }
+          if (req.images === true) flags.push("--images");
+          if (req.maxDpi !== void 0) flags.push(`--max-dpi=${req.maxDpi}`);
+          return runner.runJson({ command: ["compress"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "repair": {
+          return runner.runJson({ command: ["repair"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "images_to_pdf": {
+          if (req.pageSize !== void 0) flags.push(`--page-size=${req.pageSize}`);
+          if (req.margin !== void 0) flags.push(`--margin=${req.margin}`);
+          if (req.landscape === true) flags.push("--landscape");
+          return runner.runJson({ command: ["images-to-pdf"], flags, positionals: files, cwd: workspace.directory, signal });
+        }
+        default: {
+          throw invalid(`"${String(req.op)}" is not a transform this plugin runs`, "Use a listed transform operation.");
         }
       }
-      return runner.runJson({ subcommand: "form", flags, positionals: [file3.relative], cwd: workspace.directory, signal });
+    },
+    async exportPdf(workspace, req, signal) {
+      const file3 = readPath(workspace, req.file);
+      const out = writePath(workspace, req.outPath);
+      const flags = [`--to=${req.to}`, `-o=${out}`, ...pageFlags(req.pages)];
+      if (req.images !== void 0) flags.push(`--images=${req.images}`);
+      if (req.imagesDir !== void 0) flags.push(`--images-dir=${ensureConfinedDir(workspace, req.imagesDir).absolute}`);
+      if (req.pageMarkers === true) flags.push("--page-markers");
+      return runner.runJson({ command: ["export"], flags, positionals: [file3], cwd: workspace.directory, signal });
+    },
+    async annotate(workspace, req, signal) {
+      const file3 = readPath(workspace, req.file);
+      const out = writePath(workspace, req.outPath);
+      const flags = [`-o=${out}`];
+      const command = [req.op];
+      switch (req.op) {
+        case "annotate": {
+          command.push("add");
+          if (req.page === void 0) {
+            throw invalid("annotate needs a page", "Pass the 1-based page the annotation sits on.");
+          }
+          flags.push(`--page=${req.page}`);
+          if (req.type === void 0) {
+            throw invalid("annotate needs a type", "Pass type as highlight, underline, note, square and so on.");
+          }
+          flags.push(`--type=${req.type}`);
+          if (req.box !== void 0) flags.push(`--box=${req.box}`);
+          if (req.text !== void 0) flags.push(`--text=${req.text}`);
+          if (req.color !== void 0) flags.push(`--color=${req.color}`);
+          if (req.fill !== void 0) flags.push(`--fill=${req.fill}`);
+          if (req.opacity !== void 0) flags.push(`--opacity=${req.opacity}`);
+          if (req.size !== void 0) flags.push(`--size=${req.size}`);
+          if (req.author !== void 0) flags.push(`--author=${req.author}`);
+          if (req.subject !== void 0) flags.push(`--subject=${req.subject}`);
+          break;
+        }
+        case "stamp": {
+          if (req.text === void 0) {
+            throw invalid("stamp needs text", "Pass the words to stamp.");
+          }
+          flags.push(`--text=${req.text}`, ...pageFlags(req.pages));
+          if (req.diagonal === true) flags.push("--diagonal");
+          if (req.position !== void 0) flags.push(`--position=${req.position}`);
+          if (req.size !== void 0) flags.push(`--size=${req.size}`);
+          if (req.color !== void 0) flags.push(`--color=${req.color}`);
+          if (req.opacity !== void 0) flags.push(`--opacity=${req.opacity}`);
+          if (req.rotate !== void 0) flags.push(`--rotate=${req.rotate}`);
+          if (req.under === true) flags.push("--under");
+          break;
+        }
+        case "number": {
+          if (req.start !== void 0) flags.push(`--start=${req.start}`);
+          if (req.bates !== void 0) flags.push(`--bates=${req.bates}`);
+          if (req.digits !== void 0) flags.push(`--digits=${req.digits}`);
+          if (req.numberFormat !== void 0) flags.push(`--format=${req.numberFormat}`);
+          if (req.position !== void 0) flags.push(`--position=${req.position}`);
+          if (req.size !== void 0) flags.push(`--size=${req.size}`);
+          if (req.color !== void 0) flags.push(`--color=${req.color}`);
+          if (req.opacity !== void 0) flags.push(`--opacity=${req.opacity}`);
+          flags.push(...pageFlags(req.pages));
+          break;
+        }
+        case "link": {
+          command.push("add");
+          if (req.page === void 0) {
+            throw invalid("link needs a page", "Pass the 1-based page the link sits on.");
+          }
+          if (req.box === void 0) {
+            throw invalid("link needs a box", "Pass the clickable area as x,y,w,h.");
+          }
+          flags.push(`--page=${req.page}`, `--box=${req.box}`);
+          if (req.uri !== void 0) flags.push(`--uri=${req.uri}`);
+          if (req.gotoPage !== void 0) flags.push(`--goto-page=${req.gotoPage}`);
+          if (req.dest !== void 0) flags.push(`--dest=${req.dest}`);
+          break;
+        }
+        case "metadata": {
+          command.push("set");
+          if (req.title !== void 0) flags.push(`--title=${req.title}`);
+          if (req.author !== void 0) flags.push(`--author=${req.author}`);
+          if (req.subject !== void 0) flags.push(`--subject=${req.subject}`);
+          if (req.keywords !== void 0) flags.push(`--keywords=${req.keywords}`);
+          break;
+        }
+        default: {
+          throw invalid(`"${String(req.op)}" is not an annotation this plugin runs`, "Use annotate, stamp, number, link or metadata.");
+        }
+      }
+      return runner.runJson({ command, flags, positionals: [file3], cwd: workspace.directory, signal });
+    },
+    async form(workspace, req, signal) {
+      const file3 = readPath(workspace, req.file);
+      const out = writePath(workspace, req.outPath);
+      const flags = [`-o=${out}`];
+      const command = ["form", req.op];
+      if (req.op === "flatten") {
+        flags.push(...pageFlags(req.pages));
+      } else {
+        if (req.fields === void 0 || Object.keys(req.fields).length === 0) {
+          throw invalid("form fill needs at least one field value", "Pass fields as a non-empty object.");
+        }
+        for (const [name, value] of Object.entries(req.fields)) {
+          if (!/^[^=\0]+$/u.test(name)) {
+            throw invalid(`The field name "${name}" is not usable`, "Pass form field names without = or control characters.");
+          }
+          flags.push(`--set=${name}=${String(value)}`);
+        }
+        flags.push("--no-scripts");
+      }
+      return runner.runJson({ command, flags, positionals: [file3], cwd: workspace.directory, signal });
     },
     async redact(workspace, req, signal) {
-      const file3 = confinePath(workspace, req.file, "read");
-      const out = confinePath(workspace, req.outPath, "write");
-      ensureConfinedDir(workspace, parentDirOf(req.outPath));
-      const flags = [`-o=${out.relative}`, ...pageFlags(req.pages)];
-      if (req.match !== void 0) flags.push(`--match=${req.match}`);
-      if (req.pattern !== void 0) flags.push(`--kind=${req.pattern}`);
-      if (req.regex === true) flags.push("--regex");
-      if (req.rect !== void 0) flags.push(`--rect=${req.rect.join(",")}`);
-      return runner.runJson({ subcommand: "redact", flags, positionals: [file3.relative], cwd: workspace.directory, signal });
+      const file3 = readPath(workspace, req.file);
+      const out = writePath(workspace, req.outPath);
+      const text3 = req.text ?? [];
+      const pattern = req.pattern ?? [];
+      const regex = req.regex ?? [];
+      const area = req.area ?? [];
+      if (text3.length === 0 && pattern.length === 0 && regex.length === 0 && area.length === 0) {
+        throw invalid(
+          "redact needs at least one target",
+          "Pass text, pattern, regex or area to say what to remove."
+        );
+      }
+      const flags = [`-o=${out}`, ...pageFlags(req.pages)];
+      for (const value of text3) {
+        if (value.trim() === "") throw invalid("A redaction text is empty", "Pass non-empty text.");
+        flags.push(`--text=${value}`);
+      }
+      for (const value of pattern) flags.push(`--pattern=${value}`);
+      for (const value of regex) flags.push(`--regex=${value}`);
+      for (const value of area) {
+        if (!/^(?:\d+|last):-?\d+(?:\.\d+)?(?:,-?\d+(?:\.\d+)?){3}$/u.test(value.trim())) {
+          throw invalid(`The redaction area "${value}" is not PAGE:x,y,w,h`, "Pass the page and its box, for example 1:10,20,100,12.");
+        }
+        flags.push(`--area=${value.trim()}`);
+      }
+      return runner.runJson({ command: ["redact"], flags, positionals: [file3], cwd: workspace.directory, signal });
     }
   };
 }
 
 // src/provider/runner.ts
 import { execFile as execFileCallback } from "node:child_process";
-import { existsSync as existsSync3, statSync as statSync2 } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync4, statSync as statSync2 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { delimiter, join as join3 } from "node:path";
-var ALLOWED_SUBCOMMANDS = /* @__PURE__ */ new Set([
-  "info",
-  "outline",
-  "links",
-  "annotations",
-  "forms",
-  "layers",
-  "attachments",
-  "fonts",
-  "text",
-  "words",
-  "ocr",
-  "search",
-  "find",
-  "grep",
-  "diff",
-  "textdiff",
-  "render",
-  "split",
-  "merge",
-  "pages",
-  "rotate",
-  "crop",
-  "resize",
-  "compress",
-  "repair",
-  "images-to-pdf",
-  "export",
-  "annotate",
-  "stamp",
-  "number",
-  "link",
-  "metadata",
-  "form",
-  "redact"
-]);
-var PRESERVED_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CACHE_HOME"];
+import { delimiter, dirname as dirname4, join as join3 } from "node:path";
+var COMMANDS = Object.freeze({
+  info: ["--pages", "--no-analysis", "--no-structure"],
+  outline: ["--flat"],
+  links: ["--pages", "--no-text"],
+  annotations: ["--pages", "--type", "--no-raw", "--markup-only", "--decode"],
+  forms: ["--pages", "-p", "--filled"],
+  layers: [],
+  attachments: [],
+  fonts: ["--pages"],
+  text: ["--pages", "--format", "-f", "--layout", "--detail", "--ocr", "--lang", "--fast", "--dpi"],
+  words: ["--pages", "--ocr", "--lang", "--fast", "--dpi"],
+  ocr: ["--pages", "--force", "--lang", "--fast", "--dpi"],
+  search: ["--pages", "--regex", "-e", "--case-sensitive", "-s", "--whole-word", "-w", "--ignore-diacritics", "--context", "--max-hits", "--ocr", "--lang", "--fast", "--dpi"],
+  find: ["--pages", "--pattern", "--regex", "-e", "--case-sensitive", "-s", "--whole-word", "-w", "--ignore-diacritics", "--detail", "--max"],
+  grep: ["--pages", "-F", "--fixed-strings", "-i", "--ignore-case", "-w", "--word", "-c", "--count", "-l", "--files-with-matches", "-m", "--max-count"],
+  diff: ["--pages", "--pages-b", "--dpi", "--threshold", "--min-pixels", "-o", "--schema"],
+  textdiff: ["--pages", "--pages-b", "-C", "--context", "--exact", "-i", "--ignore-case"],
+  render: ["-o", "--output", "--sheet", "--pages", "--format", "--dpi", "--scale", "--thumbnail", "--quality", "--background", "--columns"],
+  split: ["--every", "--at", "--ranges", "-o", "--output", "--outline", "--dry-run"],
+  merge: ["-o", "--output", "--outline", "--no-forms", "--no-attachments", "--dry-run"],
+  pages: ["--pages", "--delete", "--reverse", "--rotate", "--rotate-pages", "--insert-blank", "--blank-count", "--size", "--outline", "-o", "--output"],
+  rotate: ["-d", "--degrees", "--absolute", "--pages", "-o", "--output"],
+  crop: ["--box", "--margins", "--auto", "--padding", "--reset", "--pages", "-o", "--output"],
+  resize: ["--size", "--center", "--pages", "-o", "--output"],
+  compress: ["--images", "--max-dpi", "--quality", "--target", "--force", "-o", "--output"],
+  repair: ["--check", "-o", "--output"],
+  "images-to-pdf": ["-o", "--output", "--page-size", "--dpi", "--margin", "--landscape", "--dry-run"],
+  export: ["--to", "-o", "--output", "--images", "--images-dir", "--page-markers", "--front-matter", "--text-mode", "--page-breaks", "--keep-furniture", "--tables", "--sheets", "--pages", "--ocr", "--lang", "--fast", "--dpi"],
+  "annotate add": ["--page", "-p", "--type", "--box", "--text", "--color", "--fill", "--opacity", "--width", "--dash", "--size", "--align", "--author", "--subject", "--date", "--layer", "-o", "--output"],
+  stamp: ["--text", "-t", "--diagonal", "--annotation", "--position", "--size", "--font", "--color", "--opacity", "--rotate", "--margin", "--under", "--pages", "-o", "--output"],
+  number: ["--format", "--start", "--bates", "--digits", "--position", "--size", "--font", "--color", "--opacity", "--margin", "--under", "--pages", "-o", "--output"],
+  "link add": ["--page", "-p", "--box", "--uri", "--goto-page", "--dest", "--fit", "--left", "--top", "--zoom", "--highlight", "--border-width", "--border-color", "--layer", "-o", "--output"],
+  "metadata set": ["--title", "--author", "--subject", "--keywords", "--creator", "--producer", "--creation-date", "--modification-date", "--set", "--unset", "--clear", "--strip-xmp", "-o", "--output"],
+  "form fill": ["-o", "--output", "--set", "--json-values", "--no-scripts", "--script-date", "--script-seed"],
+  "form flatten": ["-o", "--output", "--pages", "-p"],
+  redact: ["--text", "--pattern", "--regex", "--area", "--id", "--pages", "--fill", "--allow-incomplete", "--remove-hidden", "-o", "--output"]
+});
+var PIN_MANIFEST = new URL("../../manifest/darkline.json", import.meta.url);
+function pinnedOcrModels() {
+  try {
+    const text3 = readFileSync4(PIN_MANIFEST, "utf8");
+    const parsed = JSON.parse(text3);
+    const files = parsed.ocrModels?.files ?? [];
+    const ids = [...new Set(files.map((entry) => entry.model).filter((id) => typeof id === "string" && id !== ""))];
+    const variant = typeof parsed.ocrModels?.variant === "string" ? parsed.ocrModels.variant : void 0;
+    return { ...variant === void 0 ? {} : { variant }, models: ids };
+  } catch {
+    return { models: [] };
+  }
+}
+var PRESERVED_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "TZ"];
 var defaultExec = (file3, args, options) => new Promise((resolve4, reject) => {
   execFileCallback(
     file3,
@@ -24178,13 +24643,20 @@ function findOnPath(name, pathEnv) {
   }
   return void 0;
 }
+function xdgCache(env, ...segments) {
+  const base = env.XDG_CACHE_HOME ?? join3(env.HOME ?? homedir3(), ".cache");
+  return join3(base, ...segments);
+}
 function resolveDarklineBinary(options, env = process.env) {
+  const home = env.HOME ?? homedir3();
   const candidates = [
     options.binaryPath,
     env.PDF_DARKLINE_BIN,
     env.DARKLINE_BIN,
-    "/opt/metal/bin/darkline",
-    "/usr/local/bin/darkline"
+    join3(home, ".local", "bin", "darkline"),
+    "/usr/local/bin/darkline",
+    "/opt/homebrew/bin/darkline",
+    "/usr/bin/darkline"
   ];
   for (const candidate of candidates) {
     if (typeof candidate === "string" && candidate.trim() !== "") {
@@ -24194,25 +24666,36 @@ function resolveDarklineBinary(options, env = process.env) {
   }
   return findOnPath("darkline", env.PATH);
 }
-function resolveOcrModelsDir(options, env = process.env) {
-  const home = env.HOME ?? homedir3();
+function resolveOcrModelsDir(options, env = process.env, binaryPath) {
+  const besideBinary = typeof binaryPath === "string" && binaryPath !== "" ? [join3(dirname4(binaryPath), "ocr-models"), join3(dirname4(dirname4(binaryPath)), "ocr-models")] : [];
   const candidates = [
     options.ocrModelsDir,
     env.READER_OCR_MODELS,
-    "/opt/metal/share/darkline/ocr-models",
-    "/usr/local/share/darkline/ocr-models",
-    join3(home, ".cache", "reader-ocr", "models")
+    ...besideBinary,
+    join3("/usr/local/share/darkline", "ocr-models"),
+    join3("/usr/share/darkline", "ocr-models"),
+    xdgCache(env, "reader-ocr", "models")
   ];
   for (const candidate of candidates) {
     if (typeof candidate === "string" && candidate.trim() !== "") {
       const trimmed = candidate.trim();
       try {
-        if (existsSync3(trimmed) && statSync2(trimmed).isDirectory()) return trimmed;
+        if (existsSync4(trimmed) && statSync2(trimmed).isDirectory()) return trimmed;
       } catch {
       }
     }
   }
   return void 0;
+}
+function ocrModelsIn(modelsDir, models) {
+  if (modelsDir === void 0) return models.map((id) => ({ id, present: false }));
+  return models.map((id) => {
+    try {
+      return { id, present: statSync2(join3(modelsDir, id, "inference.onnx")).isFile() };
+    } catch {
+      return { id, present: false };
+    }
+  });
 }
 function buildChildEnv(baseEnv, ocrModelsDir) {
   const env = {};
@@ -24242,39 +24725,48 @@ function parseErrorPayload(stderr) {
   }
   return void 0;
 }
+function failureOf2(error2) {
+  const err = error2;
+  return {
+    code: typeof err.code === "number" ? err.code : typeof err.status === "number" ? err.status : void 0,
+    stdout: typeof err.stdout === "string" ? err.stdout : "",
+    stderr: typeof err.stderr === "string" ? err.stderr : "",
+    errno: err.code,
+    killed: err.killed === true,
+    signal: err.signal
+  };
+}
 function mapFailure(error2) {
   if (error2 instanceof SourceError) return error2;
-  const err = error2;
-  if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+  const err = failureOf2(error2);
+  if (err.errno === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
     return new SourceError({
       code: "TOO_LARGE",
       what: "The darkline output exceeded the plugin maxOutputBytes limit",
       next: "Narrow the page range or raise maxOutputBytes in plugin options."
     });
   }
-  if (err.killed === true && err.signal === "SIGTERM") {
+  if (err.killed && err.signal === "SIGTERM") {
     return new SourceError({
       code: "UNAVAILABLE",
       what: "The darkline PDF command timed out",
       next: "Narrow the page range or increase timeoutMs in plugin options."
     });
   }
-  const stderr = typeof err.stderr === "string" ? err.stderr : "";
-  const parsed = parseErrorPayload(stderr);
-  const exit = typeof err.code === "number" ? err.code : typeof err.status === "number" ? err.status : void 0;
-  const detail2 = parsed?.message ?? (stderr.trim() || (typeof err.message === "string" ? err.message : "darkline failed"));
+  const parsed = parseErrorPayload(err.stderr);
+  const detail2 = parsed?.message ?? (err.stderr.trim() || (error2 instanceof Error ? error2.message : "darkline failed"));
   const hint = parsed?.hint ?? "Check the PDF path and options, then try again.";
   if (parsed?.code === "output_too_large") {
     return new SourceError({ code: "TOO_LARGE", what: detail2, next: hint });
   }
-  if (exit === 5 || parsed?.code === "encrypted") {
+  if (err.code === 5 || parsed?.code === "encrypted") {
     return new SourceError({
       code: "PERMISSION_DENIED",
       what: detail2,
       next: "Provide an unencrypted PDF; inline passwords are not accepted."
     });
   }
-  if (exit === 2 || exit === 4 || parsed?.code === "invalid_argument" || parsed?.code === "outside_root") {
+  if (err.code === 2 || err.code === 4 || parsed?.code === "invalid_argument" || parsed?.code === "outside_root") {
     return new SourceError({ code: "INPUT_INVALID", what: detail2, next: hint });
   }
   return new SourceError({ code: "UNAVAILABLE", what: detail2, next: hint });
@@ -24305,6 +24797,39 @@ function parseDarklineJson(stdout) {
     return { records };
   }
 }
+var FLAG = /^(-[A-Za-z]|--[a-z][a-z0-9-]*)(=.*)?$/s;
+function assertAllowed(command, flags) {
+  if (command.length === 0 || command.some((part) => !/^[a-z][a-z0-9-]*$/.test(part))) {
+    throw new SourceError({
+      code: "PERMISSION_DENIED",
+      what: `Command "${command.join(" ")}" is not a darkline command this plugin runs`,
+      next: "Use a supported workspace PDF command."
+    });
+  }
+  const key = command.join(" ");
+  const allowed = COMMANDS[key];
+  if (allowed === void 0) {
+    throw new SourceError({
+      code: "PERMISSION_DENIED",
+      what: `Command "${key}" is not permitted by pdf-plugin`,
+      next: "Use a supported workspace PDF command."
+    });
+  }
+  for (const flag of flags) {
+    if (!FLAG.test(flag)) {
+      throw new SourceError({ code: "INPUT_INVALID", what: `"${flag}" is not a flag`, next: "Pass options as --name=value." });
+    }
+    const name = flag.split("=", 1)[0] ?? flag;
+    if (!allowed.includes(name)) {
+      throw new SourceError({
+        code: "INPUT_INVALID",
+        what: `${key} takes no "${name}" option`,
+        next: `Use one of ${allowed.join(", ")}.`
+      });
+    }
+  }
+  return key;
+}
 var DarklineRunner = class {
   options;
   env;
@@ -24316,13 +24841,19 @@ var DarklineRunner = class {
   }
   async checkStatus(signal) {
     const binaryPath = resolveDarklineBinary(this.options, this.env);
-    const ocrModelsDir = resolveOcrModelsDir(this.options, this.env);
+    const pin = pinnedOcrModels();
+    const ocrModelsDir = resolveOcrModelsDir(this.options, this.env, binaryPath);
+    const ocr = {
+      ...ocrModelsDir === void 0 ? {} : { modelsDir: ocrModelsDir },
+      ...pin.variant === void 0 ? {} : { variant: pin.variant },
+      models: ocrModelsIn(ocrModelsDir, pin.models),
+      ready: ocrModelsDir !== void 0 && ocrModelsIn(ocrModelsDir, pin.models).every((model) => model.present)
+    };
     if (binaryPath === void 0) {
       return {
         available: false,
-        ocrModelsAvailable: ocrModelsDir !== void 0,
-        ...ocrModelsDir === void 0 ? {} : { ocrModelsDir },
-        problem: "darkline CLI binary was not found. Install darkline or configure options.binaryPath."
+        ocr,
+        problem: "darkline CLI binary was not found. Install darkline on PATH or configure options.binaryPath."
       };
     }
     try {
@@ -24333,46 +24864,28 @@ var DarklineRunner = class {
         maxBuffer: 65536,
         signal
       });
-      return {
-        available: true,
-        binaryPath,
-        version: result.stdout.trim(),
-        ocrModelsAvailable: ocrModelsDir !== void 0,
-        ...ocrModelsDir === void 0 ? {} : { ocrModelsDir }
-      };
+      return { available: true, binaryPath, version: result.stdout.trim(), ocr };
     } catch (error2) {
       return {
         available: false,
         binaryPath,
-        ocrModelsAvailable: ocrModelsDir !== void 0,
-        ...ocrModelsDir === void 0 ? {} : { ocrModelsDir },
+        ocr,
         problem: error2 instanceof Error ? error2.message : String(error2)
       };
     }
   }
   async runJson(input) {
-    if (!ALLOWED_SUBCOMMANDS.has(input.subcommand)) {
-      throw new SourceError({
-        code: "PERMISSION_DENIED",
-        what: `Subcommand "${input.subcommand}" is not permitted by pdf-plugin`,
-        next: "Use a supported workspace PDF command."
-      });
-    }
+    assertAllowed(input.command, input.flags ?? []);
     const binaryPath = resolveDarklineBinary(this.options, this.env);
     if (binaryPath === void 0) {
       throw new SourceError({
         code: "UNAVAILABLE",
         what: "The darkline PDF binary is not installed or could not be found",
-        next: "Install darkline on PATH (or /opt/metal/bin/darkline) or set options.binaryPath."
+        next: "Install darkline on PATH, or set options.binaryPath."
       });
     }
-    const ocrModelsDir = resolveOcrModelsDir(this.options, this.env);
-    const argv = [
-      input.subcommand,
-      "--json",
-      "--quiet",
-      ...input.flags ?? []
-    ];
+    const ocrModelsDir = resolveOcrModelsDir(this.options, this.env, binaryPath);
+    const argv = [...input.command, "--json", "--quiet", ...input.flags ?? []];
     if ((input.positionals?.length ?? 0) > 0) {
       argv.push("--", ...input.positionals ?? []);
     }
@@ -24386,6 +24899,10 @@ var DarklineRunner = class {
       });
       return parseDarklineJson(stdout);
     } catch (error2) {
+      const err = failureOf2(error2);
+      if (err.code !== void 0 && (input.acceptExit ?? []).includes(err.code)) {
+        return parseDarklineJson(err.stdout);
+      }
       throw mapFailure(error2);
     }
   }
@@ -24393,28 +24910,28 @@ var DarklineRunner = class {
 
 // src/skills.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { readdirSync, readFileSync as readFileSync4 } from "node:fs";
+import { readdirSync, readFileSync as readFileSync5 } from "node:fs";
 import { join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Skill } from "@opencode/plugin";
 var SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
-function invalid(file3, what) {
+function invalid2(file3, what) {
   return new Error(`SCHEMA_VIOLATION: ${file3} ${what}. Next step: fix the skill file, then reload the plugin.`);
 }
 function frontmatter(text3, file3) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text3);
-  if (match === null) throw invalid(file3, "has no frontmatter");
+  if (match === null) throw invalid2(file3, "has no frontmatter");
   let data;
   try {
     data = (0, import_yaml.parse)(match[1] ?? "");
   } catch (cause) {
     const message = cause instanceof Error ? cause.message.split("\n")[0] : String(cause);
-    throw invalid(file3, `has frontmatter that is not valid YAML: ${message}`);
+    throw invalid2(file3, `has frontmatter that is not valid YAML: ${message}`);
   }
-  if (typeof data !== "object" || data === null || Array.isArray(data)) throw invalid(file3, "has frontmatter that is not a mapping");
+  if (typeof data !== "object" || data === null || Array.isArray(data)) throw invalid2(file3, "has frontmatter that is not a mapping");
   const fields = data;
-  if (fields.name !== void 0 && typeof fields.name !== "string") throw invalid(file3, "has a frontmatter name that is not text");
-  if (fields.description !== void 0 && typeof fields.description !== "string") throw invalid(file3, "has a frontmatter description that is not text");
+  if (fields.name !== void 0 && typeof fields.name !== "string") throw invalid2(file3, "has a frontmatter name that is not text");
+  if (fields.description !== void 0 && typeof fields.description !== "string") throw invalid2(file3, "has a frontmatter description that is not text");
   return {
     name: fields.name,
     description: fields.description,
@@ -24426,26 +24943,26 @@ function readSkills(directory = SKILLS) {
   try {
     entries = readdirSync(directory, { withFileTypes: true });
   } catch {
-    throw invalid("skills/", "is missing");
+    throw invalid2("skills/", "is missing");
   }
   const names = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
-  if (names.length === 0) throw invalid("skills/", "holds no <name>/SKILL.md");
+  if (names.length === 0) throw invalid2("skills/", "holds no <name>/SKILL.md");
   return names.map((name) => {
     const file3 = `skills/${name}/SKILL.md`;
     let text3;
     try {
-      text3 = readFileSync4(join4(directory, name, "SKILL.md"), "utf8");
+      text3 = readFileSync5(join4(directory, name, "SKILL.md"), "utf8");
     } catch {
-      throw invalid(file3, "is missing");
+      throw invalid2(file3, "is missing");
     }
     const parsed = frontmatter(text3, file3);
-    if (parsed.name === void 0 || parsed.name === "") throw invalid(file3, "has no frontmatter name");
-    if (parsed.name !== name) throw invalid(file3, `names "${parsed.name}", not its directory "${name}"`);
-    if (parsed.description === void 0 || parsed.description.trim() === "") throw invalid(file3, "has no frontmatter description");
+    if (parsed.name === void 0 || parsed.name === "") throw invalid2(file3, "has no frontmatter name");
+    if (parsed.name !== name) throw invalid2(file3, `names "${parsed.name}", not its directory "${name}"`);
+    if (parsed.description === void 0 || parsed.description.trim() === "") throw invalid2(file3, "has no frontmatter description");
     if (parsed.description.trim() === ">" || parsed.description.trim() === "|" || parsed.description.trim() === ">-" || parsed.description.trim() === "|-") {
-      throw invalid(file3, `has the frontmatter description "${parsed.description.trim()}", which is only a block marker; indent the text below it`);
+      throw invalid2(file3, `has the frontmatter description "${parsed.description.trim()}", which is only a block marker; indent the text below it`);
     }
-    if (parsed.content === "") throw invalid(file3, "has no content below its frontmatter");
+    if (parsed.content === "") throw invalid2(file3, "has no content below its frontmatter");
     return { id: name, name: parsed.name, description: parsed.description, path: join4(directory, name, "SKILL.md"), content: parsed.content };
   });
 }

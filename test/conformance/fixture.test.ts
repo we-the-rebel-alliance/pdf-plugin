@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { manifest, packageName } from "../../src/manifest.ts"
-import { createTempWorkspace, run, runtimeFor } from "../support/handlers.ts"
+import { createTempWorkspace, normaliseWorkspace, run, runtimeFor } from "../support/handlers.ts"
 
 interface Fixture {
   readonly plugin: string
@@ -46,7 +46,8 @@ test("the fixture was recorded for this package and matches status and actions",
         recorded.preview.answer,
       )
       const commit = await run(handlers, action.commit, { planId: `plan_fixture_${action.commit}` }, { plan: preview })
-      assert.deepEqual(commit, recorded.commit.answer)
+      // The workspace's own absolute path is written as `<workspace>`, so the recording is not tied to one machine.
+      assert.deepEqual(normaliseWorkspace(commit, ws.dir), recorded.commit.answer)
     }
   } finally {
     ws.cleanup()

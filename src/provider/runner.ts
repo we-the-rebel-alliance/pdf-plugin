@@ -1,53 +1,81 @@
 /**
- * Safe subprocess execution for `darkline` (`execFile`, zero shell invocation, strict subcommand allowlist, scrubbed
- * environment, deterministic exit-code mapping, and output size / timeout bounds).
+ * Safe subprocess execution for `darkline`: `execFile` with zero shell invocation, a strict command and flag
+ * allowlist taken from the pinned upstream clap definitions, a scrubbed environment, and output size and timeout
+ * bounds.
+ *
+ * Every accepted command and flag is named here, so a provider bug cannot smuggle an unlisted upstream option
+ * (`scan`, `mcp`, a password file, a write outside the workspace) into a child process. A flag outside a command's
+ * list is refused with `INPUT_INVALID` before anything runs.
  */
 import { execFile as execFileCallback } from "node:child_process"
-import { existsSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { PdfOptions } from "../options.ts"
-import type { BinaryStatus } from "./types.ts"
+import type { BinaryStatus, OcrModelStatus } from "./types.ts"
 
-const ALLOWED_SUBCOMMANDS = new Set([
-  "info",
-  "outline",
-  "links",
-  "annotations",
-  "forms",
-  "layers",
-  "attachments",
-  "fonts",
-  "text",
-  "words",
-  "ocr",
-  "search",
-  "find",
-  "grep",
-  "diff",
-  "textdiff",
-  "render",
-  "split",
-  "merge",
-  "pages",
-  "rotate",
-  "crop",
-  "resize",
-  "compress",
-  "repair",
-  "images-to-pdf",
-  "export",
-  "annotate",
-  "stamp",
-  "number",
-  "link",
-  "metadata",
-  "form",
-  "redact",
-])
+/** The upstream commands this plugin may run, with every flag each one takes that the provider can reach. */
+const COMMANDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  info: ["--pages", "--no-analysis", "--no-structure"],
+  outline: ["--flat"],
+  links: ["--pages", "--no-text"],
+  annotations: ["--pages", "--type", "--no-raw", "--markup-only", "--decode"],
+  forms: ["--pages", "-p", "--filled"],
+  layers: [],
+  attachments: [],
+  fonts: ["--pages"],
+  text: ["--pages", "--format", "-f", "--layout", "--detail", "--ocr", "--lang", "--fast", "--dpi"],
+  words: ["--pages", "--ocr", "--lang", "--fast", "--dpi"],
+  ocr: ["--pages", "--force", "--lang", "--fast", "--dpi"],
+  search: ["--pages", "--regex", "-e", "--case-sensitive", "-s", "--whole-word", "-w", "--ignore-diacritics", "--context", "--max-hits", "--ocr", "--lang", "--fast", "--dpi"],
+  find: ["--pages", "--pattern", "--regex", "-e", "--case-sensitive", "-s", "--whole-word", "-w", "--ignore-diacritics", "--detail", "--max"],
+  grep: ["--pages", "-F", "--fixed-strings", "-i", "--ignore-case", "-w", "--word", "-c", "--count", "-l", "--files-with-matches", "-m", "--max-count"],
+  diff: ["--pages", "--pages-b", "--dpi", "--threshold", "--min-pixels", "-o", "--schema"],
+  textdiff: ["--pages", "--pages-b", "-C", "--context", "--exact", "-i", "--ignore-case"],
+  render: ["-o", "--output", "--sheet", "--pages", "--format", "--dpi", "--scale", "--thumbnail", "--quality", "--background", "--columns"],
+  split: ["--every", "--at", "--ranges", "-o", "--output", "--outline", "--dry-run"],
+  merge: ["-o", "--output", "--outline", "--no-forms", "--no-attachments", "--dry-run"],
+  pages: ["--pages", "--delete", "--reverse", "--rotate", "--rotate-pages", "--insert-blank", "--blank-count", "--size", "--outline", "-o", "--output"],
+  rotate: ["-d", "--degrees", "--absolute", "--pages", "-o", "--output"],
+  crop: ["--box", "--margins", "--auto", "--padding", "--reset", "--pages", "-o", "--output"],
+  resize: ["--size", "--center", "--pages", "-o", "--output"],
+  compress: ["--images", "--max-dpi", "--quality", "--target", "--force", "-o", "--output"],
+  repair: ["--check", "-o", "--output"],
+  "images-to-pdf": ["-o", "--output", "--page-size", "--dpi", "--margin", "--landscape", "--dry-run"],
+  export: ["--to", "-o", "--output", "--images", "--images-dir", "--page-markers", "--front-matter", "--text-mode", "--page-breaks", "--keep-furniture", "--tables", "--sheets", "--pages", "--ocr", "--lang", "--fast", "--dpi"],
+  "annotate add": ["--page", "-p", "--type", "--box", "--text", "--color", "--fill", "--opacity", "--width", "--dash", "--size", "--align", "--author", "--subject", "--date", "--layer", "-o", "--output"],
+  stamp: ["--text", "-t", "--diagonal", "--annotation", "--position", "--size", "--font", "--color", "--opacity", "--rotate", "--margin", "--under", "--pages", "-o", "--output"],
+  number: ["--format", "--start", "--bates", "--digits", "--position", "--size", "--font", "--color", "--opacity", "--margin", "--under", "--pages", "-o", "--output"],
+  "link add": ["--page", "-p", "--box", "--uri", "--goto-page", "--dest", "--fit", "--left", "--top", "--zoom", "--highlight", "--border-width", "--border-color", "--layer", "-o", "--output"],
+  "metadata set": ["--title", "--author", "--subject", "--keywords", "--creator", "--producer", "--creation-date", "--modification-date", "--set", "--unset", "--clear", "--strip-xmp", "-o", "--output"],
+  "form fill": ["-o", "--output", "--set", "--json-values", "--no-scripts", "--script-date", "--script-seed"],
+  "form flatten": ["-o", "--output", "--pages", "-p"],
+  redact: ["--text", "--pattern", "--regex", "--area", "--id", "--pages", "--fill", "--allow-incomplete", "--remove-hidden", "-o", "--output"],
+})
 
-const PRESERVED_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CACHE_HOME"] as const
+/** The pinned model directories this plugin's manifest expects, read from `manifest/darkline.json`. */
+const PIN_MANIFEST = new URL("../../manifest/darkline.json", import.meta.url)
+
+interface PinFile {
+  readonly ocrModels?: { readonly variant?: unknown; readonly files?: ReadonlyArray<{ readonly model?: unknown }> }
+}
+
+/** The OCR models the pin expects, by id, and the variant, or empty when the manifest cannot be read. */
+export function pinnedOcrModels(): { readonly variant?: string | undefined; readonly models: readonly string[] } {
+  try {
+    const text = readFileSync(PIN_MANIFEST, "utf8")
+    const parsed = JSON.parse(text) as PinFile
+    const files = parsed.ocrModels?.files ?? []
+    const ids = [...new Set(files.map((entry) => entry.model).filter((id): id is string => typeof id === "string" && id !== ""))]
+    const variant = typeof parsed.ocrModels?.variant === "string" ? parsed.ocrModels.variant : undefined
+    return { ...(variant === undefined ? {} : { variant }), models: ids }
+  } catch {
+    return { models: [] }
+  }
+}
+
+const PRESERVED_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "TZ"] as const
 
 export interface ExecResult {
   readonly stdout: string
@@ -111,16 +139,29 @@ function findOnPath(name: string, pathEnv: string | undefined): string | undefin
   return undefined
 }
 
+/** Resolve a directory in the machine's own XDG cache, so no home or vendor path is assumed. */
+function xdgCache(env: Readonly<Record<string, string | undefined>>, ...segments: readonly string[]): string {
+  const base = env.XDG_CACHE_HOME ?? join(env.HOME ?? homedir(), ".cache")
+  return join(base, ...segments)
+}
+
+/**
+ * The `darkline` binary: the option, then the environment, then the machine's own `PATH`, then the conventional
+ * user and system install locations. No vendor-specific prefix is assumed.
+ */
 export function resolveDarklineBinary(
   options: Pick<PdfOptions, "binaryPath">,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | undefined {
+  const home = env.HOME ?? homedir()
   const candidates = [
     options.binaryPath,
     env.PDF_DARKLINE_BIN,
     env.DARKLINE_BIN,
-    "/opt/metal/bin/darkline",
+    join(home, ".local", "bin", "darkline"),
     "/usr/local/bin/darkline",
+    "/opt/homebrew/bin/darkline",
+    "/usr/bin/darkline",
   ]
   for (const candidate of candidates) {
     if (typeof candidate === "string" && candidate.trim() !== "") {
@@ -131,17 +172,25 @@ export function resolveDarklineBinary(
   return findOnPath("darkline", env.PATH)
 }
 
+/**
+ * The PP-OCR model directory: the option, then `READER_OCR_MODELS`, then the directory an installer places beside
+ * the binary (upstream's own convention), then the machine's XDG cache. The first directory that exists wins.
+ */
 export function resolveOcrModelsDir(
   options: Pick<PdfOptions, "ocrModelsDir">,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  binaryPath?: string | undefined,
 ): string | undefined {
-  const home = env.HOME ?? homedir()
+  const besideBinary = typeof binaryPath === "string" && binaryPath !== ""
+    ? [join(dirname(binaryPath), "ocr-models"), join(dirname(dirname(binaryPath)), "ocr-models")]
+    : []
   const candidates = [
     options.ocrModelsDir,
     env.READER_OCR_MODELS,
-    "/opt/metal/share/darkline/ocr-models",
-    "/usr/local/share/darkline/ocr-models",
-    join(home, ".cache", "reader-ocr", "models"),
+    ...besideBinary,
+    join("/usr/local/share/darkline", "ocr-models"),
+    join("/usr/share/darkline", "ocr-models"),
+    xdgCache(env, "reader-ocr", "models"),
   ]
   for (const candidate of candidates) {
     if (typeof candidate === "string" && candidate.trim() !== "") {
@@ -154,6 +203,18 @@ export function resolveOcrModelsDir(
     }
   }
   return undefined
+}
+
+/** Every pinned model's `inference.onnx` under `modelsDir`, as `status` reports it. */
+export function ocrModelsIn(modelsDir: string | undefined, models: readonly string[]): readonly OcrModelStatus[] {
+  if (modelsDir === undefined) return models.map((id) => ({ id, present: false }))
+  return models.map((id) => {
+    try {
+      return { id, present: statSync(join(modelsDir, id, "inference.onnx")).isFile() }
+    } catch {
+      return { id, present: false }
+    }
+  })
 }
 
 export function buildChildEnv(
@@ -190,47 +251,65 @@ function parseErrorPayload(stderr: string): { readonly code?: string | undefined
   return undefined
 }
 
-function mapFailure(error: unknown): SourceError {
-  if (error instanceof SourceError) return error
+/** The exit status a failed `execFile` reports, and its captured streams. */
+function failureOf(error: unknown): {
+  readonly code: number | undefined
+  readonly stdout: string
+  readonly stderr: string
+  readonly errno: unknown
+  readonly killed: boolean
+  readonly signal: unknown
+} {
   const err = error as {
     readonly code?: unknown
     readonly status?: unknown
+    readonly stdout?: unknown
     readonly stderr?: unknown
-    readonly message?: unknown
     readonly killed?: unknown
     readonly signal?: unknown
   }
-  if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+  return {
+    code: typeof err.code === "number" ? err.code : typeof err.status === "number" ? err.status : undefined,
+    stdout: typeof err.stdout === "string" ? err.stdout : "",
+    stderr: typeof err.stderr === "string" ? err.stderr : "",
+    errno: err.code,
+    killed: err.killed === true,
+    signal: err.signal,
+  }
+}
+
+function mapFailure(error: unknown): SourceError {
+  if (error instanceof SourceError) return error
+  const err = failureOf(error)
+  if (err.errno === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
     return new SourceError({
       code: "TOO_LARGE",
       what: "The darkline output exceeded the plugin maxOutputBytes limit",
       next: "Narrow the page range or raise maxOutputBytes in plugin options.",
     })
   }
-  if (err.killed === true && err.signal === "SIGTERM") {
+  if (err.killed && err.signal === "SIGTERM") {
     return new SourceError({
       code: "UNAVAILABLE",
       what: "The darkline PDF command timed out",
       next: "Narrow the page range or increase timeoutMs in plugin options.",
     })
   }
-  const stderr = typeof err.stderr === "string" ? err.stderr : ""
-  const parsed = parseErrorPayload(stderr)
-  const exit = typeof err.code === "number" ? err.code : typeof err.status === "number" ? err.status : undefined
-  const detail = parsed?.message ?? (stderr.trim() || (typeof err.message === "string" ? err.message : "darkline failed"))
+  const parsed = parseErrorPayload(err.stderr)
+  const detail = parsed?.message ?? (err.stderr.trim() || (error instanceof Error ? error.message : "darkline failed"))
   const hint = parsed?.hint ?? "Check the PDF path and options, then try again."
 
   if (parsed?.code === "output_too_large") {
     return new SourceError({ code: "TOO_LARGE", what: detail, next: hint })
   }
-  if (exit === 5 || parsed?.code === "encrypted") {
+  if (err.code === 5 || parsed?.code === "encrypted") {
     return new SourceError({
       code: "PERMISSION_DENIED",
       what: detail,
       next: "Provide an unencrypted PDF; inline passwords are not accepted.",
     })
   }
-  if (exit === 2 || exit === 4 || parsed?.code === "invalid_argument" || parsed?.code === "outside_root") {
+  if (err.code === 2 || err.code === 4 || parsed?.code === "invalid_argument" || parsed?.code === "outside_root") {
     return new SourceError({ code: "INPUT_INVALID", what: detail, next: hint })
   }
   return new SourceError({ code: "UNAVAILABLE", what: detail, next: hint })
@@ -267,6 +346,42 @@ export function parseDarklineJson(stdout: string): Record<string, unknown> {
   }
 }
 
+const FLAG = /^(-[A-Za-z]|--[a-z][a-z0-9-]*)(=.*)?$/s
+
+/** Check one command path and its flags against the upstream allowlist, before any child process starts. */
+function assertAllowed(command: readonly string[], flags: readonly string[]): string {
+  if (command.length === 0 || command.some((part) => !/^[a-z][a-z0-9-]*$/.test(part))) {
+    throw new SourceError({
+      code: "PERMISSION_DENIED",
+      what: `Command "${command.join(" ")}" is not a darkline command this plugin runs`,
+      next: "Use a supported workspace PDF command.",
+    })
+  }
+  const key = command.join(" ")
+  const allowed = COMMANDS[key]
+  if (allowed === undefined) {
+    throw new SourceError({
+      code: "PERMISSION_DENIED",
+      what: `Command "${key}" is not permitted by pdf-plugin`,
+      next: "Use a supported workspace PDF command.",
+    })
+  }
+  for (const flag of flags) {
+    if (!FLAG.test(flag)) {
+      throw new SourceError({ code: "INPUT_INVALID", what: `"${flag}" is not a flag`, next: "Pass options as --name=value." })
+    }
+    const name = flag.split("=", 1)[0] ?? flag
+    if (!allowed.includes(name)) {
+      throw new SourceError({
+        code: "INPUT_INVALID",
+        what: `${key} takes no "${name}" option`,
+        next: `Use one of ${allowed.join(", ")}.`,
+      })
+    }
+  }
+  return key
+}
+
 export class DarklineRunner {
   private readonly options: PdfOptions
   private readonly env: Readonly<Record<string, string | undefined>>
@@ -284,13 +399,19 @@ export class DarklineRunner {
 
   async checkStatus(signal?: AbortSignal): Promise<BinaryStatus> {
     const binaryPath = resolveDarklineBinary(this.options, this.env)
-    const ocrModelsDir = resolveOcrModelsDir(this.options, this.env)
+    const pin = pinnedOcrModels()
+    const ocrModelsDir = resolveOcrModelsDir(this.options, this.env, binaryPath)
+    const ocr = {
+      ...(ocrModelsDir === undefined ? {} : { modelsDir: ocrModelsDir }),
+      ...(pin.variant === undefined ? {} : { variant: pin.variant }),
+      models: ocrModelsIn(ocrModelsDir, pin.models),
+      ready: ocrModelsDir !== undefined && ocrModelsIn(ocrModelsDir, pin.models).every((model) => model.present),
+    }
     if (binaryPath === undefined) {
       return {
         available: false,
-        ocrModelsAvailable: ocrModelsDir !== undefined,
-        ...(ocrModelsDir === undefined ? {} : { ocrModelsDir }),
-        problem: "darkline CLI binary was not found. Install darkline or configure options.binaryPath.",
+        ocr,
+        problem: "darkline CLI binary was not found. Install darkline on PATH or configure options.binaryPath.",
       }
     }
     try {
@@ -301,53 +422,37 @@ export class DarklineRunner {
         maxBuffer: 65_536,
         signal,
       })
-      return {
-        available: true,
-        binaryPath,
-        version: result.stdout.trim(),
-        ocrModelsAvailable: ocrModelsDir !== undefined,
-        ...(ocrModelsDir === undefined ? {} : { ocrModelsDir }),
-      }
+      return { available: true, binaryPath, version: result.stdout.trim(), ocr }
     } catch (error) {
       return {
         available: false,
         binaryPath,
-        ocrModelsAvailable: ocrModelsDir !== undefined,
-        ...(ocrModelsDir === undefined ? {} : { ocrModelsDir }),
+        ocr,
         problem: error instanceof Error ? error.message : String(error),
       }
     }
   }
 
   async runJson(input: {
-    readonly subcommand: string
+    readonly command: readonly string[]
     readonly flags?: readonly string[] | undefined
     readonly positionals?: readonly string[] | undefined
+    /** Exit statuses that carry a usable answer, such as `grep`'s 1 for no match. */
+    readonly acceptExit?: readonly number[] | undefined
     readonly cwd: string
     readonly signal?: AbortSignal | undefined
   }): Promise<Record<string, unknown>> {
-    if (!ALLOWED_SUBCOMMANDS.has(input.subcommand)) {
-      throw new SourceError({
-        code: "PERMISSION_DENIED",
-        what: `Subcommand "${input.subcommand}" is not permitted by pdf-plugin`,
-        next: "Use a supported workspace PDF command.",
-      })
-    }
+    assertAllowed(input.command, input.flags ?? [])
     const binaryPath = resolveDarklineBinary(this.options, this.env)
     if (binaryPath === undefined) {
       throw new SourceError({
         code: "UNAVAILABLE",
         what: "The darkline PDF binary is not installed or could not be found",
-        next: "Install darkline on PATH (or /opt/metal/bin/darkline) or set options.binaryPath.",
+        next: "Install darkline on PATH, or set options.binaryPath.",
       })
     }
-    const ocrModelsDir = resolveOcrModelsDir(this.options, this.env)
-    const argv: string[] = [
-      input.subcommand,
-      "--json",
-      "--quiet",
-      ...(input.flags ?? []),
-    ]
+    const ocrModelsDir = resolveOcrModelsDir(this.options, this.env, binaryPath)
+    const argv: string[] = [...input.command, "--json", "--quiet", ...(input.flags ?? [])]
     if ((input.positionals?.length ?? 0) > 0) {
       argv.push("--", ...(input.positionals ?? []))
     }
@@ -361,6 +466,10 @@ export class DarklineRunner {
       })
       return parseDarklineJson(stdout)
     } catch (error) {
+      const err = failureOf(error)
+      if (err.code !== undefined && (input.acceptExit ?? []).includes(err.code)) {
+        return parseDarklineJson(err.stdout)
+      }
       throw mapFailure(error)
     }
   }

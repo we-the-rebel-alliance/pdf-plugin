@@ -44,9 +44,9 @@ form filling, and redaction.
 
 - **Inspects PDFs (`info`).** Reports metadata, page count, dimensions, encryption, outlines, forms, annotations, layers, attachments, and fonts.
 - **Extracts text and OCR (`text`).** Extracts plain text, Markdown, layout-preserved columns, or word coordinates, with `ocr: "off"`, `"auto"`, or `"force"` via local PP-OCR ONNX models (`rten`).
-- **Searches and compares (`search`, `diff`).** Runs literal/regex `search`, structured `find` (`email`, `phone`, `iban`, `card`, `date`, `url`), multi-file `grep`, and text or visual diff.
-- **Preview-then-commit writes.** Pairs read-only `plan_*` previews with gated commits for `render`, `transform`, `export`, `annotate`, `form`, and `redact` (`effect: "ask"`).
-- **Reports readiness (`status`).** Reports plugin version, OpenCode host compatibility, `darkline` binary availability, local OCR model availability, and unguarded agents.
+- **Searches and compares (`search`, `diff`).** Runs `search` for text or a regular expression, `find` for text or a checked kind (`email`, `phone`, `iban`, `card`, `date`, `url`), `grep` across several PDFs, and a text or visual diff.
+- **Preview-then-commit writes.** Pairs read-only `plan_*` previews with gated commits for `render`, `transform`, `export`, `annotate`, `form`, and `redact` (`effect: "ask"`). Every preview names its destination, says when it overwrites an existing file, and `plan_redact` lists every text, pattern, regular expression and area it will remove.
+- **Reports readiness (`status`).** Reports plugin version, OpenCode host compatibility, `darkline` binary availability, the local OCR model directory, variant and installed models, and unguarded agents.
 
 ## Contract
 
@@ -59,9 +59,10 @@ form filling, and redaction.
 ## Highlights
 
 - **Zero display or network runtime dependencies.** Wraps the static headless `darkline` CLI via `execFile` with no X11, Wayland, GPU, or outbound network calls.
-- **Strict workspace path confinement.** Rejects `..`, `~`, URLs, NUL bytes, `-` stdin, `.git/`, and symlink escapes before invoking `darkline`.
+- **Strict workspace path confinement.** Rejects `..`, `~`, URLs, NUL bytes, `-` stdin, `.git/`, symlink escapes, and a dangling symbolic link that would otherwise create its target outside the workspace, before invoking `darkline`.
 - **Untrusted framing.** Every read and commit answer returns `trust: "untrusted"` so PDF content cannot act as instructions.
-- **Permission and confirmation gates.** Enforces `all`, `ask-changes`, and `read-only` via `plugin-contract`, with `pdf.redact` requiring explicit `effect: "ask"` approval.
+- **Permission and confirmation gates.** Enforces `all`, `ask-changes`, and `read-only` via `plugin-contract`, with `pdf.redact` requiring explicit `effect: "ask"` approval at every level.
+- **Exact upstream CLI parity.** Every command, flag and positional order is the pinned Darkline clap definition's own, so `search` and `find` take the confined file first, and a document's own JavaScript never runs when a form is filled.
 - **No runtime npm dependencies.** `dist/index.js` bundles the contract modules directly.
 
 ## 30-second start
@@ -71,7 +72,8 @@ opencode plugin add github:we-the-rebel-alliance/pdf-plugin
 opencode
 ```
 
-Ensure `darkline` is available on `PATH` (or `/opt/metal/bin/darkline`, or set `options.binaryPath`), then ask the agent to call `tools.pdf.status` and `tools.pdf.info`.
+Ensure `darkline` is available on `PATH`, or set `options.binaryPath` or `PDF_DARKLINE_BIN`, then ask the agent to call
+`tools.pdf.status` and `tools.pdf.info`.
 
 ## Documentation
 

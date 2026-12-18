@@ -1,13 +1,13 @@
 # CI
 
-Three workflows run on the organisation's own runners. Every job asks for `boxd-public` by name; a pull request from a
+Four workflows run on the organisation's own runners. Every job asks for `boxd-public` by name; a pull request from a
 fork waits for approval before it runs there.
 
 ## `ci.yml`
 
 | Job | Does |
 |---|---|
-| `check` | `npm ci --ignore-scripts`, then `npm run check`, which is lint, typecheck, the bundle diff, the tests, the pack check, the docs check and the conformance check |
+| `check` | `npm ci --ignore-scripts`, then lint, typecheck, the bundle diff, the tests, the pack check, `plugin-kit check` and `plugin-kit docs --check` |
 | `install` | installs OpenCode 2.5.1 in an isolated `HOME` and the pushed commit as a plugin, then proves the package carries `dist/index.js` |
 | `docs` | calls `reusable-docs.yml@master` to build the site with `mkdocs build --strict` |
 | `actionlint` | calls `reusable-actionlint.yml@master` to check every workflow |
@@ -33,6 +33,13 @@ python3 -m venv .venv
 The deploy job carries `if: github.event_name == 'push' && github.ref == 'refs/heads/master'`, so a manual run on another
 branch builds and stops. Pages itself is a repository setting.
 
+## `native.yml`
+
+Builds the static musl `darkline` binaries and the pinned FP16 PP-OCR model bundle from `manifest/darkline.json`, then
+combines them into one `darkline-native-bundle` artifact. It runs on a push to `master` that touches the manifest or the
+workflow itself, and on `workflow_dispatch`. Every action is pinned to a full commit SHA with the release it names in a
+trailing comment, so a tag moved upstream cannot change what runs here.
+
 ## `release.yml`
 
 A `v*` tag on a `master` commit whose CI passed creates the GitHub Release. The workflow checks that the tag names
@@ -43,4 +50,3 @@ bare-filename `SHA256SUMS`, checks the files against it and creates the non-draf
 
 `check` runs `npm run bundle && git diff --exit-code dist/`, so the committed bundle is exactly the one the sources
 produce. A source change without a fresh bundle fails there, not at install time.
-

@@ -1,5 +1,12 @@
 /**
- * Deterministic test helpers: fake `PdfProvider`, fake `darkline` executable script generator, and `MethodCall` wiring.
+ * Deterministic test helpers: a fake `PdfProvider`, a fake `darkline` executable that validates its own command line
+ * against the pinned upstream clap definitions, and `MethodCall` wiring.
+ *
+ * The fake binary is deliberately strict. It knows every command path and every flag
+ * `anomalyco/darkline@4bb67b36ad796df38636b937e23631f845661c3e` accepts (`apps/cli/src/cmd/`), the positional arity
+ * of each, and the positional order, so a wrong flag, a wrong flag spelling, or a query passed before the file makes it
+ * exit with clap's own `invalid_argument` status 2 rather than answering. A test that only checks the arguments the
+ * plugin produced could pass while the real CLI rejected them; this one cannot.
  */
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -9,11 +16,22 @@ import type { MethodCall } from "@we-the-rebel-alliance/plugin-contract/register
 import type { Workspace } from "../../src/confine.ts"
 import { handlersFor, type HandlerDeps } from "../../src/handlers/index.ts"
 import { manifest, version } from "../../src/manifest.ts"
-import type { BinaryStatus, PdfProvider } from "../../src/provider/types.ts"
+import type { BinaryStatus, OcrStatus, PdfProvider } from "../../src/provider/types.ts"
 
 export interface RecordedCall {
   readonly op: string
   readonly req: unknown
+}
+
+/** An OCR status with every pinned model present, for tests that are not about OCR. */
+export const READY_OCR: OcrStatus = {
+  modelsDir: "/home/test/.cache/reader-ocr/models",
+  variant: "fp16",
+  models: [
+    { id: "PP-OCRv6_small_det", present: true },
+    { id: "PP-OCRv6_small_rec", present: true },
+  ],
+  ready: true,
 }
 
 export function createTempWorkspace(prefix = "pdf-plugin-ws-"): {
@@ -48,8 +66,7 @@ export function createFakePdfProvider(overrides: { readonly status?: BinaryStatu
           available: true,
           binaryPath: "/usr/local/bin/darkline",
           version: "darkline 1.0.0",
-          ocrModelsAvailable: true,
-          ocrModelsDir: "/opt/metal/share/darkline/ocr-models",
+          ocr: READY_OCR,
         }
       )
     },
@@ -57,12 +74,7 @@ export function createFakePdfProvider(overrides: { readonly status?: BinaryStatu
       calls.push({ op: "info", req })
       return {
         file: req.file,
-        info: {
-          schema: "reader.info/1",
-          page_count: 3,
-          title: "Quarterly Report",
-          encrypted: false,
-        },
+        info: { schema: "reader.info/1", page_count: 3, title: "Quarterly Report", encrypted: false },
       }
     },
     async text(_ws, req) {
@@ -92,91 +104,173 @@ export function createFakePdfProvider(overrides: { readonly status?: BinaryStatu
     },
     async render(_ws, req) {
       calls.push({ op: "render", req })
-      return {
-        schema: "reader.render/1",
-        files: [`${req.outDir}/page-001.${req.format ?? "png"}`],
-      }
+      return { schema: "reader.render/1", outputs: [{ file: req.file, page: 1, path: req.output }] }
     },
     async transform(_ws, req) {
       calls.push({ op: "transform", req })
-      return {
-        schema: "reader.write/1",
-        op: req.op,
-        outPath: req.outPath,
-      }
+      return { schema: "reader.write/1", op: req.op, outPath: req.outPath ?? req.files[0] }
     },
     async exportPdf(_ws, req) {
       calls.push({ op: "export", req })
-      return {
-        schema: "reader.export/1",
-        format: req.format,
-        outPath: req.outPath,
-      }
+      return { schema: "reader.export/1", to: req.to, outPath: req.outPath }
     },
     async annotate(_ws, req) {
       calls.push({ op: "annotate", req })
-      return {
-        schema: "reader.write/1",
-        op: req.op,
-        outPath: req.outPath,
-      }
+      return { schema: "reader.write/1", op: req.op, outPath: req.outPath }
     },
     async form(_ws, req) {
       calls.push({ op: "form", req })
-      return {
-        schema: "reader.write/1",
-        op: req.op,
-        outPath: req.outPath,
-      }
+      return { schema: "reader.write/1", op: req.op, outPath: req.outPath }
     },
     async redact(_ws, req) {
       calls.push({ op: "redact", req })
-      return {
-        schema: "reader.write/1",
-        outPath: req.outPath,
-        redactedCount: 2,
-      }
+      return { schema: "reader.write/1", outPath: req.outPath, redactedCount: 2 }
     },
   }
   return { provider, calls }
 }
 
-/** Write a deterministic fake `darkline` executable script for real `execFile` runner tests. */
-export function writeFakeDarklineScript(dir: string): string {
-  const script = join(dir, "darkline")
-  writeFileSync(
-    script,
-    `#!/usr/bin/env node
+/**
+ * The fake binary's source.
+ *
+ * `COMMANDS` is embedded verbatim from the pinned definitions, and the script refuses anything else: an unknown
+ * command path, an unknown flag, the wrong number of positionals, or a `search`/`find` call whose first positional is
+ * not an existing readable file all answer clap's `invalid_argument` with exit status 2.
+ */
+const FAKE_SOURCE = `#!${process.execPath}
 const args = process.argv.slice(2);
+const fail = (code, message) => {
+  process.stderr.write(JSON.stringify({ schema: "reader.error/1", error: { code, message } }) + "\\n");
+  process.exit(code === "invalid_argument" ? 2 : 6);
+};
 if (args[0] === "--version") {
   process.stdout.write("darkline 1.0.0-fake\\n");
   process.exit(0);
 }
-const sub = args[0];
-if (args.includes("--simulate-exit-2")) {
-  process.stderr.write(JSON.stringify({ schema: "reader.error/1", error: { code: "invalid_argument", message: "bad flag", hint: "fix it" } }) + "\\n");
-  process.exit(2);
+const COMMANDS = {
+  "info": { flags: ["--pages", "--no-analysis", "--no-structure"], min: 1, max: 1 },
+  "outline": { flags: ["--pages", "--flat"], min: 1, max: 1 },
+  "links": { flags: ["--pages", "--no-text"], min: 1, max: 1 },
+  "annotations": { flags: ["--pages", "--type", "--no-raw", "--markup-only", "--decode"], min: 1, max: 1 },
+  "forms": { flags: ["--pages", "-p", "--filled"], min: 1, max: 1 },
+  "layers": { flags: ["--pages"], min: 1, max: 1 },
+  "attachments": { flags: ["--pages"], min: 1, max: 1 },
+  "fonts": { flags: ["--pages"], min: 1, max: 1 },
+  "text": { flags: ["--pages", "--format", "-f", "--layout", "--detail", "--ocr", "--lang", "--fast", "--dpi"], min: 1, max: 1 },
+  "words": { flags: ["--pages", "--ocr", "--lang", "--fast", "--dpi"], min: 1, max: 1 },
+  "ocr": { flags: ["--pages", "--force", "--lang", "--fast", "--dpi"], min: 1, max: 1 },
+  "search": { flags: ["--pages", "--regex", "-e", "--case-sensitive", "-s", "--whole-word", "-w", "--ignore-diacritics", "--context", "--max-hits", "--ocr", "--lang", "--fast", "--dpi"], min: 2, max: 2, files: 1 },
+  "find": { flags: ["--pages", "--pattern", "--regex", "-e", "--case-sensitive", "-s", "--whole-word", "-w", "--ignore-diacritics", "--detail", "--max"], min: 1, max: 2, files: 1, exclusive: [["--pattern"], "query"] },
+  "grep": { flags: ["--pages", "-F", "--fixed-strings", "-i", "--ignore-case", "-w", "--word", "-c", "--count", "-l", "--files-with-matches", "-m", "--max-count"], min: 2, max: 64, files: "rest", fileOffset: 1 },
+  "diff": { flags: ["--pages", "--pages-b", "--dpi", "--threshold", "--min-pixels", "-o", "--schema"], min: 2, max: 2 },
+  "textdiff": { flags: ["--pages", "--pages-b", "-C", "--context", "--exact", "-i", "--ignore-case"], min: 2, max: 2 },
+  "render": { flags: ["-o", "--output", "--sheet", "--pages", "--format", "--dpi", "--scale", "--thumbnail", "--quality", "--background", "--columns"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "split": { flags: ["--every", "--at", "--ranges", "-o", "--output", "--outline", "--dry-run"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "merge": { flags: ["-o", "--output", "--outline", "--no-forms", "--no-attachments", "--dry-run"], min: 1, max: 64, requires: [["-o", "--output"]] },
+  "pages": { flags: ["--pages", "--delete", "--reverse", "--rotate", "--rotate-pages", "--insert-blank", "--blank-count", "--size", "--outline", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "rotate": { flags: ["-d", "--degrees", "--absolute", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "crop": { flags: ["--box", "--margins", "--auto", "--padding", "--reset", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "resize": { flags: ["--size", "--center", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"], ["--size"]] },
+  "compress": { flags: ["--images", "--max-dpi", "--quality", "--target", "--force", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "repair": { flags: ["--check", "-o", "--output"], min: 1, max: 1, exclusive: [["--check"], "-o"] },
+  "images-to-pdf": { flags: ["-o", "--output", "--page-size", "--dpi", "--margin", "--landscape", "--dry-run"], min: 1, max: 64, requires: [["-o", "--output"]] },
+  "export": { flags: ["--to", "-o", "--output", "--images", "--images-dir", "--page-markers", "--front-matter", "--text-mode", "--page-breaks", "--keep-furniture", "--tables", "--sheets", "--pages", "--ocr", "--lang", "--fast", "--dpi"], min: 1, max: 1, requires: [["-o", "--output"], ["--to"]] },
+  "annotate add": { flags: ["--page", "-p", "--type", "--box", "--text", "--color", "--fill", "--opacity", "--width", "--dash", "--size", "--align", "--author", "--subject", "--date", "--layer", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"], ["--page", "-p"], ["--type"]] },
+  "stamp": { flags: ["--text", "-t", "--diagonal", "--annotation", "--position", "--size", "--font", "--color", "--opacity", "--rotate", "--margin", "--under", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"], ["--text", "-t"]] },
+  "number": { flags: ["--format", "--start", "--bates", "--digits", "--position", "--size", "--font", "--color", "--opacity", "--margin", "--under", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "link add": { flags: ["--page", "-p", "--box", "--uri", "--goto-page", "--dest", "--fit", "--left", "--top", "--zoom", "--highlight", "--border-width", "--border-color", "--layer", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"], ["--page", "-p"], ["--box"]] },
+  "metadata set": { flags: ["--title", "--author", "--subject", "--keywords", "--creator", "--producer", "--creation-date", "--modification-date", "--set", "--unset", "--clear", "--strip-xmp", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "form fill": { flags: ["-o", "--output", "--set", "--json-values", "--no-scripts", "--script-date", "--script-seed"], min: 1, max: 1, requires: [["-o", "--output"], ["--set", "--json-values"]] },
+  "form flatten": { flags: ["-o", "--output", "--pages", "-p"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "redact": { flags: ["--text", "--pattern", "--regex", "--area", "--id", "--pages", "--fill", "--allow-incomplete", "--remove-hidden", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"], ["--text", "--pattern", "--regex", "--area", "--id"]] }
+};
+const globals = [];
+let i = 0;
+const words = [];
+while (i < args.length && !args[i].startsWith("-")) { words.push(args[i]); i += 1; }
+const two = words.length >= 2 ? words.slice(0, 2).join(" ") : null;
+const key = two !== null && COMMANDS[two] !== undefined ? two : words[0];
+const spec = COMMANDS[key];
+if (spec === undefined) fail("invalid_argument", "unrecognized subcommand");
+const consumed = key.split(" ").length;
+const flags = [];
+const positionals = [];
+let afterSeparator = false;
+for (; i < args.length; i += 1) {
+  const arg = args[i];
+  if (!afterSeparator && arg === "--") { afterSeparator = true; continue; }
+  if (!afterSeparator && (arg === "--json" || arg === "--quiet")) { globals.push(arg); continue; }
+  if (!afterSeparator && arg.startsWith("-") && arg !== "-") {
+    const name = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
+    if (!spec.flags.includes(name)) fail("invalid_argument", key + " has no such flag: " + name);
+    flags.push(name);
+    continue;
+  }
+  positionals.push(arg);
 }
-if (args.includes("--simulate-exit-5")) {
+for (const group of spec.requires ?? []) {
+  if (!group.some((name) => flags.includes(name))) fail("invalid_argument", key + " requires " + group.join(" or "));
+}
+for (const [flag, other] of spec.exclusive ?? []) {
+  if (flags.includes(flag) && (other === "query" ? positionals.length > spec.files : flags.includes(other))) fail("invalid_argument", key + " refuses " + flag + " with " + other);
+}
+if (positionals.length < spec.min || positionals.length > spec.max) fail("invalid_argument", key + " takes " + spec.min + "-" + spec.max + " positionals, not " + positionals.length);
+if (spec.files !== undefined) {
+  const offset = spec.fileOffset ?? 0;
+  const count = spec.files === "rest" ? positionals.length - offset : spec.files;
+  for (let f = offset; f < offset + count; f += 1) {
+    try {
+      if (!require("node:fs").statSync(positionals[f]).isFile()) fail("invalid_argument", "not a file: " + positionals[f]);
+    } catch {
+      fail("invalid_argument", "not a file: " + positionals[f]);
+    }
+  }
+}
+const sub = key.split(" ")[0];
+if (sub === "grep" && positionals[0] === "NO_MATCH_SENTINEL") process.exit(1);
+if (sub === "text") {
+  const base = { schema: "reader.text/1", command: key, args, flags, positionals };
+  process.stdout.write(JSON.stringify({ ...base, page: 1, text: "Page 1 text" }) + "\\n");
+  process.stdout.write(JSON.stringify({ ...base, page: 2, text: "Page 2 text" }) + "\\n");
+  process.exit(0);
+}
+// Upstream's own exit statuses, reached the way upstream reaches them: by what the document is.
+const first = positionals[0] ?? "";
+if (first.endsWith("invalid.pdf")) fail("invalid_argument", "that page is not in the document");
+if (first.endsWith("encrypted.pdf")) {
   process.stderr.write(JSON.stringify({ schema: "reader.error/1", error: { code: "encrypted", message: "document is encrypted" } }) + "\\n");
   process.exit(5);
 }
-if (sub === "text") {
-  process.stdout.write(JSON.stringify({ schema: "reader.text/1", page: 1, text: "Page 1 text" }) + "\\n");
-  process.stdout.write(JSON.stringify({ schema: "reader.text/1", page: 2, text: "Page 2 text" }) + "\\n");
-  process.exit(0);
-}
 process.stdout.write(JSON.stringify({
   schema: "reader." + sub + "/1",
+  command: key,
   args,
+  flags,
+  positionals,
   envOcrModels: process.env.READER_OCR_MODELS ?? null,
   envLog: process.env.READER_LOG ?? null,
   envDummyUnwanted: process.env.DUMMY_ENV_VAR ?? null
 }) + "\\n");
-`,
-  )
+`
+
+/** Write the strict fake `darkline` executable. */
+export function writeFakeDarklineScript(dir: string): string {
+  const script = join(dir, "darkline")
+  writeFileSync(script, FAKE_SOURCE)
   chmodSync(script, 0o755)
   return script
+}
+
+/**
+ * Replace the temporary workspace's absolute path with a placeholder.
+ *
+ * A commit answers some paths as the CLI reports them, which are absolute because the confined path is what the
+ * provider hands on. A recorded fixture must not embed one machine's temporary directory, so the workspace root is
+ * written as `<workspace>` in both the recording and the replay.
+ */
+export function normaliseWorkspace<T>(value: T, workspaceDir: string): T {
+  const text = JSON.stringify(value).split(workspaceDir).join("<workspace>")
+  return JSON.parse(text) as T
 }
 
 export function recordingBus(): { readonly bus: Bus; readonly emitted: Array<{ readonly event: string; readonly data: unknown }> } {

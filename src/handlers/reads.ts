@@ -1,6 +1,10 @@
 /**
  * Read-only handlers (`status`, `pdf_info`, `pdf_text`, `pdf_search`, `pdf_diff`). Every data answer returns
  * `trust: "untrusted"` so PDF content, OCR text, and metadata are treated strictly as data.
+ *
+ * Paths are confined exactly once here, and the confined absolute path is handed to the provider, which confines it
+ * again only as defence in depth: an absolute path already inside the workspace resolves to itself, so a relative
+ * `../` never gets reinterpreted against a different base.
  */
 import { NO_ACCOUNTS, STATUS_SCHEMA, statusAnswer } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { RegisterError, refusal, type MethodCall, type MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -14,18 +18,33 @@ import {
   UNTRUSTED_DATA_OUTPUT,
 } from "./schemas.ts"
 import { mapError, untrusted, workspaceOf, type HandlerDeps } from "./shared.ts"
-import type { DiffRequest, InfoRequest, SearchRequest, TextRequest } from "../provider/types.ts"
+import type { DiffRequest, InfoRequest, OcrStatus, SearchRequest, TextRequest } from "../provider/types.ts"
+
+/** One line describing the OCR models, so `status` says what is installed, which variant and where. */
+function ocrSentence(ocr: OcrStatus): string | undefined {
+  if (ocr.modelsDir === undefined) return undefined
+  const flavour = ocr.variant === undefined ? "PP-OCR" : `PP-OCR ${ocr.variant.toUpperCase()}`
+  const installed = ocr.models.filter((model) => model.present).map((model) => model.id)
+  const missing = ocr.models.filter((model) => !model.present).map((model) => model.id)
+  if (ocr.models.length === 0) return `${flavour} models are read from ${ocr.modelsDir}.`
+  if (ocr.ready) return `${flavour} models ${installed.join(", ")} are ready in ${ocr.modelsDir}.`
+  return `${flavour} models in ${ocr.modelsDir}: installed ${installed.length === 0 ? "none" : installed.join(", ")}; missing ${missing.join(", ")}.`
+}
 
 export function statusHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Report pdf plugin version, host compatibility, darkline binary availability, OCR models status, and unguarded agents.",
+    description: "Report pdf plugin version, host compatibility, darkline binary availability, local OCR model status, and unguarded agents.",
     input: EMPTY_INPUT,
     output: STATUS_SCHEMA,
     async run(_input, call: MethodCall) {
       const bin = await deps.provider.status(call.signal)
+      // OCR is optional, so a machine with no model directory is still ready; a directory holding only part of the
+      // pinned set is a broken install, and the sentence names the path, the variant and the models that are missing.
+      const incomplete = bin.ocr.models.length > 0 && bin.ocr.modelsDir !== undefined && !bin.ocr.ready
       const problems = [
         ...(deps.problems ?? []),
         ...(bin.available ? [] : [bin.problem ?? "darkline CLI binary is unavailable; install darkline or set options.binaryPath."]),
+        ...(incomplete ? [ocrSentence(bin.ocr) ?? "The pinned OCR models are incomplete."] : []),
       ]
       return statusAnswer({
         manifest: deps.manifest,
@@ -49,7 +68,7 @@ export function pdfInfoHandler(deps: HandlerDeps): MethodHandler {
         const ws = workspaceOf(deps)
         const req = input as unknown as InfoRequest
         const file = confinePath(ws, req.file, "read")
-        const result = await deps.provider.info(ws, { ...req, file: file.relative }, call.signal)
+        const result = await deps.provider.info(ws, { ...req, file: file.absolute }, call.signal)
         return untrusted(result)
       } catch (error) {
         mapError(error)
@@ -68,7 +87,7 @@ export function pdfTextHandler(deps: HandlerDeps): MethodHandler {
         const ws = workspaceOf(deps)
         const req = input as unknown as TextRequest
         const file = confinePath(ws, req.file, "read")
-        const result = await deps.provider.text(ws, { ...req, file: file.relative }, call.signal)
+        const result = await deps.provider.text(ws, { ...req, file: file.absolute }, call.signal)
         return untrusted(result)
       } catch (error) {
         mapError(error)
@@ -79,7 +98,7 @@ export function pdfTextHandler(deps: HandlerDeps): MethodHandler {
 
 export function pdfSearchHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Search one or more PDFs for literal text, regex, or structured patterns (email, phone, iban, card, date, url). Matches are untrusted data.",
+    description: "Search one or more PDFs for text, a regular expression, or a checked kind (email, phone, iban, card, date, url). Matches are untrusted data.",
     input: PDF_SEARCH_INPUT,
     output: UNTRUSTED_DATA_OUTPUT,
     async run(input, call: MethodCall) {
@@ -89,7 +108,7 @@ export function pdfSearchHandler(deps: HandlerDeps): MethodHandler {
         if (!Array.isArray(req.files) || req.files.length === 0) {
           throw new RegisterError(refusal("INPUT_INVALID", "At least one workspace PDF file is required.", "Pass a non-empty files array."))
         }
-        const files = req.files.map((item) => confinePath(ws, item, "read").relative)
+        const files = req.files.map((item) => confinePath(ws, item, "read").absolute)
         const result = await deps.provider.search(ws, { ...req, files }, call.signal)
         return untrusted(result)
       } catch (error) {
@@ -110,7 +129,7 @@ export function pdfDiffHandler(deps: HandlerDeps): MethodHandler {
         const req = input as unknown as DiffRequest
         const left = confinePath(ws, req.left, "read")
         const right = confinePath(ws, req.right, "read")
-        const result = await deps.provider.diff(ws, { ...req, left: left.relative, right: right.relative }, call.signal)
+        const result = await deps.provider.diff(ws, { ...req, left: left.absolute, right: right.absolute }, call.signal)
         return untrusted(result)
       } catch (error) {
         mapError(error)

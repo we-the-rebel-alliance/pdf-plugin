@@ -30,7 +30,8 @@
             "outputPath": "outputs/pdf"
           },
           "changes": [
-            "Render pages from \"fixtures/sample.pdf\" into workspace folder \"outputs/pdf\"."
+            "Render pages from \"fixtures/sample.pdf\" into workspace folder \"outputs/pdf\".",
+            "Write one image per page, following \"outputs/pdf/page-{page}.png\"."
           ],
           "cost": "Runs locally with no external network call or fee.",
           "trust": "untrusted"
@@ -43,8 +44,12 @@
             "outputPath": "outputs/pdf",
             "result": {
               "schema": "reader.render/1",
-              "files": [
-                "outputs/pdf/page-001.png"
+              "outputs": [
+                {
+                  "file": "<workspace>/fixtures/sample.pdf",
+                  "page": 1,
+                  "path": "outputs/pdf/page-{page}.png"
+                }
               ]
             }
           },
@@ -75,7 +80,7 @@
             "result": {
               "schema": "reader.write/1",
               "op": "compress",
-              "outPath": "outputs/compressed.pdf"
+              "outPath": "<workspace>/outputs/compressed.pdf"
             }
           },
           "trust": "untrusted"
@@ -87,11 +92,11 @@
       "preview": {
         "answer": {
           "output": {
-            "operation": "export:markdown",
+            "operation": "export:md",
             "outputPath": "outputs/sample.md"
           },
           "changes": [
-            "Export \"fixtures/sample.pdf\" as markdown to \"outputs/sample.md\"."
+            "Export \"fixtures/sample.pdf\" as md to \"outputs/sample.md\"."
           ],
           "cost": "Runs locally with no external network call or fee.",
           "trust": "untrusted"
@@ -100,12 +105,12 @@
       "commit": {
         "answer": {
           "output": {
-            "operation": "export:markdown",
+            "operation": "export:md",
             "outputPath": "outputs/sample.md",
             "result": {
               "schema": "reader.export/1",
-              "format": "markdown",
-              "outPath": "outputs/sample.md"
+              "to": "md",
+              "outPath": "<workspace>/outputs/sample.md"
             }
           },
           "trust": "untrusted"
@@ -121,7 +126,7 @@
             "outputPath": "outputs/stamped.pdf"
           },
           "changes": [
-            "Apply \"stamp\" on \"fixtures/sample.pdf\" and write \"outputs/stamped.pdf\"."
+            "Stamp \"DRAFT\" on the selected pages. Target \"fixtures/sample.pdf\", written to \"outputs/stamped.pdf\"."
           ],
           "cost": "Runs locally with no external network call or fee.",
           "trust": "untrusted"
@@ -135,7 +140,7 @@
             "result": {
               "schema": "reader.write/1",
               "op": "stamp",
-              "outPath": "outputs/stamped.pdf"
+              "outPath": "<workspace>/outputs/stamped.pdf"
             }
           },
           "trust": "untrusted"
@@ -165,7 +170,7 @@
             "result": {
               "schema": "reader.write/1",
               "op": "flatten",
-              "outPath": "outputs/flattened.pdf"
+              "outPath": "<workspace>/outputs/flattened.pdf"
             }
           },
           "trust": "untrusted"
@@ -181,7 +186,8 @@
             "outputPath": "outputs/redacted.pdf"
           },
           "changes": [
-            "Permanently redact (email) from \"fixtures/sample.pdf\" and write \"outputs/redacted.pdf\"."
+            "Permanently redact from \"fixtures/sample.pdf\", writing \"outputs/redacted.pdf\".",
+            "Remove every checked email pattern match."
           ],
           "cost": "Runs locally with no external network call or fee.",
           "trust": "untrusted"
@@ -194,7 +200,7 @@
             "outputPath": "outputs/redacted.pdf",
             "result": {
               "schema": "reader.write/1",
-              "outPath": "outputs/redacted.pdf",
+              "outPath": "<workspace>/outputs/redacted.pdf",
               "redactedCount": 2
             }
           },
@@ -204,7 +210,7 @@
     }
   ],
   "grants": {
-    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAyx+ukiV0E6nLMeiemMVmSJPAjEM/Weoy8ScTT3lW4U8=\n-----END PUBLIC KEY-----\n",
+    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA+HUJav/cAABmJHeavvVhke1uCrhdwm9Vm3f06+mgFMA=\n-----END PUBLIC KEY-----\n",
     "now": 1800000000,
     "cases": [
       {
@@ -219,13 +225,13 @@
           },
           "account": "default",
           "scope": {},
-          "manifest": "sha256:32efa0c3f675c7682ca57f6df3a75e3c6ae665909a138108d9cb8acfffd76c95",
+          "manifest": "sha256:4b4f1124edb5fb9cc3c0acc9a9e836450fa3c3274ed25e0155c4d2981677bbb5",
           "now": 1800000000
         },
         "input": {
           "planId": "plan_fixture_redact"
         },
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BkZi1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmZpeHR1cmUiLCJjYXBhYmlsaXR5IjoicGRmLnJlZGFjdCIsImFjY291bnQiOiJkZWZhdWx0Iiwic2NvcGUiOnt9LCJhY3QiOiJwZGYucmVkYWN0IiwiZGlnZXN0Ijoic2hhMjU2OjIzMDllODliNzEyYmUzMzhkNjhjYzdjN2IxYzE0NmY0OGU1MjUzZmJlZjI2YmNkOTI2MmI4ZjQzMjUwOTg0OTAiLCJtYW5pZmVzdCI6InNoYTI1NjozMmVmYTBjM2Y2NzVjNzY4MmNhNTdmNmRmM2E3NWUzYzZhZTY2NTkwOWExMzgxMDhkOWNiOGFjZmZmZDc2Yzk1IiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6ImdyYW50X2ZpeHR1cmVfdmFsaWQiLCJjZm0iOnRydWV9.iYVIDZ1-TCbgJJ8pCuaD_Imlge9WPtaUQXvUFIkKPX0gFZyxp4txMVvm52bUA0YGKe3yclR1B8broZbc4dZgAA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BkZi1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmZpeHR1cmUiLCJjYXBhYmlsaXR5IjoicGRmLnJlZGFjdCIsImFjY291bnQiOiJkZWZhdWx0Iiwic2NvcGUiOnt9LCJhY3QiOiJwZGYucmVkYWN0IiwiZGlnZXN0Ijoic2hhMjU2OjIzMDllODliNzEyYmUzMzhkNjhjYzdjN2IxYzE0NmY0OGU1MjUzZmJlZjI2YmNkOTI2MmI4ZjQzMjUwOTg0OTAiLCJtYW5pZmVzdCI6InNoYTI1Njo0YjRmMTEyNGVkYjVmYjljYzNjMGFjYzlhOWU4MzY0NTBmYTNjMzI3NGVkMjVlMDE1NWM0ZDI5ODE2NzdiYmI1IiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6ImdyYW50X2ZpeHR1cmVfdmFsaWQiLCJjZm0iOnRydWV9.KJIbbqsWoTk7WE-6ABuNyKYckza1z_jArqrbXeRXMWhjqA8yXNVBoNFXA54IYbuESoKbrfwdhXvoYPBN-wnHBg",
         "expect": {
           "ok": true
         }
@@ -242,13 +248,13 @@
           },
           "account": "default",
           "scope": {},
-          "manifest": "sha256:32efa0c3f675c7682ca57f6df3a75e3c6ae665909a138108d9cb8acfffd76c95",
+          "manifest": "sha256:4b4f1124edb5fb9cc3c0acc9a9e836450fa3c3274ed25e0155c4d2981677bbb5",
           "now": 1800000000
         },
         "input": {
           "planId": "plan_fixture_redact"
         },
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJwZGYucmVkYWN0IiwiYWNjb3VudCI6ImRlZmF1bHQiLCJzY29wZSI6e30sImFjdCI6InBkZi5yZWRhY3QiLCJkaWdlc3QiOiJzaGEyNTY6MjMwOWU4OWI3MTJiZTMzOGQ2OGNjN2M3YjFjMTQ2ZjQ4ZTUyNTNmYmVmMjZiY2Q5MjYyYjhmNDMyNTA5ODQ5MCIsIm1hbmlmZXN0Ijoic2hhMjU2OjMyZWZhMGMzZjY3NWM3NjgyY2E1N2Y2ZGYzYTc1ZTNjNmFlNjY1OTA5YTEzODEwOGQ5Y2I4YWNmZmZkNzZjOTUiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZ3JhbnRfd3JvbmdfYXVkIiwiY2ZtIjp0cnVlfQ.74XU_5kOyosT50bv1a_BrVyNixtyKPQ8dzVyfk71ADSLOEMLW-Ms4s4Z2O-yVCw5Ok7PaOxidiFZkBKVA_vXBQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJwZGYucmVkYWN0IiwiYWNjb3VudCI6ImRlZmF1bHQiLCJzY29wZSI6e30sImFjdCI6InBkZi5yZWRhY3QiLCJkaWdlc3QiOiJzaGEyNTY6MjMwOWU4OWI3MTJiZTMzOGQ2OGNjN2M3YjFjMTQ2ZjQ4ZTUyNTNmYmVmMjZiY2Q5MjYyYjhmNDMyNTA5ODQ5MCIsIm1hbmlmZXN0Ijoic2hhMjU2OjRiNGYxMTI0ZWRiNWZiOWNjM2MwYWNjOWE5ZTgzNjQ1MGZhM2MzMjc0ZWQyNWUwMTU1YzRkMjk4MTY3N2JiYjUiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZ3JhbnRfd3JvbmdfYXVkIiwiY2ZtIjp0cnVlfQ.0u65fQVnkt_1DcprcBWv8GCEj_0Uysqb_KMrkpdJ-Vwaj26EV1NFC--3ZcrBHz7pFJUfE2d-iUk_aba0jJTlBg",
         "expect": {
           "ok": false,
           "code": "GRANT_AUDIENCE_MISMATCH"
@@ -266,13 +272,13 @@
           },
           "account": "default",
           "scope": {},
-          "manifest": "sha256:32efa0c3f675c7682ca57f6df3a75e3c6ae665909a138108d9cb8acfffd76c95",
+          "manifest": "sha256:4b4f1124edb5fb9cc3c0acc9a9e836450fa3c3274ed25e0155c4d2981677bbb5",
           "now": 1800000000
         },
         "input": {
           "planId": "plan_fixture_other"
         },
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BkZi1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmZpeHR1cmUiLCJjYXBhYmlsaXR5IjoicGRmLnJlZGFjdCIsImFjY291bnQiOiJkZWZhdWx0Iiwic2NvcGUiOnt9LCJhY3QiOiJwZGYucmVkYWN0IiwiZGlnZXN0Ijoic2hhMjU2OjIzMDllODliNzEyYmUzMzhkNjhjYzdjN2IxYzE0NmY0OGU1MjUzZmJlZjI2YmNkOTI2MmI4ZjQzMjUwOTg0OTAiLCJtYW5pZmVzdCI6InNoYTI1NjozMmVmYTBjM2Y2NzVjNzY4MmNhNTdmNmRmM2E3NWUzYzZhZTY2NTkwOWExMzgxMDhkOWNiOGFjZmZmZDc2Yzk1IiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6ImdyYW50X3dyb25nX2lucHV0IiwiY2ZtIjp0cnVlfQ.2xU7dEHem_YwPF24JqAv3qz3QrPcVEDju9IVmAmNd_XYLAbmMPE3QClJsgKp9ujJq-YoyYBLcKcgZJP5qEDXCw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BkZi1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmZpeHR1cmUiLCJjYXBhYmlsaXR5IjoicGRmLnJlZGFjdCIsImFjY291bnQiOiJkZWZhdWx0Iiwic2NvcGUiOnt9LCJhY3QiOiJwZGYucmVkYWN0IiwiZGlnZXN0Ijoic2hhMjU2OjIzMDllODliNzEyYmUzMzhkNjhjYzdjN2IxYzE0NmY0OGU1MjUzZmJlZjI2YmNkOTI2MmI4ZjQzMjUwOTg0OTAiLCJtYW5pZmVzdCI6InNoYTI1Njo0YjRmMTEyNGVkYjVmYjljYzNjMGFjYzlhOWU4MzY0NTBmYTNjMzI3NGVkMjVlMDE1NWM0ZDI5ODE2NzdiYmI1IiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6ImdyYW50X3dyb25nX2lucHV0IiwiY2ZtIjp0cnVlfQ.aQNBFso2adxSz_nd0IdeSk_ngH8p-qnGH1B3IpyjY0ahwIeKXVUiOtBj-sAxJsvHhxoW9T7aTdASPe_gQBPLBg",
         "expect": {
           "ok": false,
           "code": "GRANT_DIGEST_MISMATCH"
@@ -290,13 +296,13 @@
           },
           "account": "default",
           "scope": {},
-          "manifest": "sha256:32efa0c3f675c7682ca57f6df3a75e3c6ae665909a138108d9cb8acfffd76c95",
+          "manifest": "sha256:4b4f1124edb5fb9cc3c0acc9a9e836450fa3c3274ed25e0155c4d2981677bbb5",
           "now": 1800000000
         },
         "input": {
           "planId": "plan_fixture_redact"
         },
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BkZi1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmZpeHR1cmUiLCJjYXBhYmlsaXR5IjoicGRmLnJlZGFjdCIsImFjY291bnQiOiJkZWZhdWx0Iiwic2NvcGUiOnt9LCJhY3QiOiJwZGYucmVkYWN0IiwiZGlnZXN0Ijoic2hhMjU2OjIzMDllODliNzEyYmUzMzhkNjhjYzdjN2IxYzE0NmY0OGU1MjUzZmJlZjI2YmNkOTI2MmI4ZjQzMjUwOTg0OTAiLCJtYW5pZmVzdCI6InNoYTI1NjozMmVmYTBjM2Y2NzVjNzY4MmNhNTdmNmRmM2E3NWUzYzZhZTY2NTkwOWExMzgxMDhkOWNiOGFjZmZmZDc2Yzk1IiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6ImdyYW50X2V4cGlyZWQiLCJjZm0iOnRydWV9.YiKBBZHRNDrPmFOJzl5VpErPe3cijsAMw_IC2D229WRsQWN9Moy9w2yXWER4RRauP6WuhUg5Ip0Px76RwtDNBQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BkZi1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmZpeHR1cmUiLCJjYXBhYmlsaXR5IjoicGRmLnJlZGFjdCIsImFjY291bnQiOiJkZWZhdWx0Iiwic2NvcGUiOnt9LCJhY3QiOiJwZGYucmVkYWN0IiwiZGlnZXN0Ijoic2hhMjU2OjIzMDllODliNzEyYmUzMzhkNjhjYzdjN2IxYzE0NmY0OGU1MjUzZmJlZjI2YmNkOTI2MmI4ZjQzMjUwOTg0OTAiLCJtYW5pZmVzdCI6InNoYTI1Njo0YjRmMTEyNGVkYjVmYjljYzNjMGFjYzlhOWU4MzY0NTBmYTNjMzI3NGVkMjVlMDE1NWM0ZDI5ODE2NzdiYmI1IiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6ImdyYW50X2V4cGlyZWQiLCJjZm0iOnRydWV9.YcKw6-VmybbXUCAAQ-BlTtcQ_lts-QXbfmYPZyd1ARuK1jDoDReNjqTI51hsQM3oCJXg8ez9x14STr1pCE-KBQ",
         "expect": {
           "ok": false,
           "code": "GRANT_EXPIRED"
@@ -314,13 +320,13 @@
           },
           "account": "default",
           "scope": {},
-          "manifest": "sha256:32efa0c3f675c7682ca57f6df3a75e3c6ae665909a138108d9cb8acfffd76c95",
+          "manifest": "sha256:4b4f1124edb5fb9cc3c0acc9a9e836450fa3c3274ed25e0155c4d2981677bbb5",
           "now": 1800000000
         },
         "input": {
           "planId": "plan_fixture_redact"
         },
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BkZi1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmZpeHR1cmUiLCJjYXBhYmlsaXR5IjoicGRmLnJlZGFjdCIsImFjY291bnQiOiJkZWZhdWx0Iiwic2NvcGUiOnt9LCJhY3QiOiJwZGYucmVkYWN0IiwiZGlnZXN0Ijoic2hhMjU2OjIzMDllODliNzEyYmUzMzhkNjhjYzdjN2IxYzE0NmY0OGU1MjUzZmJlZjI2YmNkOTI2MmI4ZjQzMjUwOTg0OTAiLCJtYW5pZmVzdCI6InNoYTI1NjozMmVmYTBjM2Y2NzVjNzY4MmNhNTdmNmRmM2E3NWUzYzZhZTY2NTkwOWExMzgxMDhkOWNiOGFjZmZmZDc2Yzk1IiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6ImdyYW50X3JlcGxheWVkIiwiY2ZtIjp0cnVlfQ.TvtOeSj-rs9zpvDiux9IcTsIvTT32xJIEBfV0SOEtptg3Sw8t7CciYmd1P6VJ2YMpk9krjpBOVbSQgyFx-DxCg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BkZi1wbHVnaW4iLCJjb25zdW1lciI6ImNvbnN1bWVyOmZpeHR1cmUiLCJjYXBhYmlsaXR5IjoicGRmLnJlZGFjdCIsImFjY291bnQiOiJkZWZhdWx0Iiwic2NvcGUiOnt9LCJhY3QiOiJwZGYucmVkYWN0IiwiZGlnZXN0Ijoic2hhMjU2OjIzMDllODliNzEyYmUzMzhkNjhjYzdjN2IxYzE0NmY0OGU1MjUzZmJlZjI2YmNkOTI2MmI4ZjQzMjUwOTg0OTAiLCJtYW5pZmVzdCI6InNoYTI1Njo0YjRmMTEyNGVkYjVmYjljYzNjMGFjYzlhOWU4MzY0NTBmYTNjMzI3NGVkMjVlMDE1NWM0ZDI5ODE2NzdiYmI1IiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6ImdyYW50X3JlcGxheWVkIiwiY2ZtIjp0cnVlfQ.9gitfiWLJzeiNMYZRy8Ano8fTjmFUAwxERzySNf6FPBaWxXX7w4TimMqCmWPCWAZetPJJS_NSJbepOhEhtihDg",
         "store": {
           "used": [
             "grant_replayed"
@@ -337,18 +343,21 @@
     "inputs": {
       "plan_render": {
         "file": "fixtures/sample.pdf",
-        "pages": "1"
+        "pages": "1",
+        "output": "outputs/pdf/page-{page}.png"
       },
       "plan_transform": {
         "op": "compress",
         "files": [
           "fixtures/sample.pdf"
         ],
-        "outPath": "outputs/compressed.pdf"
+        "outPath": "outputs/compressed.pdf",
+        "images": true,
+        "quality": 70
       },
       "plan_export": {
         "file": "fixtures/sample.pdf",
-        "format": "markdown",
+        "to": "md",
         "outPath": "outputs/sample.md"
       },
       "plan_annotate": {
@@ -365,7 +374,9 @@
       "plan_redact": {
         "file": "fixtures/sample.pdf",
         "outPath": "outputs/redacted.pdf",
-        "pattern": "email"
+        "pattern": [
+          "email"
+        ]
       }
     }
   }

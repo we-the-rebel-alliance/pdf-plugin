@@ -3,6 +3,14 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { checkManifest, manifestHash } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { methodEntries } from "@we-the-rebel-alliance/plugin-contract/register"
+import {
+  ANNOTATE_INPUT,
+  EXPORT_INPUT,
+  FORM_INPUT,
+  REDACT_INPUT,
+  RENDER_INPUT,
+  TRANSFORM_INPUT,
+} from "../../src/handlers/schemas.ts"
 import { manifest, packageName, version } from "../../src/manifest.ts"
 import { createTempWorkspace, runtimeFor } from "../support/handlers.ts"
 
@@ -57,4 +65,18 @@ test("every action is a declared preview and commit, every input property has a 
   const redact = manifest.actions.find((a) => a.id === "pdf.redact")
   assert.equal(redact?.reversible, false)
   assert.equal(redact?.effect, "irreversible")
+})
+
+test("every action's declared input is the handler's own schema, so a flag change cannot leave one behind", () => {
+  const expected: Readonly<Record<string, unknown>> = {
+    "pdf.render": RENDER_INPUT,
+    "pdf.transform": TRANSFORM_INPUT,
+    "pdf.export": EXPORT_INPUT,
+    "pdf.annotate": ANNOTATE_INPUT,
+    "pdf.form": FORM_INPUT,
+    "pdf.redact": REDACT_INPUT,
+  }
+  for (const action of manifest.actions) {
+    assert.deepEqual(action.input, expected[action.id], `${action.id}'s manifest input is not its handler schema`)
+  }
 })

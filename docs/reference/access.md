@@ -8,17 +8,34 @@
 | `ask-changes` | yes | asks the person first |
 | `read-only` | yes | no |
 
-Pdf has one write, `send_message`, and it declares `effect: "ask"`. That narrows every level: under `all` and under
-`ask-changes` the person confirms the plan before the commit runs, and under `read-only` the commit is refused with
-`PERMISSION_DENIED`. Every read runs at all three levels.
+Pdf declares five reads (`status`, `info`, `text`, `search`, `diff`) and six preview-then-commit actions in five
+write methods: `render`, `transform`, `export`, `annotate` and `form`. Each of those five is class `write`, and each
+follows `access`: under `all` it runs, under `ask-changes` the person confirms it first, and under `read-only` it is
+refused with `PERMISSION_DENIED`. Every read runs at all three levels.
 
-## How the write asks
+`redact` is different. It permanently destroys content, so its method is class `delete`, its action declares
+`effect: "irreversible"`, and its method declares `effect: "ask"`. That narrows every level: under `all` and under
+`ask-changes` the person confirms the plan before the commit runs, and under `read-only` the commit is refused.
 
-A write is a planning read and a commit. `plan_send` previews `output`, `reaches`, `changes`, `cost` and `trust`.
-`send_message` receives that stored plan as `call.plan` and writes only what the preview showed. Under `ask-changes` the
-person confirms the plan; under `read-only` the call is refused.
+| Method | Class | Under `all` | Under `ask-changes` | Under `read-only` |
+|---|---|---|---|---|
+| `status`, `info`, `text`, `search`, `diff` | read | runs | runs | runs |
+| `render`, `transform`, `export`, `annotate`, `form` | write | runs | asks | refused |
+| `redact` | delete, `effect: "ask"` | asks | asks | refused |
+
+## How a write asks
+
+A write is a planning read and a commit. `plan_render` previews `output`, `changes`, `cost` and `trust`, and the same
+holds for `plan_transform`, `plan_export`, `plan_annotate`, `plan_form` and `plan_redact`. The commit method receives
+that stored plan as `call.plan` and writes only what the preview showed, so a preview that already names an existing
+destination says `Overwrites existing file "…".`, and a redaction preview lists every text, pattern kind, regular
+expression and area it will remove.
+
+Under `ask-changes` the person confirms the plan; under `read-only` the call is refused. `redact` asks the person even
+under `all`, because an irreversible change is never made without a confirmation.
 
 ## Permissions
 
-The plugin declares no OpenCode scope of its own. The vendor's MCP OAuth scopes are the provider's, and `probe` reports
-the scopes the sign-in holds, so a person can tell a read-only sign-in from a wider one.
+The plugin declares no OpenCode scope of its own and no accounts: every method declares `accounts: "none"`, and
+`status` always answers `accounts: []`. The generated rules cover every method for the plugin's own actions
+(`pdf.status`, `pdf.info` and so on), and `redact` is the only method whose generated rule is `ask` at `all`.

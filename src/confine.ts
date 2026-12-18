@@ -1,6 +1,14 @@
 /**
  * Workspace path confinement: resolves relative and absolute paths strictly inside the workspace (or project
  * directory when present), rejecting `..` escapes, `~`, URLs, NUL bytes, `-` stdin, `.git/`, and symlink escapes.
+ *
+ * A path is confined exactly once by a handler, and the confined absolute path is what the provider passes to the
+ * CLI, so a relative `..` path can never be handed on twice. The provider confines what it is given once more as
+ * defence in depth; an absolute path already inside the workspace resolves to itself, so that second check is
+ * idempotent and never reinterprets a path against a different base.
+ *
+ * Writes are fail-closed: a dangling symbolic link anywhere on the path is refused, because the operating system
+ * would otherwise create the file at the link's target, which may sit outside the workspace.
  */
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
@@ -12,8 +20,12 @@ export interface Workspace {
 }
 
 export interface ConfinedPath {
+  /** The canonical absolute path inside the workspace. */
   readonly absolute: string
+  /** The path as reported to a person: relative to the workspace, or to the matched root when it sits beside it. */
   readonly relative: string
+  /** The workspace root the path was matched against. */
+  readonly root: string
 }
 
 function inside(parent: string, child: string): boolean {
@@ -58,10 +70,39 @@ function checkRawPath(raw: string): string {
   return trimmed
 }
 
+/**
+ * Refuse a dangling symbolic link on the path.
+ *
+ * `realpathSync` resolves every link that exists, so a link whose target is missing is the one case that survives
+ * resolution as the link itself. Opening such a path for writing creates the target, which may be anywhere, so it is
+ * refused whatever the mode.
+ */
+function assertNoDanglingLink(candidate: string): void {
+  let cursor = resolve(candidate)
+  while (true) {
+    let isLink = false
+    try {
+      isLink = lstatSync(cursor).isSymbolicLink()
+    } catch {
+      isLink = false
+    }
+    if (isLink && !existsSync(cursor)) {
+      throw inputInvalid(
+        `"${cursor}" is a symbolic link whose target does not exist`,
+        "Replace the link with a real file, or point it at a file inside the workspace.",
+      )
+    }
+    const parent = dirname(cursor)
+    if (parent === cursor) return
+    cursor = parent
+  }
+}
+
 function resolveRoots(workspace: Workspace): readonly string[] {
-  return [workspace.directory, workspace.projectDirectory]
+  const roots = [workspace.directory, workspace.projectDirectory]
     .filter((root): root is string => typeof root === "string" && root.trim() !== "")
     .map((root) => realish(root))
+  return [...new Set(roots)]
 }
 
 function toPosixRelative(root: string, target: string): string {
@@ -76,6 +117,7 @@ export function confinePath(workspace: Workspace, rawPath: string, mode: "read" 
     throw inputInvalid("No workspace root is configured", "Open a workspace folder before calling PDF tools.")
   }
   const candidate = resolve(workspace.directory, trimmed)
+  assertNoDanglingLink(candidate)
   const real = realish(candidate)
   const matchedRoot = roots.find((root) => inside(root, real))
   if (matchedRoot === undefined) {
@@ -94,10 +136,12 @@ export function confinePath(workspace: Workspace, rawPath: string, mode: "read" 
       throw inputInvalid(`"${trimmed}" is not a regular file`, "Pass a regular PDF or image file inside the workspace.")
     }
   }
-  const primaryRoot = roots[0] ?? real
+  const primaryRoot = roots[0] ?? matchedRoot
+  const reportRoot = inside(primaryRoot, real) ? primaryRoot : matchedRoot
   return {
     absolute: real,
-    relative: toPosixRelative(primaryRoot, real),
+    relative: toPosixRelative(reportRoot, real),
+    root: matchedRoot,
   }
 }
 

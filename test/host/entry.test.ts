@@ -118,7 +118,7 @@ test("setup registers grant wiring and drives pdf.redact end-to-end against fake
         grant,
         consumer: CONSUMER,
         phase: "preview",
-        input: { file: "sample.pdf", outPath: "outputs/redacted.pdf", pattern: "email" },
+        input: { file: "sample.pdf", outPath: "outputs/redacted.pdf", pattern: ["email"] },
       })
       assert.equal(preview.ok, true, preview.ok ? "" : preview.failure.message)
       if (!preview.ok || preview.phase !== "preview") return

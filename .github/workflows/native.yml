@@ -130,7 +130,7 @@ jobs:
     runs-on: boxd-public
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@37930b1c2abaa49e165c7d58a2c4902b950706f6 # v7.0.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: ${{ runner.temp }}/artifacts
       - name: Combine assets and write SHA256SUMS

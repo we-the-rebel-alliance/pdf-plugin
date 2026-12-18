@@ -83,12 +83,12 @@
         "binaryPath": {
           "type": "string",
           "minLength": 1,
-          "description": "Path to the darkline CLI binary (defaults to PDF_DARKLINE_BIN, DARKLINE_BIN, /opt/metal/bin/darkline, or PATH)."
+          "description": "Path to the darkline CLI binary (defaults to PDF_DARKLINE_BIN, DARKLINE_BIN, the user's ~/.local/bin, the system locations or PATH)."
         },
         "ocrModelsDir": {
           "type": "string",
           "minLength": 1,
-          "description": "Directory holding pinned PP-OCR ONNX models (defaults to READER_OCR_MODELS, /opt/metal/share/darkline/ocr-models, or ~/.cache/reader-ocr/models)."
+          "description": "Directory holding the pinned PP-OCR ONNX models (defaults to READER_OCR_MODELS, a folder beside the binary, the system location, or the XDG cache)."
         },
         "maxOutputBytes": {
           "type": "integer",
@@ -268,7 +268,7 @@
       {
         "id": "pdf.render",
         "title": "Render PDF pages",
-        "description": "Render selected PDF pages or a contact sheet to workspace PNG/JPEG images.",
+        "description": "Render selected PDF pages, or a contact sheet, to workspace PNG/JPEG images.",
         "reversible": true,
         "effect": "local",
         "preview": "plan_render",
@@ -282,17 +282,23 @@
               "title": "PDF file",
               "description": "Workspace path to the PDF file."
             },
-            "outDir": {
+            "output": {
               "type": "string",
               "minLength": 1,
-              "title": "Output folder",
-              "description": "Workspace folder where rendered images are written (default outputs/pdf)."
+              "title": "Output template",
+              "description": "Workspace path for the images, with {page} and {stem} as placeholders, such as \"outputs/pdf/page-{page}.png\"."
+            },
+            "sheet": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Contact sheet",
+              "description": "Optional workspace path for one contact sheet image of the pages."
             },
             "pages": {
               "type": "string",
               "minLength": 1,
               "title": "Pages",
-              "description": "Optional 1-based page range such as \"1-3\"."
+              "description": "Optional 1-based pages such as \"1-3\"."
             },
             "format": {
               "type": "string",
@@ -308,23 +314,46 @@
               "minimum": 36,
               "maximum": 600,
               "title": "DPI",
-              "description": "Render resolution in DPI."
+              "description": "Render resolution in dots per inch."
             },
             "scale": {
               "type": "number",
               "minimum": 0.1,
               "maximum": 8,
               "title": "Scale",
-              "description": "Scale factor relative to 72 DPI."
+              "description": "Pixels per point (1 is 72 DPI)."
             },
-            "contactSheet": {
-              "type": "boolean",
-              "title": "Contact sheet",
-              "description": "Render a thumbnail contact sheet instead of one image per page."
+            "thumbnail": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 4096,
+              "title": "Thumbnail size",
+              "description": "Fit each page in a square of this many pixels."
+            },
+            "quality": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "title": "JPEG quality",
+              "description": "JPEG quality from 1 to 100."
+            },
+            "background": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Paper colour",
+              "description": "Page colour: \"white\", \"transparent\" or #rrggbb."
+            },
+            "columns": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64,
+              "title": "Sheet columns",
+              "description": "Columns of the contact sheet."
             }
           },
           "required": [
-            "file"
+            "file",
+            "output"
           ],
           "additionalProperties": false
         },
@@ -396,62 +425,125 @@
               "type": "string",
               "minLength": 1,
               "title": "Output path",
-              "description": "Workspace destination path (or folder for split)."
+              "description": "The result path, a template with {n} for split, or nothing for repair with checkOnly."
             },
             "pages": {
               "type": "string",
               "minLength": 1,
               "title": "Pages",
-              "description": "1-based page range or selection."
+              "description": "1-based pages to act on."
             },
             "degrees": {
               "type": "integer",
-              "enum": [
-                90,
-                180,
-                270
-              ],
               "title": "Rotation degrees",
-              "description": "Clockwise rotation angle for rotate."
+              "description": "Degrees, a multiple of 90; negative turns counter-clockwise."
+            },
+            "absolute": {
+              "type": "boolean",
+              "title": "Set rotation",
+              "description": "Set the rotation to degrees instead of adding to it."
             },
             "box": {
               "type": "string",
               "minLength": 1,
-              "title": "Crop box",
-              "description": "Crop box or margins specification."
+              "title": "Box",
+              "description": "The visible area in page points, x,y,w,h."
             },
-            "paper": {
+            "size": {
               "type": "string",
               "minLength": 1,
-              "title": "Paper size",
-              "description": "Target paper size for resize, such as \"a4\" or \"letter\"."
+              "title": "Page size",
+              "description": "The new paper for resize: \"a4\", \"letter\" or \"210x297mm\"."
             },
-            "splitEvery": {
-              "type": "integer",
-              "minimum": 1,
-              "title": "Pages per split",
-              "description": "Split every N pages."
+            "center": {
+              "type": "boolean",
+              "title": "Centre content",
+              "description": "Keep the content at its size, centred, instead of scaling it to fit."
             },
             "quality": {
-              "type": "string",
-              "enum": [
-                "low",
-                "medium",
-                "high"
-              ],
-              "title": "Compression quality",
-              "description": "Image recompression quality for compress."
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "title": "Image quality",
+              "description": "JPEG quality for compress, 1 to 100; needs images."
+            },
+            "images": {
+              "type": "boolean",
+              "title": "Recompress images",
+              "description": "Also re-encode images when compressing, keeping each only when smaller."
+            },
+            "maxDpi": {
+              "type": "number",
+              "minimum": 36,
+              "maximum": 600,
+              "title": "Highest resolution",
+              "description": "With images, the highest resolution images keep, as drawn."
             },
             "checkOnly": {
               "type": "boolean",
               "title": "Check only",
-              "description": "For repair, inspect damage without writing."
+              "description": "For repair, report the damage without writing anything."
+            },
+            "every": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Pages per part",
+              "description": "Split a new file every N pages."
+            },
+            "ranges": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Ranges",
+              "description": "One part per range, separated by semicolons, such as 1-3;4,6;7-."
+            },
+            "at": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Split at pages",
+              "description": "Start a new part at each of these pages, such as 5,10."
+            },
+            "deletePages": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Delete pages",
+              "description": "Pages to leave out when reordering."
+            },
+            "reverse": {
+              "type": "boolean",
+              "title": "Reverse",
+              "description": "Reverse the page order."
+            },
+            "pageSize": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Image page size",
+              "description": "For images_to_pdf: \"fit\", \"a4\", \"letter\" or WxH in points."
+            },
+            "margin": {
+              "type": "number",
+              "minimum": 0,
+              "title": "Margin",
+              "description": "Margin on fixed page sizes, in points."
+            },
+            "landscape": {
+              "type": "boolean",
+              "title": "Landscape",
+              "description": "Swap the width and height of a fixed page size."
+            },
+            "outline": {
+              "type": "string",
+              "enum": [
+                "keep",
+                "files",
+                "none"
+              ],
+              "title": "Outline",
+              "description": "What happens to the outline in the result."
             }
           },
           "required": [
             "op",
-            "files",
-            "outPath"
+            "files"
           ],
           "additionalProperties": false
         },
@@ -498,16 +590,16 @@
               "title": "PDF file",
               "description": "Workspace path to the source PDF."
             },
-            "format": {
+            "to": {
               "type": "string",
               "enum": [
-                "markdown",
-                "text",
+                "md",
+                "txt",
                 "docx",
                 "xlsx"
               ],
               "title": "Export format",
-              "description": "Target format to export."
+              "description": "Markdown, plain text, Word or Excel."
             },
             "outPath": {
               "type": "string",
@@ -519,17 +611,32 @@
               "type": "string",
               "minLength": 1,
               "title": "Pages",
-              "description": "Optional 1-based page range."
+              "description": "Optional 1-based pages to export."
             },
             "images": {
+              "type": "string",
+              "enum": [
+                "none",
+                "dir"
+              ],
+              "title": "Figures",
+              "description": "Save figures in a folder beside the output (\"dir\"), or leave them out (\"none\")."
+            },
+            "imagesDir": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Images folder",
+              "description": "The folder for figures, instead of NAME_images beside the output."
+            },
+            "pageMarkers": {
               "type": "boolean",
-              "title": "Extract images",
-              "description": "Save embedded figures beside Markdown output."
+              "title": "Page markers",
+              "description": "Write a page marker before each page of Markdown."
             }
           },
           "required": [
             "file",
-            "format",
+            "to",
             "outPath"
           ],
           "additionalProperties": false
@@ -581,7 +688,7 @@
                 "metadata"
               ],
               "title": "Operation",
-              "description": "Annotation or metadata operation."
+              "description": "Which annotation, numbering, link or metadata change to make."
             },
             "file": {
               "type": "string",
@@ -599,68 +706,149 @@
               "type": "integer",
               "minimum": 1,
               "title": "Page",
-              "description": "1-based page number."
+              "description": "The 1-based page for an annotation or link."
             },
-            "kind": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "highlight",
+                "underline",
+                "strike",
+                "squiggly",
+                "note",
+                "ink",
+                "square",
+                "circle",
+                "line",
+                "arrow",
+                "polygon",
+                "polyline",
+                "caret",
+                "freetext"
+              ],
+              "title": "Annotation type",
+              "description": "The kind of markup to add."
+            },
+            "box": {
               "type": "string",
               "minLength": 1,
-              "title": "Annotation kind",
-              "description": "Markup kind such as highlight, underline, strike, note, or rectangle."
+              "title": "Box",
+              "description": "The area in page points, x,y,w,h, such as 72,96,200,20."
             },
             "text": {
               "type": "string",
               "minLength": 1,
               "title": "Text",
-              "description": "Annotation note, stamp text, or link label."
-            },
-            "rect": {
-              "type": "array",
-              "items": {
-                "type": "number"
-              },
-              "minItems": 4,
-              "maxItems": 4,
-              "title": "Rectangle",
-              "description": "Bounding box [x0, y0, x1, y1] in PDF points."
+              "description": "The stamp words, or an annotation's note."
             },
             "color": {
               "type": "string",
               "minLength": 1,
               "title": "Colour",
-              "description": "Colour name or #rrggbb hex string."
+              "description": "A colour name or #rrggbb."
             },
-            "url": {
+            "fill": {
               "type": "string",
               "minLength": 1,
-              "title": "Link URL",
-              "description": "Target URI for link operations."
+              "title": "Fill",
+              "description": "The interior of a shape: a colour name or #rrggbb."
+            },
+            "opacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "title": "Opacity",
+              "description": "From 0 (invisible) to 1 (opaque)."
+            },
+            "size": {
+              "type": "number",
+              "minimum": 1,
+              "title": "Type size",
+              "description": "Font size in points."
+            },
+            "rotate": {
+              "type": "number",
+              "title": "Rotation",
+              "description": "Degrees counter-clockwise."
+            },
+            "diagonal": {
+              "type": "boolean",
+              "title": "Diagonal watermark",
+              "description": "A large, light, 45 degree watermark across the page centre."
+            },
+            "under": {
+              "type": "boolean",
+              "title": "Beneath content",
+              "description": "Draw beneath the page content."
             },
             "position": {
               "type": "string",
               "minLength": 1,
               "title": "Position",
-              "description": "Stamp or numbering placement."
+              "description": "top-left, top, top-right, left, center, right, bottom-left, bottom or bottom-right."
             },
-            "title": {
+            "uri": {
               "type": "string",
-              "title": "Title",
-              "description": "Document title for metadata."
+              "minLength": 1,
+              "title": "Link URI",
+              "description": "The address a link opens."
             },
-            "author": {
+            "gotoPage": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Link page",
+              "description": "A page of this document a link goes to."
+            },
+            "dest": {
               "type": "string",
-              "title": "Author",
-              "description": "Document author for metadata."
+              "minLength": 1,
+              "title": "Destination",
+              "description": "A named destination a link goes to."
             },
             "start": {
               "type": "integer",
               "minimum": 1,
               "title": "Start number",
-              "description": "Starting number for page or Bates numbering."
+              "description": "The first page number."
             },
-            "prefix": {
+            "bates": {
               "type": "string",
-              "title": "Prefix",
-              "description": "Optional prefix for Bates numbering."
+              "minLength": 1,
+              "title": "Bates prefix",
+              "description": "Bates numbering: this prefix and a zero-padded number."
+            },
+            "digits": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12,
+              "title": "Bates digits",
+              "description": "Digits of a Bates number."
+            },
+            "numberFormat": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Number label",
+              "description": "The label: {n} the number, {pages} the page count, {page} the physical page."
+            },
+            "title": {
+              "type": "string",
+              "title": "Title",
+              "description": "The document title."
+            },
+            "author": {
+              "type": "string",
+              "title": "Author",
+              "description": "The document author."
+            },
+            "subject": {
+              "type": "string",
+              "title": "Subject",
+              "description": "The document subject."
+            },
+            "keywords": {
+              "type": "string",
+              "title": "Keywords",
+              "description": "The document keywords."
             }
           },
           "required": [
@@ -714,7 +902,7 @@
                 "flatten"
               ],
               "title": "Form operation",
-              "description": "Fill field values or flatten form widgets."
+              "description": "Fill field values, or bake their appearances into the page."
             },
             "file": {
               "type": "string",
@@ -731,7 +919,7 @@
             "fields": {
               "type": "object",
               "title": "Field values",
-              "description": "Map of form field names to string or boolean values when filling.",
+              "description": "Form field names mapped to string or boolean values. The document's own scripts never run.",
               "additionalProperties": {
                 "type": [
                   "string",
@@ -743,7 +931,7 @@
               "type": "string",
               "minLength": 1,
               "title": "Pages",
-              "description": "Optional 1-based page range."
+              "description": "Pages whose fields are flattened."
             }
           },
           "required": [
@@ -782,7 +970,7 @@
       {
         "id": "pdf.redact",
         "title": "Redact PDF content",
-        "description": "Permanently remove matched text, structured patterns, or bounding boxes from a workspace PDF.",
+        "description": "Permanently remove named text, checked pattern kinds, regular expression matches and areas from a workspace PDF.",
         "reversible": false,
         "effect": "irreversible",
         "preview": "plan_redact",
@@ -802,45 +990,58 @@
               "title": "Output path",
               "description": "Workspace destination PDF path."
             },
-            "match": {
-              "type": "string",
-              "minLength": 1,
-              "title": "Match text",
-              "description": "Literal text or regular expression to redact permanently."
+            "text": {
+              "type": "array",
+              "title": "Text",
+              "description": "Every occurrence of this text is removed, case-insensitive and whitespace-flexible.",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 50
             },
             "pattern": {
-              "type": "string",
-              "enum": [
-                "email",
-                "phone",
-                "iban",
-                "card",
-                "date",
-                "url"
-              ],
-              "title": "Pattern kind",
-              "description": "Structured data pattern to redact permanently."
+              "type": "array",
+              "title": "Pattern kinds",
+              "description": "Checked kinds of text to remove, such as email or card.",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "email",
+                  "phone",
+                  "iban",
+                  "card",
+                  "date",
+                  "url"
+                ]
+              },
+              "maxItems": 6
             },
             "regex": {
-              "type": "boolean",
-              "title": "Regular expression",
-              "description": "Treat match as a regular expression."
-            },
-            "rect": {
               "type": "array",
+              "title": "Regular expressions",
+              "description": "Every match of each regular expression is removed, such as \\d{3}-\\d{2}-\\d{4}.",
               "items": {
-                "type": "number"
+                "type": "string",
+                "minLength": 1
               },
-              "minItems": 4,
-              "maxItems": 4,
-              "title": "Rectangle",
-              "description": "Bounding box [x0, y0, x1, y1] in PDF points to redact."
+              "maxItems": 20
+            },
+            "area": {
+              "type": "array",
+              "title": "Areas",
+              "description": "Boxes to clear, written PAGE:x,y,w,h in points from the top left, such as \"1:72,96,200,20\".",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 50
             },
             "pages": {
               "type": "string",
               "minLength": 1,
               "title": "Pages",
-              "description": "Optional 1-based page range."
+              "description": "Pages to search for text, patterns and regular expressions."
             }
           },
           "required": [
