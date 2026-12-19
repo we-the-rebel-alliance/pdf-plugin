@@ -6,7 +6,7 @@
     "emitted": [],
     "status": {
       "name": "pdf",
-      "version": "0.0.1",
+      "version": "0.0.2",
       "host": {
         "version": "2.5.1",
         "range": ">=2.4.5 <2.6.0",

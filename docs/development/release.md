@@ -9,5 +9,5 @@ On a green `master` commit, run:
 npx plugin-kit release <version>
 ```
 
-`release.yml` packs the tarball, generates `conformance.json` via `plugin-kit check --json`, writes bare-filename
+`release.yml` packs the tarball, generates `conformance.json` via `plugin-kit conformance --json`, writes bare-filename
 `SHA256SUMS`, and publishes the GitHub Release.

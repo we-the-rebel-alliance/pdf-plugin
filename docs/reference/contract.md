@@ -6,7 +6,7 @@ What this repository is for, what it is not for, what it publishes, what it cons
 - **Not for:** network scanner discovery (`scan`), outbound HTTP form submission, or external cloud PDF APIs.
 - **Publishes:** a GitHub Release for each `v<version>` tag holding:
   - the packed plugin tarball (`capabilities.version` 1, on plugin-contract v0.8.0);
-  - `conformance.json`, the `plugin-kit check --json` report;
+  - `conformance.json`, the `plugin-kit conformance --json` report;
   - `SHA256SUMS`, bare-filename SHA-256 digests.
 - **Consumes:**
   - `@we-the-rebel-alliance/plugin-contract` v0.8.0, pinned in `package-lock.json` to commit `97fdf34a7deb0aebacf364b94174312a9ed41eff`;
