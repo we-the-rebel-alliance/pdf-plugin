@@ -4,6 +4,12 @@ name: Native Darkline Assets
 # `anomalyco/darkline` commit in `manifest/darkline.json`, verifies zero dynamic shared-library dependencies and zero GPU
 # symbols (`wgpu`), fetches and SHA-256 verifies the pinned FP16 PP-OCR models, and uploads `native-bundle` for release
 # packaging. Triggered manually or on master changes to `manifest/darkline.json`.
+#
+# Both musl targets are compiled by cargo-zigbuild against the pinned Zig, the same toolchain the other Rust repositories
+# in this organisation release with. Zig supplies the C compiler, the linker and the musl C library for the target
+# architecture, so a crate that compiles C (the `aws-lc-sys` TLS stack) sees that target's headers. A glibc cross
+# compiler such as `aarch64-linux-gnu-gcc` cannot stand in for it: it targets glibc, so `sys/types.h` for musl is
+# missing and the build fails inside `aws-lc-sys`.
 
 on:
   push:
@@ -29,10 +35,8 @@ jobs:
         include:
           - target: linux-x64-musl
             rust_target: x86_64-unknown-linux-musl
-            linker_pkg: musl-tools
           - target: linux-arm64-musl
             rust_target: aarch64-unknown-linux-musl
-            linker_pkg: gcc-aarch64-linux-gnu
     container:
       image: debian@sha256:d74df7598108a173a621eda4d58a2adbf850b2d9a9d81bc2cca1a6c21174a880 # debian:12
       options: --volume /etc/ssl/certs/ca-certificates.crt:/tmp/ci-host-ca.crt:ro
@@ -50,7 +54,8 @@ jobs:
         run: |
           set -euo pipefail
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git build-essential binutils python3 musl-tools "${{ matrix.linker_pkg }}"
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential binutils python3 \
+            xz-utils
           cat /tmp/ci-host-ca.crt >> /etc/ssl/certs/ca-certificates.crt
           curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
             https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
@@ -58,6 +63,35 @@ jobs:
           chmod +x /tmp/rustup-init
           /tmp/rustup-init -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      # Zig is the C compiler and the linker of both static targets, and its musl C library is what the official musl
+      # builds carry. Zig 0.15.2 is the release the other Rust repositories here pin. Each archive is checked against
+      # the SHA-256 it publishes before it is unpacked.
+      - name: Install pinned Zig 0.15.2 and cargo-zigbuild 0.24.1
+        env:
+          ZIG_VERSION: "0.15.2"
+          ZIG_SHA256: "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"
+          CARGO_ZIGBUILD_VERSION: "0.24.1"
+          CARGO_ZIGBUILD_SHA256: "32581c8e13f27a807bb244aaaac870522f5b51263c766cf77b1a99771ce9fa5c"
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools/bin"
+          fetch() {
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+              --retry 5 --retry-delay 3 --retry-all-errors --output "$2" "$1"
+            printf '%s  %s\n' "$3" "$2" | sha256sum -c -
+          }
+          fetch "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
+            "$tools/zig.tar.xz" "$ZIG_SHA256"
+          tar -xJf "$tools/zig.tar.xz" -C "$tools"
+          fetch "https://github.com/rust-cross/cargo-zigbuild/releases/download/v${CARGO_ZIGBUILD_VERSION}/cargo-zigbuild-x86_64-unknown-linux-gnu.tar.xz" \
+            "$tools/cargo-zigbuild.tar.xz" "$CARGO_ZIGBUILD_SHA256"
+          tar -xJf "$tools/cargo-zigbuild.tar.xz" -C "$tools" cargo-zigbuild-x86_64-unknown-linux-gnu/cargo-zigbuild
+          install -m 0755 "$tools/cargo-zigbuild-x86_64-unknown-linux-gnu/cargo-zigbuild" "$tools/bin/cargo-zigbuild"
+          {
+            echo "$tools/bin"
+            echo "$tools/zig-x86_64-linux-${ZIG_VERSION}"
+          } >> "$GITHUB_PATH"
       - name: Clone pinned Darkline commit and build static CLI
         env:
           TARGET_LABEL: ${{ matrix.target }}
@@ -71,17 +105,14 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/anomalyco/darkline.git /tmp/darkline
           git -C /tmp/darkline fetch --depth 1 origin "$COMMIT"
           git -C /tmp/darkline checkout "$COMMIT"
-          if [ "$RUST_TARGET" = "aarch64-unknown-linux-musl" ]; then
-            export CC_aarch64_unknown_linux_musl=aarch64-linux-gnu-gcc
-            export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc
-          else
-            export CC_x86_64_unknown_linux_musl=musl-gcc
-          fi
-          cargo build --manifest-path /tmp/darkline/Cargo.toml --locked --profile dist -p reader-cli --target "$RUST_TARGET" -j 4
+          cargo zigbuild --manifest-path /tmp/darkline/Cargo.toml --locked --profile dist -p reader-cli \
+            --target "$RUST_TARGET" -j 4
           bin="/tmp/darkline/target/$RUST_TARGET/dist/darkline"
           test -x "$bin"
-          if readelf -dW "$bin" | grep -q '(NEEDED)'; then
-            echo "darkline musl binary has unexpected shared library dependencies" >&2
+          if readelf -lW "$bin" | grep -q 'INTERP' || readelf -dW "$bin" | grep -q '(NEEDED)'; then
+            echo "darkline musl binary is not static: it carries a program interpreter or a shared library dependency" >&2
+            readelf -lW "$bin" || true
+            readelf -dW "$bin" || true
             exit 1
           fi
           if strings "$bin" | grep -q wgpu; then
