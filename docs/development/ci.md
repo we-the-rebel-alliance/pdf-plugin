@@ -40,6 +40,13 @@ combines them into one `darkline-native-bundle` artifact. It runs on a push to `
 workflow itself, and on `workflow_dispatch`. Every action is pinned to a full commit SHA with the release it names in a
 trailing comment, so a tag moved upstream cannot change what runs here.
 
+Both musl targets are compiled by `cargo zigbuild` against a pinned Zig 0.15.2, the toolchain the other Rust repositories
+in this organisation release with, and each Zig and cargo-zigbuild archive is checked against the SHA-256 it publishes.
+Zig is the C compiler and the linker of the target and it carries that target's musl C library, which a glibc cross
+compiler such as `aarch64-linux-gnu-gcc` does not: the `aws-lc-sys` TLS stack compiles C, so it needs the arm64 musl
+headers and not the glibc ones. Each binary is then checked to carry no program interpreter and no shared library
+dependency.
+
 ## `release.yml`
 
 A `v*` tag on a `master` commit whose CI passed creates the GitHub Release. The workflow checks that the tag names
