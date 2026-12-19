@@ -30,7 +30,7 @@ async function statusOf(options: Readonly<Record<string, unknown>>, directory: s
   const agents: { id: string; permissions: PermissionRule[] }[] = [{ id: "build", permissions: [] }]
   let methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
   const context = {
-    app: { version: "2.5.1" },
+    app: { version: "2.6.4" },
     location: { directory, project: { directory } },
     options,
     storage: { async get() { return undefined }, async set() { return undefined } },

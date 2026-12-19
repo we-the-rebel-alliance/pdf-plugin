@@ -34,7 +34,7 @@ test("setup registers grant wiring and drives pdf.redact end-to-end against fake
     let methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
 
     const context = {
-      app: { version: "2.5.1" },
+      app: { version: "2.6.4" },
       location: { directory: ws.dir, project: { directory: ws.dir } },
       options: { access: "all", binaryPath: fakeBin },
       storage: {

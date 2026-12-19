@@ -1,6 +1,6 @@
 # Architecture
 
-`pdf-plugin` wraps Darkline's headless CLI (`darkline`) behind `plugin-contract` v0.8.0:
+`pdf-plugin` wraps Darkline's headless CLI (`darkline`) behind `plugin-contract` v0.9.0:
 
 1. **`src/index.ts`:** Validates the host (`assertHost`), parses options (`readOptions`), wires `DarklineRunner` and `createDarklineProvider`, registers all 17 methods and 6 actions via `register()`, and registers `skills/pdf/SKILL.md`.
 2. **`src/confine.ts`:** Resolves every input and output path strictly within the workspace (`directory` or `projectDirectory`) using `realpathSync.native` on the nearest existing ancestor, blocking `..`, `~`, URLs, NUL bytes, `-` stdin, `.git/`, and symlink escapes. A dangling symbolic link is refused in every mode, because opening one for writing would create its target wherever it points.
