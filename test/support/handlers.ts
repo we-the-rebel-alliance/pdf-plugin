@@ -374,7 +374,7 @@ export function runtimeFor(workspace: Workspace, status?: BinaryStatus): {
     provider,
     manifest,
     version,
-    hostVersion: "2.5.1",
+    hostVersion: "2.6.4",
   }
   return { deps, calls, handlers: handlersFor(deps) }
 }

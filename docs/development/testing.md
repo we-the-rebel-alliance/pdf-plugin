@@ -1,6 +1,6 @@
 # Testing
 
-The tests prove path confinement, subprocess hygiene, schema validation, grant verification, and real OpenCode 2.5.1
+The tests prove path confinement, subprocess hygiene, schema validation, grant verification, and real OpenCode 2.6.4
 host loading without network calls or credentials.
 
 ## Run them
@@ -29,5 +29,5 @@ npm test
 | `test/host/bundle.test.ts` | the shipped `dist/index.js` itself: the pinned OCR models are inlined, so `status` reports them once installed, with the pair alone and with every model |
 | `test/host/act.test.ts` | all 6 actions preview and commit end-to-end via `act()` and `register()`, plus `read-only` / `ask` rules, a refused `ask-changes` commit, and refused missing, mis-signed and replayed grants |
 | `test/host/entry.test.ts` | `Plugin.define` `setup()` wires grant verification and drives `pdf.redact` against fake `darkline` CLI |
-| `test/host/host.test.ts` | host compatibility gate (`>=2.4.5 <2.6.0`, tested on `2.5.1`, `allowUntestedHost`) |
-| `test/host/skills.test.ts` | `skills/pdf/SKILL.md` loads in the real OpenCode 2.5.1 host |
+| `test/host/host.test.ts` | host compatibility gate (`>=2.5.1 <2.7.0`, tested on `2.6.4`, `allowUntestedHost`) |
+| `test/host/skills.test.ts` | `skills/pdf/SKILL.md` loads in the real OpenCode 2.6.4 host |

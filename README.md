@@ -1,7 +1,7 @@
 # PDF
 
 <!-- header:start -->
-<!-- header:meta {"title":"PDF","tagline_1":"Local PDF reading, OCR, search, rendering, editing and redaction via Darkline.","tagline_2":"Strictly workspace-confined and untrusted-framed for OpenCode.","strip":"plugin-contract v0.8.0 \u00b7 Darkline CLI \u00b7 zero network","licence":"MIT","lang":"TypeScript","has_release":true} -->
+<!-- header:meta {"title":"PDF","tagline_1":"Local PDF reading, OCR, search, rendering, editing and redaction via Darkline.","tagline_2":"Strictly workspace-confined and untrusted-framed for OpenCode.","strip":"plugin-contract v0.9.0 \u00b7 Darkline CLI \u00b7 zero network","licence":"MIT","lang":"TypeScript","has_release":true} -->
 
 <div align="center">
 
@@ -27,7 +27,7 @@
 <div align="center">
 
 **Local PDF reading, OCR, search, rendering, editing and redaction via Darkline. Strictly workspace-confined and untrusted-framed for OpenCode.**
-plugin-contract v0.8.0 · Darkline CLI · zero network
+plugin-contract v0.9.0 · Darkline CLI · zero network
 
 [Docs](https://we-the-rebel-alliance.github.io/pdf-plugin/) · [Quickstart](#30-second-start) · [Contract](docs/reference/contract.md) · [Development](#development) · [Security](https://github.com/we-the-rebel-alliance/pdf-plugin/security/policy)
 
@@ -52,9 +52,9 @@ form filling, and redaction.
 
 - **For:** local workspace PDF reading, OCR, search, rendering, diff, transformation, export, annotation, form filling, and redaction in OpenCode via Darkline (`darkline` CLI, excluding `scan` and outbound HTTP `submit`).
 - **Not for:** network scanner discovery (`scan`), outbound HTTP form submission, or remote SaaS PDF APIs.
-- **Publishes:** a GitHub Release for each `v<version>` tag holding the packed plugin tarball (manifest `capabilities.version` 1, on plugin-contract v0.8.0), `conformance.json`, and bare-filename `SHA256SUMS`; nothing to npm.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.8.0, pinned in `package-lock.json` at commit `97fdf34a7deb0aebacf364b94174312a9ed41eff`, OpenCode `@opencode/plugin` and `@opencode/sdk` 2.5.1, and the host-installed or configured `darkline` CLI binary (`anomalyco/darkline` commit `4bb67b36ad79`).
-- **Run by:** OpenCode hosts (`>=2.4.5 <2.6.0`, tested on `2.5.1`); `deploy` does not run it.
+- **Publishes:** a GitHub Release for each `v<version>` tag holding the packed plugin tarball (manifest `capabilities.version` 1, on plugin-contract v0.9.0), `conformance.json`, and bare-filename `SHA256SUMS`; nothing to npm.
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.9.0, pinned in `package-lock.json` at commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a`, OpenCode `@opencode/plugin` and `@opencode/sdk` 2.6.4, and the host-installed or configured `darkline` CLI binary (`anomalyco/darkline` commit `4bb67b36ad79`).
+- **Run by:** OpenCode hosts (`>=2.5.1 <2.7.0`, tested on `2.6.4`); `deploy` does not run it.
 
 ## Highlights
 
@@ -166,7 +166,7 @@ npm run check
 npm test
 ```
 
-`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.0`.
+`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.9.0`.
 
 ## Release
 
