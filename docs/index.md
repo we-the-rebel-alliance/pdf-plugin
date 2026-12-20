@@ -6,4 +6,4 @@ for OpenCode via Darkline (`darkline` CLI).
 - Confined strictly to workspace files (`src/confine.ts`).
 - Zero network egress (`scan` and outbound HTTP submission excluded).
 - All extracted text, OCR words, and metadata carry `trust: "untrusted"`.
-- Every write previews via `plan_*` before committing under `plugin-contract` v0.9.0 (`d4a0d0db5b48e06d883555ab9fb39ba94e6c692a`).
+- Every write previews via `plan_*` before committing under `plugin-contract` v0.10.0 (`2b82d278d07186852382fba26b51f974f3529466`).
