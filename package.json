@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/pdf-plugin",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "description": "Read, search, OCR, render, compare, annotate, fill forms, redact and edit PDF files locally with Darkline",
   "license": "MIT",
