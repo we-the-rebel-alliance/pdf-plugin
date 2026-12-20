@@ -2,6 +2,11 @@
 
 All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this file.
 
+**Pending changes**
+
+- Pin `plugin-contract` `v0.10.0`, commit `2b82d278d07186852382fba26b51f974f3529466`.
+- Check the connection metadata and exported artwork in the packed plugin.
+
 ## [0.0.4] - 2026-12-20
 
 - **Darkline `1.2.0` upstream pin (`anomalyco/darkline@9709f6dc7c79`):** updates `manifest/darkline.json` from `4bb67b36ad79` to `9709f6dc7c790b9cce61b83821996efe228cff5f` (picking up Darkline `1.0.0` through `1.2.0` rendering, font/ToUnicode/CJK, BrotliDecode, form script, and borderless table export fixes), and updates `licenses/darkline-NOTICE.txt` and `THIRD-PARTY-NOTICES.md` (`image-webp =0.2.5`, root `LICENSE-MIT` / `LICENSE-APACHE`).

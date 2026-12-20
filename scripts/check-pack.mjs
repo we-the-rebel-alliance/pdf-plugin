@@ -26,6 +26,7 @@ const expected = [
   "licenses/paddleocr-NOTICE.txt",
   "manifest/darkline.json",
   "package.json",
+  "presentation.v1.json",
   `skills/${plugin}/SKILL.md`,
 ].sort()
 
