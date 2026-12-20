@@ -96,8 +96,11 @@ jobs:
         env:
           TARGET_LABEL: ${{ matrix.target }}
           RUST_TARGET: ${{ matrix.rust_target }}
+          CARGO_PROFILE_DIST_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_DIST_LTO: "fat"
         run: |
           set -euo pipefail
+          ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
           COMMIT="$(python3 -c 'import json; print(json.load(open("manifest/darkline.json"))["upstream"]["commit"])')"
           TOOLCHAIN="$(python3 -c 'import json; print(json.load(open("manifest/darkline.json"))["upstream"]["rustToolchain"])')"
           rustup toolchain install "$TOOLCHAIN" --profile minimal --target "$RUST_TARGET"
