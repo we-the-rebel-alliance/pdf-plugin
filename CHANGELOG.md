@@ -2,6 +2,11 @@
 
 All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this file.
 
+## [0.0.4] - 2026-12-20
+
+- **Darkline `1.2.0` upstream pin (`anomalyco/darkline@9709f6dc7c79`):** updates `manifest/darkline.json` from `4bb67b36ad79` to `9709f6dc7c790b9cce61b83821996efe228cff5f` (picking up Darkline `1.0.0` through `1.2.0` rendering, font/ToUnicode/CJK, BrotliDecode, form script, and borderless table export fixes), and updates `licenses/darkline-NOTICE.txt` and `THIRD-PARTY-NOTICES.md` (`image-webp =0.2.5`, root `LICENSE-MIT` / `LICENSE-APACHE`).
+- **New Darkline CLI capabilities:** adds `sizes`, `colors`, and `standards` flags plus `standards` and `watermarks` sections to `info`; adds `webp` format and `darkPages` to `pdf.render`; adds `linearize` to `compress` and new `pdf.transform` operations (`nup`, `booklet`, `margins`, `greyscale`, `pdfa` with `checkOnly`, `remove_watermarks`, `accessibility_repair`); adds `header_footer` to `pdf.annotate`; and adds `annotations` to `form flatten`.
+
 ## [0.0.3] - 2026-12-19
 
 - **OpenCode 2.6.4 and contract pin (`v0.9.0`):** upgrades `@opencode/plugin` and `@opencode/sdk` to `2.6.4`, sets `host.opencode` to `>=2.5.1 <2.7.0` (`tested: ["2.6.4", "2.5.1"]`), and pins `@we-the-rebel-alliance/plugin-contract` (`plugin-contract` v0.9.0) at commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a` over `git+https://`.

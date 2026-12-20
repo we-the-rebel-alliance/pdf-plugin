@@ -2,7 +2,7 @@
  * Darkline CLI provider: translates typed `PdfProvider` requests into confined, validated `darkline` invocations.
  *
  * The positional order and every flag are the pinned upstream clap definitions' own
- * (`anomalyco/darkline@4bb67b36ad796df38636b937e23631f845661c3e`, `apps/cli/src/cmd/`):
+ * (`anomalyco/darkline@9709f6dc7c790b9cce61b83821996efe228cff5f`, `apps/cli/src/cmd/`):
  *
  * - `search FILE QUERY` (`cmd/search.rs`) and `find FILE [QUERY]` (`cmd/find.rs`) take the PDF first and the query
  *   second. The confined file path is always the first positional, so a query can never be read as a file.
@@ -154,10 +154,20 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
     async info(workspace: Workspace, req: InfoRequest, signal?: AbortSignal): Promise<Record<string, unknown>> {
       const file = readPath(workspace, req.file)
       const sections: readonly InfoSection[] = req.sections && req.sections.length > 0 ? req.sections : ["info"]
+      if ((req.sizes === true || req.colors === true || req.standards === true) && !sections.includes("info")) {
+        throw invalid("sizes, colors and standards belong to the info section", 'Include "info" in sections or omit sections.')
+      }
       const out: Record<string, unknown> = { file }
       for (const section of sections) {
+        const flags: string[] = []
+        if (section === "info") {
+          if (req.sizes === true) flags.push("--sizes")
+          if (req.colors === true) flags.push("--colors")
+          if (req.standards === true) flags.push("--standards")
+        }
         out[section] = await runner.runJson({
           command: [section],
+          flags,
           positionals: [file],
           cwd: workspace.directory,
           signal,
@@ -293,7 +303,7 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
     async render(workspace: Workspace, req: RenderRequest, signal?: AbortSignal): Promise<Record<string, unknown>> {
       const file = readPath(workspace, req.file)
       const format = req.format ?? "png"
-      const extension = format === "jpeg" ? "jpg" : "png"
+      const extension = format === "jpeg" ? "jpg" : format === "webp" ? "webp" : "png"
       const flags: string[] = [...pageFlags(req.pages), `--format=${format}`]
       // `-o` is the output template upstream expands with `{page}` and `{stem}`.
       const output = writePath(workspace, req.output.endsWith(`.${extension}`) ? req.output : `${req.output}.${extension}`)
@@ -303,6 +313,7 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
       if (req.scale !== undefined) flags.push(`--scale=${req.scale}`)
       if (req.thumbnail !== undefined) flags.push(`--thumbnail=${req.thumbnail}`)
       if (req.quality !== undefined) flags.push(`--quality=${req.quality}`)
+      if (req.darkPages === true) flags.push("--dark-pages")
       if (req.background !== undefined) flags.push(`--background=${req.background}`)
       if (req.columns !== undefined) flags.push(`--columns=${req.columns}`)
       return runner.runJson({ command: ["render"], flags, positionals: [file], cwd: workspace.directory, signal })
@@ -324,8 +335,7 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
         return runner.runJson({ command: ["split"], flags, positionals: [files[0] as string], cwd: workspace.directory, signal })
       }
 
-      // `repair --check` reports without writing, and clap refuses `--check` with `-o`. Upstream exits 1 when the
-      // file needed repair (apps/cli/src/cmd/repair.rs), after printing the whole report, so 1 is an answer here.
+      // `repair --check` and `pdfa --check` report without writing, and clap refuses `--check` with `-o`.
       if (req.op === "repair" && req.checkOnly === true) {
         return runner.runJson({
           command: ["repair"],
@@ -333,6 +343,15 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
           positionals: [files[0] as string],
           acceptExit: [1],
           answerRequired: true,
+          cwd: workspace.directory,
+          signal,
+        })
+      }
+      if (req.op === "pdfa" && req.checkOnly === true) {
+        return runner.runJson({
+          command: ["pdfa"],
+          flags: ["--check"],
+          positionals: [files[0] as string],
           cwd: workspace.directory,
           signal,
         })
@@ -392,6 +411,7 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
           }
           if (req.images === true) flags.push("--images")
           if (req.maxDpi !== undefined) flags.push(`--max-dpi=${req.maxDpi}`)
+          if (req.linearize === true) flags.push("--linearize")
           return runner.runJson({ command: ["compress"], flags, positionals: [files[0] as string], cwd: workspace.directory, signal })
         }
         case "repair": {
@@ -402,6 +422,83 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
           if (req.margin !== undefined) flags.push(`--margin=${req.margin}`)
           if (req.landscape === true) flags.push("--landscape")
           return runner.runJson({ command: ["images-to-pdf"], flags, positionals: files, cwd: workspace.directory, signal })
+        }
+        case "nup": {
+          if (req.perSheet !== undefined) flags.push(`--per-sheet=${req.perSheet}`)
+          if (req.sheet !== undefined) flags.push(`--sheet=${req.sheet}`)
+          if (req.landscape === true) flags.push("--landscape")
+          if (req.order !== undefined) flags.push(`--order=${req.order}`)
+          if (req.gutter !== undefined) flags.push(`--gutter=${req.gutter}`)
+          if (req.margin !== undefined) flags.push(`--margin=${req.margin}`)
+          if (req.noAutoRotate === true) flags.push("--no-auto-rotate")
+          flags.push(...pageFlags(req.pages))
+          return runner.runJson({ command: ["nup"], flags, positionals: [files[0] as string], cwd: workspace.directory, signal })
+        }
+        case "booklet": {
+          if (req.sheet !== undefined) flags.push(`--sheet=${req.sheet}`)
+          if (req.rtl === true) flags.push("--rtl")
+          if (req.gutter !== undefined) flags.push(`--gutter=${req.gutter}`)
+          if (req.margin !== undefined) flags.push(`--margin=${req.margin}`)
+          flags.push(...pageFlags(req.pages))
+          return runner.runJson({ command: ["booklet"], flags, positionals: [files[0] as string], cwd: workspace.directory, signal })
+        }
+        case "margins": {
+          if (
+            req.all === undefined &&
+            req.top === undefined &&
+            req.right === undefined &&
+            req.bottom === undefined &&
+            req.left === undefined
+          ) {
+            throw invalid("margins needs at least one margin value", "Pass all, or top/right/bottom/left in points.")
+          }
+          if (req.all !== undefined) flags.push(`--all=${req.all}`)
+          if (req.top !== undefined) flags.push(`--top=${req.top}`)
+          if (req.right !== undefined) flags.push(`--right=${req.right}`)
+          if (req.bottom !== undefined) flags.push(`--bottom=${req.bottom}`)
+          if (req.left !== undefined) flags.push(`--left=${req.left}`)
+          if (req.centre === true) flags.push("--centre")
+          flags.push(...pageFlags(req.pages))
+          return runner.runJson({ command: ["margins"], flags, positionals: [files[0] as string], cwd: workspace.directory, signal })
+        }
+        case "greyscale": {
+          if (req.noMarkup === true) flags.push("--no-markup")
+          flags.push(...pageFlags(req.pages))
+          return runner.runJson({ command: ["greyscale"], flags, positionals: [files[0] as string], cwd: workspace.directory, signal })
+        }
+        case "pdfa": {
+          return runner.runJson({ command: ["pdfa"], flags, positionals: [files[0] as string], cwd: workspace.directory, signal })
+        }
+        case "remove_watermarks": {
+          const sel = req.remove?.trim() || "all"
+          flags.push(`--remove=${sel}`)
+          return runner.runJson({ command: ["watermarks"], flags, positionals: [files[0] as string], cwd: workspace.directory, signal })
+        }
+        case "accessibility_repair": {
+          const alts = req.alts ?? []
+          const decoratives = req.decoratives ?? []
+          if (req.noAuto === true && req.title === undefined && req.lang === undefined && alts.length === 0 && decoratives.length === 0) {
+            throw invalid(
+              "accessibility_repair has nothing to do",
+              "Omit noAuto for automatic repairs, or pass title, lang, alts, or decoratives.",
+            )
+          }
+          if (req.title !== undefined) flags.push(`--title=${req.title}`)
+          if (req.lang !== undefined) flags.push(`--lang=${req.lang}`)
+          if (req.noAuto === true) flags.push("--no-auto")
+          for (const alt of alts) {
+            if (!/^[1-9]\d*:[1-9]\d*=[^\0]+$/u.test(alt.trim())) {
+              throw invalid(`Invalid alt text fix "${alt}"`, "Use PAGE:INDEX=TEXT with 1-based page and index.")
+            }
+            flags.push(`--alt=${alt.trim()}`)
+          }
+          for (const dec of decoratives) {
+            if (!/^[1-9]\d*:[1-9]\d*$/u.test(dec.trim())) {
+              throw invalid(`Invalid decorative figure fix "${dec}"`, "Use PAGE:INDEX with 1-based page and index.")
+            }
+            flags.push(`--decorative=${dec.trim()}`)
+          }
+          return runner.runJson({ command: ["accessibility-repair"], flags, positionals: [files[0] as string], cwd: workspace.directory, signal })
         }
         default: {
           throw invalid(`"${String(req.op)}" is not a transform this plugin runs`, "Use a listed transform operation.")
@@ -503,8 +600,32 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
           if (req.keywords !== undefined) flags.push(`--keywords=${req.keywords}`)
           break
         }
+        case "header_footer": {
+          command[0] = "header-footer"
+          const slots = [
+            req.topLeft !== undefined && req.topLeft !== "" ? `--top-left=${req.topLeft}` : undefined,
+            req.topCenter !== undefined && req.topCenter !== "" ? `--top-center=${req.topCenter}` : undefined,
+            req.topRight !== undefined && req.topRight !== "" ? `--top-right=${req.topRight}` : undefined,
+            req.bottomLeft !== undefined && req.bottomLeft !== "" ? `--bottom-left=${req.bottomLeft}` : undefined,
+            req.bottomCenter !== undefined && req.bottomCenter !== "" ? `--bottom-center=${req.bottomCenter}` : undefined,
+            req.bottomRight !== undefined && req.bottomRight !== "" ? `--bottom-right=${req.bottomRight}` : undefined,
+          ].filter((s): s is string => s !== undefined)
+          if (slots.length === 0) {
+            throw invalid(
+              "header_footer needs text for at least one slot",
+              "Pass topLeft, topCenter, topRight, bottomLeft, bottomCenter or bottomRight.",
+            )
+          }
+          flags.push(...slots, ...pageFlags(req.pages))
+          if (req.date !== undefined) flags.push(`--date=${req.date}`)
+          if (req.size !== undefined) flags.push(`--size=${req.size}`)
+          if (req.margin !== undefined) flags.push(`--margin=${req.margin}`)
+          if (req.opacity !== undefined) flags.push(`--opacity=${req.opacity}`)
+          if (req.skipFirst === true) flags.push("--skip-first")
+          break
+        }
         default: {
-          throw invalid(`"${String(req.op)}" is not an annotation this plugin runs`, "Use annotate, stamp, number, link or metadata.")
+          throw invalid(`"${String(req.op)}" is not an annotation this plugin runs`, "Use annotate, stamp, number, link, metadata or header_footer.")
         }
       }
       return runner.runJson({ command, flags, positionals: [file], cwd: workspace.directory, signal })
@@ -518,6 +639,7 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
 
       if (req.op === "flatten") {
         flags.push(...pageFlags(req.pages))
+        if (req.annotations === true) flags.push("--annotations")
       } else {
         if (req.fields === undefined || Object.keys(req.fields).length === 0) {
           throw invalid("form fill needs at least one field value", "Pass fields as a non-empty object.")

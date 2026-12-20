@@ -2,7 +2,7 @@
  * Provider boundary for Darkline's headless CLI (`darkline`).
  *
  * Every field names a flag or a positional the pinned upstream clap definitions actually take
- * (`anomalyco/darkline@4bb67b36ad796df38636b937e23631f845661c3e`, `apps/cli/src/cmd/`), so the provider
+ * (`anomalyco/darkline@9709f6dc7c790b9cce61b83821996efe228cff5f`, `apps/cli/src/cmd/`), so the provider
  * never invents an option: `render` writes with `-o` and `--sheet`, `text` selects Markdown with
  * `--format markdown`, `export` takes `--to md`, `redact` takes `--text`, `--pattern`, `--regex` and `--area`.
  *
@@ -14,7 +14,16 @@ import type { Workspace } from "../confine.ts"
 /** `--ocr`: `off`, `auto` or `force`, as `cmd/ocr.rs` defines `OcrMode`. */
 export type OcrMode = "off" | "auto" | "force"
 /** The inspecting subcommands `info` fans out to; each takes the PDF as its only positional. */
-export type InfoSection = "info" | "outline" | "forms" | "annotations" | "layers" | "attachments" | "fonts"
+export type InfoSection =
+  | "info"
+  | "outline"
+  | "forms"
+  | "annotations"
+  | "layers"
+  | "attachments"
+  | "fonts"
+  | "standards"
+  | "watermarks"
 /** `text` writes plain text or Markdown; `words` is its own subcommand, so it is a format here. */
 export type TextFormat = "plain" | "markdown" | "words"
 /** `search` and `find` read one PDF; `grep` reads many. */
@@ -28,13 +37,31 @@ export type ExportTo = "md" | "txt" | "docx" | "xlsx"
 /** `export --images`: the upstream `ImagesMode` value names. */
 export type ImagesMode = "none" | "dir"
 /** The transform subcommands this plugin exposes, each a real upstream command. */
-export type TransformOp = "split" | "merge" | "pages" | "rotate" | "crop" | "resize" | "compress" | "repair" | "images_to_pdf"
+export type TransformOp =
+  | "split"
+  | "merge"
+  | "pages"
+  | "rotate"
+  | "crop"
+  | "resize"
+  | "compress"
+  | "repair"
+  | "images_to_pdf"
+  | "nup"
+  | "booklet"
+  | "margins"
+  | "greyscale"
+  | "pdfa"
+  | "remove_watermarks"
+  | "accessibility_repair"
 /** The annotation subcommands this plugin exposes, each with its real verb and flags. */
-export type AnnotateOp = "annotate" | "stamp" | "number" | "link" | "metadata"
+export type AnnotateOp = "annotate" | "stamp" | "number" | "link" | "metadata" | "header_footer"
 /** `form fill` and `form flatten`. */
 export type FormOp = "fill" | "flatten"
 /** `--outline` of `split`, `merge` and `pages`. */
 export type OutlineMode = "keep" | "files" | "none"
+/** `--order` of `nup`. */
+export type NupOrder = "row" | "col" | "rtl"
 
 /**
  * One model's part in OCR, as upstream assigns it (`crates/ocr/src/paddle.rs`).
@@ -80,6 +107,9 @@ export interface InfoRequest {
   /** An absolute, confined path. */
   readonly file: string
   readonly sections?: readonly InfoSection[] | undefined
+  readonly sizes?: boolean | undefined
+  readonly colors?: boolean | undefined
+  readonly standards?: boolean | undefined
 }
 
 export interface TextRequest {
@@ -120,11 +150,12 @@ export interface RenderRequest {
   /** `--sheet`: one contact sheet image at this path. */
   readonly sheet?: string | undefined
   readonly pages?: string | undefined
-  readonly format?: "png" | "jpeg" | undefined
+  readonly format?: "png" | "jpeg" | "webp" | undefined
   readonly dpi?: number | undefined
   readonly scale?: number | undefined
   readonly thumbnail?: number | undefined
   readonly quality?: number | undefined
+  readonly darkPages?: boolean | undefined
   readonly background?: string | undefined
   readonly columns?: number | undefined
 }
@@ -132,7 +163,7 @@ export interface RenderRequest {
 export interface TransformRequest {
   readonly op: TransformOp
   readonly files: readonly string[]
-  /** The output path, or the `{n}` template `split` writes. Absent only for `repair` with `checkOnly`. */
+  /** The output path, or the `{n}` template `split` writes. Absent only for `repair` or `pdfa` with `checkOnly`. */
   readonly outPath?: string | undefined
   readonly pages?: string | undefined
   readonly degrees?: number | undefined
@@ -143,6 +174,7 @@ export interface TransformRequest {
   readonly quality?: number | undefined
   readonly images?: boolean | undefined
   readonly maxDpi?: number | undefined
+  readonly linearize?: boolean | undefined
   readonly checkOnly?: boolean | undefined
   readonly every?: number | undefined
   readonly ranges?: string | undefined
@@ -153,6 +185,25 @@ export interface TransformRequest {
   readonly margin?: number | undefined
   readonly landscape?: boolean | undefined
   readonly outline?: OutlineMode | undefined
+  readonly perSheet?: number | undefined
+  readonly sheet?: string | undefined
+  readonly order?: NupOrder | undefined
+  readonly gutter?: number | undefined
+  readonly noAutoRotate?: boolean | undefined
+  readonly rtl?: boolean | undefined
+  readonly top?: number | undefined
+  readonly right?: number | undefined
+  readonly bottom?: number | undefined
+  readonly left?: number | undefined
+  readonly all?: number | undefined
+  readonly centre?: boolean | undefined
+  readonly noMarkup?: boolean | undefined
+  readonly remove?: string | undefined
+  readonly title?: string | undefined
+  readonly lang?: string | undefined
+  readonly alts?: readonly string[] | undefined
+  readonly decoratives?: readonly string[] | undefined
+  readonly noAuto?: boolean | undefined
 }
 
 export interface ExportRequest {
@@ -193,6 +244,15 @@ export interface AnnotateRequest {
   readonly author?: string | undefined
   readonly subject?: string | undefined
   readonly keywords?: string | undefined
+  readonly topLeft?: string | undefined
+  readonly topCenter?: string | undefined
+  readonly topRight?: string | undefined
+  readonly bottomLeft?: string | undefined
+  readonly bottomCenter?: string | undefined
+  readonly bottomRight?: string | undefined
+  readonly date?: string | undefined
+  readonly margin?: number | undefined
+  readonly skipFirst?: boolean | undefined
 }
 
 export interface FormRequest {
@@ -201,6 +261,7 @@ export interface FormRequest {
   readonly outPath: string
   readonly fields?: Readonly<Record<string, string | boolean>> | undefined
   readonly pages?: string | undefined
+  readonly annotations?: boolean | undefined
 }
 
 export interface RedactRequest {

@@ -8,10 +8,11 @@ Key upstream crate licences in the headless CLI (`apps/cli`, `reader-cli`):
 - reader-core, reader-ops, reader-ocr, reader-export, reader-js, reader-pdf3d, reader-mcp, reader-log: MIT OR Apache-2.0
 - hayro-syntax, hayro-interpret, hayro-font, hayro-cmap, hayro-jpeg2000, hayro-jbig2: MIT OR Apache-2.0
 - zune-jpeg: MIT OR Apache-2.0 OR Zlib
+- image-webp (=0.2.5): MIT OR Apache-2.0
 - jbig2enc-rust (=0.6.2, lossy symboldict feature disabled): MIT OR Apache-2.0
 - rten, rten-tensor: MIT OR Apache-2.0
 - Bundled fallback PDF fonts (Caladea, Carlito, Liberation): SIL Open Font License 1.1 / Liberation Font License
 
-Note: At pinned commit 4bb67b36ad796df38636b937e23631f845661c3e, upstream Cargo.toml declares
-license = "MIT OR Apache-2.0" across the workspace while a root LICENSE file has not yet been
-committed in anomalyco/darkline.
+Note: At pinned commit 9709f6dc7c790b9cce61b83821996efe228cff5f (Darkline 1.2.0), upstream Cargo.toml
+declares license = "MIT OR Apache-2.0" across the workspace and ships LICENSE-MIT and LICENSE-APACHE
+at the repository root.

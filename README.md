@@ -36,13 +36,13 @@ plugin-contract v0.9.0 · Darkline CLI · zero network
 <!-- header:end -->
 
 `pdf-plugin` is a conforming OpenCode tools-only plugin on
-[plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.8.0 wrapping Darkline (`darkline` CLI)
+[plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.9.0 wrapping Darkline (`darkline` CLI)
 for local PDF inspection, text extraction, OCR, search, rendering, comparison, transformation, export, annotation,
 form filling, and redaction.
 
 ## What it does
 
-- **Inspects PDFs (`info`).** Reports metadata, page count, dimensions, encryption, outlines, forms, annotations, layers, attachments, and fonts.
+- **Inspects PDFs (`info`).** Reports metadata, page count, dimensions, encryption, size breakdowns (`sizes`), colour inventories (`colors`), standards conformance (`standards`), outlines, forms, annotations, layers, attachments, fonts, and structured watermarks (`watermarks`).
 - **Extracts text and OCR (`text`).** Extracts plain text, Markdown, layout-preserved columns, or word coordinates, with `ocr: "off"`, `"auto"`, or `"force"` via local PP-OCR ONNX models (`rten`).
 - **Searches and compares (`search`, `diff`).** Runs `search` for text or a regular expression, `find` for text or a checked kind (`email`, `phone`, `iban`, `card`, `date`, `url`), `grep` across several PDFs, and a text or visual diff.
 - **Preview-then-commit writes.** Pairs read-only `plan_*` previews with gated commits for `render`, `transform`, `export`, `annotate`, `form`, and `redact` (`effect: "ask"`). Every preview names its destination, says when it overwrites an existing file, and `plan_redact` lists every text, pattern, regular expression and area it will remove.
@@ -53,7 +53,7 @@ form filling, and redaction.
 - **For:** local workspace PDF reading, OCR, search, rendering, diff, transformation, export, annotation, form filling, and redaction in OpenCode via Darkline (`darkline` CLI, excluding `scan` and outbound HTTP `submit`).
 - **Not for:** network scanner discovery (`scan`), outbound HTTP form submission, or remote SaaS PDF APIs.
 - **Publishes:** a GitHub Release for each `v<version>` tag holding the packed plugin tarball (manifest `capabilities.version` 1, on plugin-contract v0.9.0), `conformance.json`, and bare-filename `SHA256SUMS`; nothing to npm.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.9.0, pinned in `package-lock.json` at commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a`, OpenCode `@opencode/plugin` and `@opencode/sdk` 2.6.4, and the host-installed or configured `darkline` CLI binary (`anomalyco/darkline` commit `4bb67b36ad79`).
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.9.0, pinned in `package-lock.json` at commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a`, OpenCode `@opencode/plugin` and `@opencode/sdk` 2.6.4, and the host-installed or configured `darkline` CLI binary (`anomalyco/darkline` commit `9709f6dc7c79`, Darkline 1.2.0).
 - **Run by:** OpenCode hosts (`>=2.5.1 <2.7.0`, tested on `2.6.4`); `deploy` does not run it.
 
 ## Highlights

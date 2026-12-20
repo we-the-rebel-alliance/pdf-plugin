@@ -3,7 +3,7 @@
  * against the pinned upstream clap definitions, and `MethodCall` wiring.
  *
  * The fake binary is deliberately strict. It knows every command path and every flag
- * `anomalyco/darkline@4bb67b36ad796df38636b937e23631f845661c3e` accepts (`apps/cli/src/cmd/`), the positional arity
+ * `anomalyco/darkline@9709f6dc7c790b9cce61b83821996efe228cff5f` accepts (`apps/cli/src/cmd/`), the positional arity
  * of each, and the positional order, so a wrong flag, a wrong flag spelling, or a query passed before the file makes it
  * exit with clap's own `invalid_argument` status 2 rather than answering. A test that only checks the arguments the
  * plugin produced could pass while the real CLI rejected them; this one cannot.
@@ -151,7 +151,7 @@ if (args[0] === "--version") {
   process.exit(0);
 }
 const COMMANDS = {
-  "info": { flags: ["--pages", "--no-analysis", "--no-structure"], min: 1, max: 1 },
+  "info": { flags: ["--pages", "--no-analysis", "--no-structure", "--sizes", "--colors", "--standards"], min: 1, max: 1 },
   "outline": { flags: ["--pages", "--flat"], min: 1, max: 1 },
   "links": { flags: ["--pages", "--no-text"], min: 1, max: 1 },
   "annotations": { flags: ["--pages", "--type", "--no-raw", "--markup-only", "--decode"], min: 1, max: 1 },
@@ -159,6 +159,8 @@ const COMMANDS = {
   "layers": { flags: ["--pages"], min: 1, max: 1 },
   "attachments": { flags: ["--pages"], min: 1, max: 1 },
   "fonts": { flags: ["--pages"], min: 1, max: 1 },
+  "standards": { flags: [], min: 1, max: 1 },
+  "watermarks": { flags: ["--remove", "-o", "--output"], min: 1, max: 1 },
   "text": { flags: ["--pages", "--format", "-f", "--layout", "--detail", "--ocr", "--lang", "--fast", "--dpi"], min: 1, max: 1 },
   "words": { flags: ["--pages", "--ocr", "--lang", "--fast", "--dpi"], min: 1, max: 1 },
   "ocr": { flags: ["--pages", "--force", "--lang", "--fast", "--dpi"], min: 1, max: 1 },
@@ -167,16 +169,23 @@ const COMMANDS = {
   "grep": { flags: ["--pages", "-F", "--fixed-strings", "-i", "--ignore-case", "-w", "--word", "-c", "--count", "-l", "--files-with-matches", "-m", "--max-count"], min: 2, max: 64, files: "rest", fileOffset: 1 },
   "diff": { flags: ["--pages", "--pages-b", "--dpi", "--threshold", "--min-pixels", "-o", "--schema"], min: 2, max: 2 },
   "textdiff": { flags: ["--pages", "--pages-b", "-C", "--context", "--exact", "-i", "--ignore-case"], min: 2, max: 2 },
-  "render": { flags: ["-o", "--output", "--sheet", "--pages", "--format", "--dpi", "--scale", "--thumbnail", "--quality", "--background", "--columns"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "render": { flags: ["-o", "--output", "--sheet", "--pages", "--format", "--dpi", "--scale", "--thumbnail", "--quality", "--dark-pages", "--background", "--columns"], min: 1, max: 1, requires: [["-o", "--output"]] },
   "split": { flags: ["--every", "--at", "--ranges", "-o", "--output", "--outline", "--dry-run"], min: 1, max: 1, requires: [["-o", "--output"]] },
   "merge": { flags: ["-o", "--output", "--outline", "--no-forms", "--no-attachments", "--dry-run"], min: 1, max: 64, requires: [["-o", "--output"]] },
   "pages": { flags: ["--pages", "--delete", "--reverse", "--rotate", "--rotate-pages", "--insert-blank", "--blank-count", "--size", "--outline", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
   "rotate": { flags: ["-d", "--degrees", "--absolute", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
   "crop": { flags: ["--box", "--margins", "--auto", "--padding", "--reset", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
   "resize": { flags: ["--size", "--center", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"], ["--size"]] },
-  "compress": { flags: ["--images", "--max-dpi", "--quality", "--target", "--force", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "compress": { flags: ["--images", "--max-dpi", "--quality", "--target", "--force", "--linearize", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
   "repair": { flags: ["--check", "-o", "--output"], min: 1, max: 1, exclusive: [["--check"], "-o"] },
   "images-to-pdf": { flags: ["-o", "--output", "--page-size", "--dpi", "--margin", "--landscape", "--dry-run"], min: 1, max: 64, requires: [["-o", "--output"]] },
+  "nup": { flags: ["--per-sheet", "--sheet", "--landscape", "--order", "--gutter", "--margin", "--no-auto-rotate", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "booklet": { flags: ["--sheet", "--rtl", "--gutter", "--margin", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "margins": { flags: ["--top", "--right", "--bottom", "--left", "--all", "--centre", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "header-footer": { flags: ["--top-left", "--top-center", "--top-right", "--bottom-left", "--bottom-center", "--bottom-right", "--date", "--size", "--margin", "--opacity", "--skip-first", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "greyscale": { flags: ["--no-markup", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "pdfa": { flags: ["--check", "-o", "--output"], min: 1, max: 1, exclusive: [["--check"], "-o"] },
+  "accessibility-repair": { flags: ["--title", "--lang", "--alt", "--decorative", "--no-auto", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
   "export": { flags: ["--to", "-o", "--output", "--images", "--images-dir", "--page-markers", "--front-matter", "--text-mode", "--page-breaks", "--keep-furniture", "--tables", "--sheets", "--pages", "--ocr", "--lang", "--fast", "--dpi"], min: 1, max: 1, requires: [["-o", "--output"], ["--to"]] },
   "annotate add": { flags: ["--page", "-p", "--type", "--box", "--text", "--color", "--fill", "--opacity", "--width", "--dash", "--size", "--align", "--author", "--subject", "--date", "--layer", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"], ["--page", "-p"], ["--type"]] },
   "stamp": { flags: ["--text", "-t", "--diagonal", "--annotation", "--position", "--size", "--font", "--color", "--opacity", "--rotate", "--margin", "--under", "--pages", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"], ["--text", "-t"]] },
@@ -184,7 +193,7 @@ const COMMANDS = {
   "link add": { flags: ["--page", "-p", "--box", "--uri", "--goto-page", "--dest", "--fit", "--left", "--top", "--zoom", "--highlight", "--border-width", "--border-color", "--layer", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"], ["--page", "-p"], ["--box"]] },
   "metadata set": { flags: ["--title", "--author", "--subject", "--keywords", "--creator", "--producer", "--creation-date", "--modification-date", "--set", "--unset", "--clear", "--strip-xmp", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"]] },
   "form fill": { flags: ["-o", "--output", "--set", "--json-values", "--no-scripts", "--script-date", "--script-seed"], min: 1, max: 1, requires: [["-o", "--output"], ["--set", "--json-values"]] },
-  "form flatten": { flags: ["-o", "--output", "--pages", "-p"], min: 1, max: 1, requires: [["-o", "--output"]] },
+  "form flatten": { flags: ["-o", "--output", "--pages", "-p", "--annotations"], min: 1, max: 1, requires: [["-o", "--output"]] },
   "redact": { flags: ["--text", "--pattern", "--regex", "--area", "--id", "--pages", "--fill", "--allow-incomplete", "--remove-hidden", "-o", "--output"], min: 1, max: 1, requires: [["-o", "--output"], ["--text", "--pattern", "--regex", "--area", "--id"]] }
 };
 const globals = [];

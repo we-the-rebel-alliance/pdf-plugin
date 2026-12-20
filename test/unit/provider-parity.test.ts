@@ -1,6 +1,6 @@
 /**
  * CLI parity and argument-position tests against the pinned upstream clap definitions
- * (`anomalyco/darkline@4bb67b36ad796df38636b937e23631f845661c3e`, `apps/cli/src/cmd/`).
+ * (`anomalyco/darkline@9709f6dc7c790b9cce61b83821996efe228cff5f`, `apps/cli/src/cmd/`).
  *
  * Every test drives the real provider through the real `execFile` runner into the strict fake binary, so the assertions
  * are about the command line the upstream CLI would actually accept, not about a string the plugin happens to build.
@@ -797,5 +797,161 @@ test("a Markdown export preview names the figures folder it will write into", as
     assert.ok(chosen.changes.some((line) => line.includes('"assets/figures"')))
   } finally {
     ws.cleanup()
+  }
+})
+
+test("Darkline 1.2 info flags, standards/watermarks sections, webp/dark-pages render, linearize compress, and layout/standards transforms match upstream CLI", async () => {
+  const h = harness()
+  try {
+    const info = (await h.provider.info(h.workspace, {
+      file: "sample.pdf",
+      sections: ["info", "standards", "watermarks"],
+      sizes: true,
+      colors: true,
+      standards: true,
+    })) as Record<string, Answer>
+    assert.equal(info.info?.command, "info")
+    assert.ok(info.info?.flags.includes("--sizes"))
+    assert.ok(info.info?.flags.includes("--colors"))
+    assert.ok(info.info?.flags.includes("--standards"))
+    assert.equal(info.standards?.command, "standards")
+    assert.equal(info.watermarks?.command, "watermarks")
+
+    await assert.rejects(
+      () => h.provider.info(h.workspace, { file: "sample.pdf", sections: ["outline"], sizes: true }),
+      isSourceError("INPUT_INVALID"),
+    )
+
+    const webp = (await h.provider.render(h.workspace, {
+      file: "sample.pdf",
+      output: "outputs/dark-{page}.webp",
+      format: "webp",
+      darkPages: true,
+    })) as unknown as Answer
+    assert.equal(webp.command, "render")
+    assert.ok(webp.flags.includes("--dark-pages"))
+    assert.ok(webp.flags.includes("--format"))
+
+    const compressed = (await h.provider.transform(h.workspace, {
+      op: "compress",
+      files: ["sample.pdf"],
+      outPath: "outputs/linear.pdf",
+      linearize: true,
+    })) as unknown as Answer
+    assert.equal(compressed.command, "compress")
+    assert.ok(compressed.flags.includes("--linearize"))
+
+    const nup = (await h.provider.transform(h.workspace, {
+      op: "nup",
+      files: ["sample.pdf"],
+      outPath: "outputs/nup.pdf",
+      perSheet: 4,
+      sheet: "a4",
+      landscape: true,
+      order: "col",
+      gutter: 8,
+      margin: 16,
+      noAutoRotate: true,
+      pages: "1",
+    })) as unknown as Answer
+    assert.equal(nup.command, "nup")
+    for (const flag of ["--per-sheet", "--sheet", "--landscape", "--order", "--gutter", "--margin", "--no-auto-rotate", "--pages"]) {
+      assert.ok(nup.flags.includes(flag), `nup missing ${flag}`)
+    }
+
+    const booklet = (await h.provider.transform(h.workspace, {
+      op: "booklet",
+      files: ["sample.pdf"],
+      outPath: "outputs/booklet.pdf",
+      sheet: "letter",
+      rtl: true,
+    })) as unknown as Answer
+    assert.equal(booklet.command, "booklet")
+    assert.ok(booklet.flags.includes("--rtl"))
+
+    const margins = (await h.provider.transform(h.workspace, {
+      op: "margins",
+      files: ["sample.pdf"],
+      outPath: "outputs/margins.pdf",
+      all: 12,
+      centre: true,
+    })) as unknown as Answer
+    assert.equal(margins.command, "margins")
+    assert.ok(margins.flags.includes("--all"))
+    assert.ok(margins.flags.includes("--centre"))
+
+    const greyscale = (await h.provider.transform(h.workspace, {
+      op: "greyscale",
+      files: ["sample.pdf"],
+      outPath: "outputs/grey.pdf",
+      noMarkup: true,
+    })) as unknown as Answer
+    assert.equal(greyscale.command, "greyscale")
+    assert.ok(greyscale.flags.includes("--no-markup"))
+
+    const pdfaCheck = (await h.provider.transform(h.workspace, {
+      op: "pdfa",
+      files: ["sample.pdf"],
+      checkOnly: true,
+    })) as unknown as Answer
+    assert.equal(pdfaCheck.command, "pdfa")
+    assert.ok(pdfaCheck.flags.includes("--check"))
+    assert.equal(pdfaCheck.flags.includes("-o"), false)
+
+    const pdfaWrite = (await h.provider.transform(h.workspace, {
+      op: "pdfa",
+      files: ["sample.pdf"],
+      outPath: "outputs/archive.pdf",
+    })) as unknown as Answer
+    assert.equal(pdfaWrite.command, "pdfa")
+    assert.ok(pdfaWrite.flags.includes("-o"))
+
+    const wmRemove = (await h.provider.transform(h.workspace, {
+      op: "remove_watermarks",
+      files: ["sample.pdf"],
+      outPath: "outputs/clean.pdf",
+      remove: "all",
+    })) as unknown as Answer
+    assert.equal(wmRemove.command, "watermarks")
+    assert.ok(wmRemove.flags.includes("--remove"))
+
+    const accRepair = (await h.provider.transform(h.workspace, {
+      op: "accessibility_repair",
+      files: ["sample.pdf"],
+      outPath: "outputs/accessible.pdf",
+      title: "Report",
+      lang: "en",
+      alts: ["1:1=Chart showing revenue"],
+      decoratives: ["1:2"],
+    })) as unknown as Answer
+    assert.equal(accRepair.command, "accessibility-repair")
+    for (const flag of ["--title", "--lang", "--alt", "--decorative"]) {
+      assert.ok(accRepair.flags.includes(flag), `accessibility-repair missing ${flag}`)
+    }
+
+    const hf = (await h.provider.annotate(h.workspace, {
+      op: "header_footer",
+      file: "sample.pdf",
+      outPath: "outputs/hf.pdf",
+      topLeft: "{title}",
+      bottomRight: "{page}/{pages}",
+      skipFirst: true,
+      margin: 24,
+    })) as unknown as Answer
+    assert.equal(hf.command, "header-footer")
+    for (const flag of ["--top-left", "--bottom-right", "--skip-first", "--margin"]) {
+      assert.ok(hf.flags.includes(flag), `header-footer missing ${flag}`)
+    }
+
+    const flat = (await h.provider.form(h.workspace, {
+      op: "flatten",
+      file: "sample.pdf",
+      outPath: "outputs/flat-all.pdf",
+      annotations: true,
+    })) as unknown as Answer
+    assert.equal(flat.command, "form flatten")
+    assert.ok(flat.flags.includes("--annotations"))
+  } finally {
+    h.cleanup()
   }
 })
