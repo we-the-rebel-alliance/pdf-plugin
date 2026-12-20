@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "upstream": {
     "repository": "anomalyco/darkline",
-    "commit": "4bb67b36ad796df38636b937e23631f845661c3e",
+    "commit": "9709f6dc7c790b9cce61b83821996efe228cff5f",
     "license": "MIT OR Apache-2.0",
     "rustToolchain": "1.99.1"
   },

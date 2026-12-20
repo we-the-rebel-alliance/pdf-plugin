@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/pdf-plugin",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Read, search, OCR, render, compare, annotate, fill forms, redact and edit PDF files locally with Darkline",
   "license": "MIT",
@@ -305,10 +305,11 @@
               "type": "string",
               "enum": [
                 "png",
-                "jpeg"
+                "jpeg",
+                "webp"
               ],
               "title": "Image format",
-              "description": "Output image format (png or jpeg)."
+              "description": "Output image format (png, jpeg, or webp)."
             },
             "dpi": {
               "type": "number",
@@ -335,8 +336,13 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100,
-              "title": "JPEG quality",
-              "description": "JPEG quality from 1 to 100."
+              "title": "Image quality",
+              "description": "Lossy image quality from 1 to 100."
+            },
+            "darkPages": {
+              "type": "boolean",
+              "title": "Dark pages",
+              "description": "Render light text on dark paper without modifying the PDF."
             },
             "background": {
               "type": "string",
@@ -406,7 +412,14 @@
                 "resize",
                 "compress",
                 "repair",
-                "images_to_pdf"
+                "images_to_pdf",
+                "nup",
+                "booklet",
+                "margins",
+                "greyscale",
+                "pdfa",
+                "remove_watermarks",
+                "accessibility_repair"
               ],
               "title": "Transform operation",
               "description": "Which PDF transformation to apply."
@@ -426,7 +439,7 @@
               "type": "string",
               "minLength": 1,
               "title": "Output path",
-              "description": "The result path, a template with {n} for split, or nothing for repair with checkOnly."
+              "description": "The result path, a template with {n} for split, or omitted for repair or pdfa with checkOnly."
             },
             "pages": {
               "type": "string",
@@ -480,10 +493,15 @@
               "title": "Highest resolution",
               "description": "With images, the highest resolution images keep, as drawn."
             },
+            "linearize": {
+              "type": "boolean",
+              "title": "Linearise PDF",
+              "description": "For compress, write a linearised PDF for fast web view."
+            },
             "checkOnly": {
               "type": "boolean",
               "title": "Check only",
-              "description": "For repair, report the damage without writing anything."
+              "description": "For repair or pdfa, check and report without writing anything."
             },
             "every": {
               "type": "integer",
@@ -524,12 +542,12 @@
               "type": "number",
               "minimum": 0,
               "title": "Margin",
-              "description": "Margin on fixed page sizes, in points."
+              "description": "Margin in points."
             },
             "landscape": {
               "type": "boolean",
               "title": "Landscape",
-              "description": "Swap the width and height of a fixed page size."
+              "description": "Swap the width and height of a fixed sheet or page size."
             },
             "outline": {
               "type": "string",
@@ -540,6 +558,132 @@
               ],
               "title": "Outline",
               "description": "What happens to the outline in the result."
+            },
+            "perSheet": {
+              "type": "integer",
+              "enum": [
+                2,
+                4,
+                6,
+                9,
+                16
+              ],
+              "title": "Pages per sheet",
+              "description": "For nup, pages per sheet (2, 4, 6, 9, or 16)."
+            },
+            "sheet": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Sheet size",
+              "description": "For nup or booklet: \"a4\", \"letter\", or WxH."
+            },
+            "order": {
+              "type": "string",
+              "enum": [
+                "row",
+                "col",
+                "rtl"
+              ],
+              "title": "Grid order",
+              "description": "For nup, cell placement order: row, col, or rtl."
+            },
+            "gutter": {
+              "type": "number",
+              "minimum": 0,
+              "title": "Gutter",
+              "description": "Space between imposed cells or pages, in points."
+            },
+            "noAutoRotate": {
+              "type": "boolean",
+              "title": "Keep orientation",
+              "description": "For nup, do not rotate source pages to fit cells."
+            },
+            "rtl": {
+              "type": "boolean",
+              "title": "Right-to-left binding",
+              "description": "For booklet, lay out for right-to-left binding."
+            },
+            "top": {
+              "type": "number",
+              "minimum": 0,
+              "title": "Top margin",
+              "description": "For margins, space added above each page in points."
+            },
+            "right": {
+              "type": "number",
+              "minimum": 0,
+              "title": "Right margin",
+              "description": "For margins, space added on the right of each page in points."
+            },
+            "bottom": {
+              "type": "number",
+              "minimum": 0,
+              "title": "Bottom margin",
+              "description": "For margins, space added below each page in points."
+            },
+            "left": {
+              "type": "number",
+              "minimum": 0,
+              "title": "Left margin",
+              "description": "For margins, space added on the left of each page in points."
+            },
+            "all": {
+              "type": "number",
+              "minimum": 0,
+              "title": "All margins",
+              "description": "For margins, space added on all four sides in points."
+            },
+            "centre": {
+              "type": "boolean",
+              "title": "Centre page",
+              "description": "For margins, keep content centred in the expanded page."
+            },
+            "noMarkup": {
+              "type": "boolean",
+              "title": "Keep markup colour",
+              "description": "For greyscale, leave annotations and markup in colour."
+            },
+            "remove": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Watermark IDs",
+              "description": "For remove_watermarks, comma-separated IDs or \"all\"."
+            },
+            "title": {
+              "type": "string",
+              "title": "Document title",
+              "description": "For accessibility_repair, set Info /Title and XMP dc:title."
+            },
+            "lang": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Document language",
+              "description": "For accessibility_repair, set BCP 47 language tag (e.g. en)."
+            },
+            "alts": {
+              "type": "array",
+              "title": "Figure alt text",
+              "description": "For accessibility_repair, \"PAGE:INDEX=TEXT\" entries (1-based).",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 32
+            },
+            "decoratives": {
+              "type": "array",
+              "title": "Decorative figures",
+              "description": "For accessibility_repair, \"PAGE:INDEX\" entries (1-based).",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 32
+            },
+            "noAuto": {
+              "type": "boolean",
+              "title": "Skip automatic fixes",
+              "description": "For accessibility_repair, apply only explicit title, lang, or figure fixes."
             }
           },
           "required": [
@@ -686,10 +830,11 @@
                 "stamp",
                 "number",
                 "link",
-                "metadata"
+                "metadata",
+                "header_footer"
               ],
               "title": "Operation",
-              "description": "Which annotation, numbering, link or metadata change to make."
+              "description": "Which annotation, numbering, link, metadata, or header/footer change to make."
             },
             "file": {
               "type": "string",
@@ -845,6 +990,53 @@
               "type": "string",
               "title": "Keywords",
               "description": "The document keywords."
+            },
+            "topLeft": {
+              "type": "string",
+              "title": "Top-left text",
+              "description": "For header_footer, text at the top left (supports {page}, {pages}, {date}, {title}, {file})."
+            },
+            "topCenter": {
+              "type": "string",
+              "title": "Top-centre text",
+              "description": "For header_footer, text at the top centre."
+            },
+            "topRight": {
+              "type": "string",
+              "title": "Top-right text",
+              "description": "For header_footer, text at the top right."
+            },
+            "bottomLeft": {
+              "type": "string",
+              "title": "Bottom-left text",
+              "description": "For header_footer, text at the bottom left."
+            },
+            "bottomCenter": {
+              "type": "string",
+              "title": "Bottom-centre text",
+              "description": "For header_footer, text at the bottom centre."
+            },
+            "bottomRight": {
+              "type": "string",
+              "title": "Bottom-right text",
+              "description": "For header_footer, text at the bottom right."
+            },
+            "date": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Date label",
+              "description": "For header_footer, date string for {date} (default today YYYY-MM-DD)."
+            },
+            "margin": {
+              "type": "number",
+              "minimum": 0,
+              "title": "Edge margin",
+              "description": "For header_footer, distance from the page edge in points."
+            },
+            "skipFirst": {
+              "type": "boolean",
+              "title": "Skip first page",
+              "description": "For header_footer, leave page 1 without headers or footers."
             }
           },
           "required": [
@@ -928,6 +1120,11 @@
               "minLength": 1,
               "title": "Pages",
               "description": "Pages whose fields are flattened."
+            },
+            "annotations": {
+              "type": "boolean",
+              "title": "Flatten annotations",
+              "description": "For flatten, also flatten annotations into the page content."
             }
           },
           "required": [

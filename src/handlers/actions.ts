@@ -52,9 +52,9 @@ export function planRenderHandler(deps: HandlerDeps): MethodHandler {
     async run(input) {
       try {
         const ws = workspaceOf(deps)
-        const raw = input as { readonly file: string; readonly output?: string; readonly sheet?: string; readonly format?: "png" | "jpeg" }
+        const raw = input as { readonly file: string; readonly output?: string; readonly sheet?: string; readonly format?: "png" | "jpeg" | "webp" }
         const file = confinePath(ws, raw.file, "read")
-        const extension = raw.format === "jpeg" ? "jpg" : "png"
+        const extension = raw.format === "jpeg" ? "jpg" : raw.format === "webp" ? "webp" : "png"
         const named = raw.output ?? DEFAULT_RENDER_TEMPLATE
         const template = named.endsWith(`.${extension}`) ? named : `${named}.${extension}`
         const folder = confinePath(ws, folderOf(template), "dir")
@@ -123,12 +123,16 @@ export function planTransformHandler(deps: HandlerDeps): MethodHandler {
           throw new RegisterError(refusal("INPUT_INVALID", "At least one input file is required.", "Provide one or more workspace files."))
         }
         const files = raw.files.map((item) => confinePath(ws, item, "read").absolute)
-        if (raw.op === "repair" && raw.checkOnly === true) {
+        if ((raw.op === "repair" || raw.op === "pdfa") && raw.checkOnly === true) {
           const req: TransformRequest = { ...raw, files, outPath: undefined }
           return {
             method: "transform",
             output: { operation: req.op, outputPath: files[0] as string },
-            changes: ["Check the file for damage and report it, without writing anything."],
+            changes: [
+              raw.op === "pdfa"
+                ? "Check PDF/A-2b preflight without writing anything."
+                : "Check the file for damage and report it, without writing anything.",
+            ],
             cost: LOCAL_COST,
             trust: TRUST,
             payload: req,
@@ -276,6 +280,8 @@ function annotateChange(raw: AnnotateRequest): string {
       return `Add a link on page ${raw.page ?? "?"} in box ${raw.box ?? "?"} to ${raw.uri ?? raw.dest ?? `page ${raw.gotoPage ?? "?"}`}.`
     case "metadata":
       return "Set the document metadata named in the plan."
+    case "header_footer":
+      return "Add headers and footers to the selected pages."
     default:
       return `Apply "${String(raw.op)}".`
   }

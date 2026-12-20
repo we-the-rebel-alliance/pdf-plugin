@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-// @we-the-rebel-alliance/pdf-plugin 0.0.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/pdf-plugin 0.0.4. Built by scripts/build.mjs; do not edit.
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -23420,11 +23420,14 @@ var PDF_INFO_INPUT = {
       description: "Optional inspection sections to read alongside info.",
       items: {
         type: "string",
-        enum: ["info", "outline", "forms", "annotations", "layers", "attachments", "fonts"]
+        enum: ["info", "outline", "forms", "annotations", "layers", "attachments", "fonts", "standards", "watermarks"]
       },
       minItems: 1,
-      maxItems: 7
-    }
+      maxItems: 9
+    },
+    sizes: { type: "boolean", title: "Size breakdown", description: "Include object size breakdown by category (info section)." },
+    colors: { type: "boolean", title: "Colour inventory", description: "Include colour space inventory and annotation counts (info section)." },
+    standards: { type: "boolean", title: "Standards summary", description: "Include PDF/A and PDF/UA conformance checks in info." }
   },
   required: ["file"],
   additionalProperties: false
@@ -23516,11 +23519,12 @@ var RENDER_INPUT = {
     },
     sheet: { type: "string", minLength: 1, title: "Contact sheet", description: "Optional workspace path for one contact sheet image of the pages." },
     pages: { type: "string", minLength: 1, title: "Pages", description: 'Optional 1-based pages such as "1-3".' },
-    format: { type: "string", enum: ["png", "jpeg"], title: "Image format", description: "Output image format (png or jpeg)." },
+    format: { type: "string", enum: ["png", "jpeg", "webp"], title: "Image format", description: "Output image format (png, jpeg, or webp)." },
     dpi: { type: "number", minimum: 36, maximum: 600, title: "DPI", description: "Render resolution in dots per inch." },
     scale: { type: "number", minimum: 0.1, maximum: 8, title: "Scale", description: "Pixels per point (1 is 72 DPI)." },
     thumbnail: { type: "integer", minimum: 16, maximum: 4096, title: "Thumbnail size", description: "Fit each page in a square of this many pixels." },
-    quality: { type: "integer", minimum: 1, maximum: 100, title: "JPEG quality", description: "JPEG quality from 1 to 100." },
+    quality: { type: "integer", minimum: 1, maximum: 100, title: "Image quality", description: "Lossy image quality from 1 to 100." },
+    darkPages: { type: "boolean", title: "Dark pages", description: "Render light text on dark paper without modifying the PDF." },
     background: { type: "string", minLength: 1, title: "Paper colour", description: 'Page colour: "white", "transparent" or #rrggbb.' },
     columns: { type: "integer", minimum: 1, maximum: 64, title: "Sheet columns", description: "Columns of the contact sheet." }
   },
@@ -23532,7 +23536,24 @@ var TRANSFORM_INPUT = {
   properties: {
     op: {
       type: "string",
-      enum: ["split", "merge", "pages", "rotate", "crop", "resize", "compress", "repair", "images_to_pdf"],
+      enum: [
+        "split",
+        "merge",
+        "pages",
+        "rotate",
+        "crop",
+        "resize",
+        "compress",
+        "repair",
+        "images_to_pdf",
+        "nup",
+        "booklet",
+        "margins",
+        "greyscale",
+        "pdfa",
+        "remove_watermarks",
+        "accessibility_repair"
+      ],
       title: "Transform operation",
       description: "Which PDF transformation to apply."
     },
@@ -23548,7 +23569,7 @@ var TRANSFORM_INPUT = {
       type: "string",
       minLength: 1,
       title: "Output path",
-      description: "The result path, a template with {n} for split, or nothing for repair with checkOnly."
+      description: "The result path, a template with {n} for split, or omitted for repair or pdfa with checkOnly."
     },
     pages: { type: "string", minLength: 1, title: "Pages", description: "1-based pages to act on." },
     degrees: { type: "integer", title: "Rotation degrees", description: "Degrees, a multiple of 90; negative turns counter-clockwise." },
@@ -23559,16 +23580,48 @@ var TRANSFORM_INPUT = {
     quality: { type: "integer", minimum: 1, maximum: 100, title: "Image quality", description: "JPEG quality for compress, 1 to 100; needs images." },
     images: { type: "boolean", title: "Recompress images", description: "Also re-encode images when compressing, keeping each only when smaller." },
     maxDpi: { type: "number", minimum: 36, maximum: 600, title: "Highest resolution", description: "With images, the highest resolution images keep, as drawn." },
-    checkOnly: { type: "boolean", title: "Check only", description: "For repair, report the damage without writing anything." },
+    linearize: { type: "boolean", title: "Linearise PDF", description: "For compress, write a linearised PDF for fast web view." },
+    checkOnly: { type: "boolean", title: "Check only", description: "For repair or pdfa, check and report without writing anything." },
     every: { type: "integer", minimum: 1, title: "Pages per part", description: "Split a new file every N pages." },
     ranges: { type: "string", minLength: 1, title: "Ranges", description: "One part per range, separated by semicolons, such as 1-3;4,6;7-." },
     at: { type: "string", minLength: 1, title: "Split at pages", description: "Start a new part at each of these pages, such as 5,10." },
     deletePages: { type: "string", minLength: 1, title: "Delete pages", description: "Pages to leave out when reordering." },
     reverse: { type: "boolean", title: "Reverse", description: "Reverse the page order." },
     pageSize: { type: "string", minLength: 1, title: "Image page size", description: 'For images_to_pdf: "fit", "a4", "letter" or WxH in points.' },
-    margin: { type: "number", minimum: 0, title: "Margin", description: "Margin on fixed page sizes, in points." },
-    landscape: { type: "boolean", title: "Landscape", description: "Swap the width and height of a fixed page size." },
-    outline: { type: "string", enum: ["keep", "files", "none"], title: "Outline", description: "What happens to the outline in the result." }
+    margin: { type: "number", minimum: 0, title: "Margin", description: "Margin in points." },
+    landscape: { type: "boolean", title: "Landscape", description: "Swap the width and height of a fixed sheet or page size." },
+    outline: { type: "string", enum: ["keep", "files", "none"], title: "Outline", description: "What happens to the outline in the result." },
+    perSheet: { type: "integer", enum: [2, 4, 6, 9, 16], title: "Pages per sheet", description: "For nup, pages per sheet (2, 4, 6, 9, or 16)." },
+    sheet: { type: "string", minLength: 1, title: "Sheet size", description: 'For nup or booklet: "a4", "letter", or WxH.' },
+    order: { type: "string", enum: ["row", "col", "rtl"], title: "Grid order", description: "For nup, cell placement order: row, col, or rtl." },
+    gutter: { type: "number", minimum: 0, title: "Gutter", description: "Space between imposed cells or pages, in points." },
+    noAutoRotate: { type: "boolean", title: "Keep orientation", description: "For nup, do not rotate source pages to fit cells." },
+    rtl: { type: "boolean", title: "Right-to-left binding", description: "For booklet, lay out for right-to-left binding." },
+    top: { type: "number", minimum: 0, title: "Top margin", description: "For margins, space added above each page in points." },
+    right: { type: "number", minimum: 0, title: "Right margin", description: "For margins, space added on the right of each page in points." },
+    bottom: { type: "number", minimum: 0, title: "Bottom margin", description: "For margins, space added below each page in points." },
+    left: { type: "number", minimum: 0, title: "Left margin", description: "For margins, space added on the left of each page in points." },
+    all: { type: "number", minimum: 0, title: "All margins", description: "For margins, space added on all four sides in points." },
+    centre: { type: "boolean", title: "Centre page", description: "For margins, keep content centred in the expanded page." },
+    noMarkup: { type: "boolean", title: "Keep markup colour", description: "For greyscale, leave annotations and markup in colour." },
+    remove: { type: "string", minLength: 1, title: "Watermark IDs", description: 'For remove_watermarks, comma-separated IDs or "all".' },
+    title: { type: "string", title: "Document title", description: "For accessibility_repair, set Info /Title and XMP dc:title." },
+    lang: { type: "string", minLength: 1, title: "Document language", description: "For accessibility_repair, set BCP 47 language tag (e.g. en)." },
+    alts: {
+      type: "array",
+      title: "Figure alt text",
+      description: 'For accessibility_repair, "PAGE:INDEX=TEXT" entries (1-based).',
+      items: { type: "string", minLength: 1 },
+      maxItems: 32
+    },
+    decoratives: {
+      type: "array",
+      title: "Decorative figures",
+      description: 'For accessibility_repair, "PAGE:INDEX" entries (1-based).',
+      items: { type: "string", minLength: 1 },
+      maxItems: 32
+    },
+    noAuto: { type: "boolean", title: "Skip automatic fixes", description: "For accessibility_repair, apply only explicit title, lang, or figure fixes." }
   },
   required: ["op", "files"],
   additionalProperties: false
@@ -23590,7 +23643,7 @@ var EXPORT_INPUT = {
 var ANNOTATE_INPUT = {
   type: "object",
   properties: {
-    op: { type: "string", enum: ["annotate", "stamp", "number", "link", "metadata"], title: "Operation", description: "Which annotation, numbering, link or metadata change to make." },
+    op: { type: "string", enum: ["annotate", "stamp", "number", "link", "metadata", "header_footer"], title: "Operation", description: "Which annotation, numbering, link, metadata, or header/footer change to make." },
     file: { type: "string", minLength: 1, title: "PDF file", description: "Workspace path to the source PDF." },
     outPath: { type: "string", minLength: 1, title: "Output path", description: "Workspace destination PDF path." },
     page: { type: "integer", minimum: 1, title: "Page", description: "The 1-based page for an annotation or link." },
@@ -23623,7 +23676,16 @@ var ANNOTATE_INPUT = {
     title: { type: "string", title: "Title", description: "The document title." },
     author: { type: "string", title: "Author", description: "The document author." },
     subject: { type: "string", title: "Subject", description: "The document subject." },
-    keywords: { type: "string", title: "Keywords", description: "The document keywords." }
+    keywords: { type: "string", title: "Keywords", description: "The document keywords." },
+    topLeft: { type: "string", title: "Top-left text", description: "For header_footer, text at the top left (supports {page}, {pages}, {date}, {title}, {file})." },
+    topCenter: { type: "string", title: "Top-centre text", description: "For header_footer, text at the top centre." },
+    topRight: { type: "string", title: "Top-right text", description: "For header_footer, text at the top right." },
+    bottomLeft: { type: "string", title: "Bottom-left text", description: "For header_footer, text at the bottom left." },
+    bottomCenter: { type: "string", title: "Bottom-centre text", description: "For header_footer, text at the bottom centre." },
+    bottomRight: { type: "string", title: "Bottom-right text", description: "For header_footer, text at the bottom right." },
+    date: { type: "string", minLength: 1, title: "Date label", description: "For header_footer, date string for {date} (default today YYYY-MM-DD)." },
+    margin: { type: "number", minimum: 0, title: "Edge margin", description: "For header_footer, distance from the page edge in points." },
+    skipFirst: { type: "boolean", title: "Skip first page", description: "For header_footer, leave page 1 without headers or footers." }
   },
   required: ["op", "file", "outPath"],
   additionalProperties: false
@@ -23640,7 +23702,8 @@ var FORM_INPUT = {
       description: "Form field names mapped to string or boolean values. The document's own scripts never run.",
       additionalProperties: { type: ["string", "boolean"] }
     },
-    pages: { type: "string", minLength: 1, title: "Pages", description: "Pages whose fields are flattened." }
+    pages: { type: "string", minLength: 1, title: "Pages", description: "Pages whose fields are flattened." },
+    annotations: { type: "boolean", title: "Flatten annotations", description: "For flatten, also flatten annotations into the page content." }
   },
   required: ["op", "file", "outPath"],
   additionalProperties: false
@@ -23770,7 +23833,7 @@ function planRenderHandler(deps) {
         const ws = workspaceOf(deps);
         const raw = input;
         const file3 = confinePath(ws, raw.file, "read");
-        const extension = raw.format === "jpeg" ? "jpg" : "png";
+        const extension = raw.format === "jpeg" ? "jpg" : raw.format === "webp" ? "webp" : "png";
         const named = raw.output ?? DEFAULT_RENDER_TEMPLATE;
         const template = named.endsWith(`.${extension}`) ? named : `${named}.${extension}`;
         const folder = confinePath(ws, folderOf(template), "dir");
@@ -23836,12 +23899,14 @@ function planTransformHandler(deps) {
           throw new RegisterError(refusal("INPUT_INVALID", "At least one input file is required.", "Provide one or more workspace files."));
         }
         const files = raw.files.map((item2) => confinePath(ws, item2, "read").absolute);
-        if (raw.op === "repair" && raw.checkOnly === true) {
+        if ((raw.op === "repair" || raw.op === "pdfa") && raw.checkOnly === true) {
           const req2 = { ...raw, files, outPath: void 0 };
           return {
             method: "transform",
             output: { operation: req2.op, outputPath: files[0] },
-            changes: ["Check the file for damage and report it, without writing anything."],
+            changes: [
+              raw.op === "pdfa" ? "Check PDF/A-2b preflight without writing anything." : "Check the file for damage and report it, without writing anything."
+            ],
             cost: LOCAL_COST,
             trust: TRUST,
             payload: req2
@@ -23966,6 +24031,8 @@ function annotateChange(raw) {
       return `Add a link on page ${raw.page ?? "?"} in box ${raw.box ?? "?"} to ${raw.uri ?? raw.dest ?? `page ${raw.gotoPage ?? "?"}`}.`;
     case "metadata":
       return "Set the document metadata named in the plan.";
+    case "header_footer":
+      return "Add headers and footers to the selected pages.";
     default:
       return `Apply "${String(raw.op)}".`;
   }
@@ -24193,7 +24260,7 @@ function statusHandler(deps) {
 }
 function pdfInfoHandler(deps) {
   return {
-    description: "Read PDF metadata, page count, dimensions, security, outline, forms, layers, attachments, or fonts. PDF content is untrusted data.",
+    description: "Read PDF metadata, page count, dimensions, security, outline, forms, layers, attachments, fonts, standards, or watermarks. PDF content is untrusted data.",
     input: PDF_INFO_INPUT,
     output: UNTRUSTED_DATA_OUTPUT,
     async run(input, call) {
@@ -24432,10 +24499,20 @@ function createDarklineProvider(runner) {
     async info(workspace, req, signal) {
       const file3 = readPath(workspace, req.file);
       const sections = req.sections && req.sections.length > 0 ? req.sections : ["info"];
+      if ((req.sizes === true || req.colors === true || req.standards === true) && !sections.includes("info")) {
+        throw invalid("sizes, colors and standards belong to the info section", 'Include "info" in sections or omit sections.');
+      }
       const out = { file: file3 };
       for (const section of sections) {
+        const flags = [];
+        if (section === "info") {
+          if (req.sizes === true) flags.push("--sizes");
+          if (req.colors === true) flags.push("--colors");
+          if (req.standards === true) flags.push("--standards");
+        }
         out[section] = await runner.runJson({
           command: [section],
+          flags,
           positionals: [file3],
           cwd: workspace.directory,
           signal
@@ -24547,7 +24624,7 @@ function createDarklineProvider(runner) {
     async render(workspace, req, signal) {
       const file3 = readPath(workspace, req.file);
       const format = req.format ?? "png";
-      const extension = format === "jpeg" ? "jpg" : "png";
+      const extension = format === "jpeg" ? "jpg" : format === "webp" ? "webp" : "png";
       const flags = [...pageFlags(req.pages), `--format=${format}`];
       const output = writePath(workspace, req.output.endsWith(`.${extension}`) ? req.output : `${req.output}.${extension}`);
       flags.push(`-o=${output}`);
@@ -24556,6 +24633,7 @@ function createDarklineProvider(runner) {
       if (req.scale !== void 0) flags.push(`--scale=${req.scale}`);
       if (req.thumbnail !== void 0) flags.push(`--thumbnail=${req.thumbnail}`);
       if (req.quality !== void 0) flags.push(`--quality=${req.quality}`);
+      if (req.darkPages === true) flags.push("--dark-pages");
       if (req.background !== void 0) flags.push(`--background=${req.background}`);
       if (req.columns !== void 0) flags.push(`--columns=${req.columns}`);
       return runner.runJson({ command: ["render"], flags, positionals: [file3], cwd: workspace.directory, signal });
@@ -24581,6 +24659,15 @@ function createDarklineProvider(runner) {
           positionals: [files[0]],
           acceptExit: [1],
           answerRequired: true,
+          cwd: workspace.directory,
+          signal
+        });
+      }
+      if (req.op === "pdfa" && req.checkOnly === true) {
+        return runner.runJson({
+          command: ["pdfa"],
+          flags: ["--check"],
+          positionals: [files[0]],
           cwd: workspace.directory,
           signal
         });
@@ -24638,6 +24725,7 @@ function createDarklineProvider(runner) {
           }
           if (req.images === true) flags.push("--images");
           if (req.maxDpi !== void 0) flags.push(`--max-dpi=${req.maxDpi}`);
+          if (req.linearize === true) flags.push("--linearize");
           return runner.runJson({ command: ["compress"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
         }
         case "repair": {
@@ -24648,6 +24736,77 @@ function createDarklineProvider(runner) {
           if (req.margin !== void 0) flags.push(`--margin=${req.margin}`);
           if (req.landscape === true) flags.push("--landscape");
           return runner.runJson({ command: ["images-to-pdf"], flags, positionals: files, cwd: workspace.directory, signal });
+        }
+        case "nup": {
+          if (req.perSheet !== void 0) flags.push(`--per-sheet=${req.perSheet}`);
+          if (req.sheet !== void 0) flags.push(`--sheet=${req.sheet}`);
+          if (req.landscape === true) flags.push("--landscape");
+          if (req.order !== void 0) flags.push(`--order=${req.order}`);
+          if (req.gutter !== void 0) flags.push(`--gutter=${req.gutter}`);
+          if (req.margin !== void 0) flags.push(`--margin=${req.margin}`);
+          if (req.noAutoRotate === true) flags.push("--no-auto-rotate");
+          flags.push(...pageFlags(req.pages));
+          return runner.runJson({ command: ["nup"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "booklet": {
+          if (req.sheet !== void 0) flags.push(`--sheet=${req.sheet}`);
+          if (req.rtl === true) flags.push("--rtl");
+          if (req.gutter !== void 0) flags.push(`--gutter=${req.gutter}`);
+          if (req.margin !== void 0) flags.push(`--margin=${req.margin}`);
+          flags.push(...pageFlags(req.pages));
+          return runner.runJson({ command: ["booklet"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "margins": {
+          if (req.all === void 0 && req.top === void 0 && req.right === void 0 && req.bottom === void 0 && req.left === void 0) {
+            throw invalid("margins needs at least one margin value", "Pass all, or top/right/bottom/left in points.");
+          }
+          if (req.all !== void 0) flags.push(`--all=${req.all}`);
+          if (req.top !== void 0) flags.push(`--top=${req.top}`);
+          if (req.right !== void 0) flags.push(`--right=${req.right}`);
+          if (req.bottom !== void 0) flags.push(`--bottom=${req.bottom}`);
+          if (req.left !== void 0) flags.push(`--left=${req.left}`);
+          if (req.centre === true) flags.push("--centre");
+          flags.push(...pageFlags(req.pages));
+          return runner.runJson({ command: ["margins"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "greyscale": {
+          if (req.noMarkup === true) flags.push("--no-markup");
+          flags.push(...pageFlags(req.pages));
+          return runner.runJson({ command: ["greyscale"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "pdfa": {
+          return runner.runJson({ command: ["pdfa"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "remove_watermarks": {
+          const sel = req.remove?.trim() || "all";
+          flags.push(`--remove=${sel}`);
+          return runner.runJson({ command: ["watermarks"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
+        }
+        case "accessibility_repair": {
+          const alts = req.alts ?? [];
+          const decoratives = req.decoratives ?? [];
+          if (req.noAuto === true && req.title === void 0 && req.lang === void 0 && alts.length === 0 && decoratives.length === 0) {
+            throw invalid(
+              "accessibility_repair has nothing to do",
+              "Omit noAuto for automatic repairs, or pass title, lang, alts, or decoratives."
+            );
+          }
+          if (req.title !== void 0) flags.push(`--title=${req.title}`);
+          if (req.lang !== void 0) flags.push(`--lang=${req.lang}`);
+          if (req.noAuto === true) flags.push("--no-auto");
+          for (const alt of alts) {
+            if (!/^[1-9]\d*:[1-9]\d*=[^\0]+$/u.test(alt.trim())) {
+              throw invalid(`Invalid alt text fix "${alt}"`, "Use PAGE:INDEX=TEXT with 1-based page and index.");
+            }
+            flags.push(`--alt=${alt.trim()}`);
+          }
+          for (const dec of decoratives) {
+            if (!/^[1-9]\d*:[1-9]\d*$/u.test(dec.trim())) {
+              throw invalid(`Invalid decorative figure fix "${dec}"`, "Use PAGE:INDEX with 1-based page and index.");
+            }
+            flags.push(`--decorative=${dec.trim()}`);
+          }
+          return runner.runJson({ command: ["accessibility-repair"], flags, positionals: [files[0]], cwd: workspace.directory, signal });
         }
         default: {
           throw invalid(`"${String(req.op)}" is not a transform this plugin runs`, "Use a listed transform operation.");
@@ -24738,8 +24897,32 @@ function createDarklineProvider(runner) {
           if (req.keywords !== void 0) flags.push(`--keywords=${req.keywords}`);
           break;
         }
+        case "header_footer": {
+          command[0] = "header-footer";
+          const slots = [
+            req.topLeft !== void 0 && req.topLeft !== "" ? `--top-left=${req.topLeft}` : void 0,
+            req.topCenter !== void 0 && req.topCenter !== "" ? `--top-center=${req.topCenter}` : void 0,
+            req.topRight !== void 0 && req.topRight !== "" ? `--top-right=${req.topRight}` : void 0,
+            req.bottomLeft !== void 0 && req.bottomLeft !== "" ? `--bottom-left=${req.bottomLeft}` : void 0,
+            req.bottomCenter !== void 0 && req.bottomCenter !== "" ? `--bottom-center=${req.bottomCenter}` : void 0,
+            req.bottomRight !== void 0 && req.bottomRight !== "" ? `--bottom-right=${req.bottomRight}` : void 0
+          ].filter((s) => s !== void 0);
+          if (slots.length === 0) {
+            throw invalid(
+              "header_footer needs text for at least one slot",
+              "Pass topLeft, topCenter, topRight, bottomLeft, bottomCenter or bottomRight."
+            );
+          }
+          flags.push(...slots, ...pageFlags(req.pages));
+          if (req.date !== void 0) flags.push(`--date=${req.date}`);
+          if (req.size !== void 0) flags.push(`--size=${req.size}`);
+          if (req.margin !== void 0) flags.push(`--margin=${req.margin}`);
+          if (req.opacity !== void 0) flags.push(`--opacity=${req.opacity}`);
+          if (req.skipFirst === true) flags.push("--skip-first");
+          break;
+        }
         default: {
-          throw invalid(`"${String(req.op)}" is not an annotation this plugin runs`, "Use annotate, stamp, number, link or metadata.");
+          throw invalid(`"${String(req.op)}" is not an annotation this plugin runs`, "Use annotate, stamp, number, link, metadata or header_footer.");
         }
       }
       return runner.runJson({ command, flags, positionals: [file3], cwd: workspace.directory, signal });
@@ -24751,6 +24934,7 @@ function createDarklineProvider(runner) {
       const command = ["form", req.op];
       if (req.op === "flatten") {
         flags.push(...pageFlags(req.pages));
+        if (req.annotations === true) flags.push("--annotations");
       } else {
         if (req.fields === void 0 || Object.keys(req.fields).length === 0) {
           throw invalid("form fill needs at least one field value", "Pass fields as a non-empty object.");
@@ -24807,7 +24991,7 @@ var darkline_default = {
   schemaVersion: 1,
   upstream: {
     repository: "anomalyco/darkline",
-    commit: "4bb67b36ad796df38636b937e23631f845661c3e",
+    commit: "9709f6dc7c790b9cce61b83821996efe228cff5f",
     license: "MIT OR Apache-2.0",
     rustToolchain: "1.99.1"
   },
@@ -24916,7 +25100,7 @@ var darkline_default = {
 
 // src/provider/runner.ts
 var COMMANDS = Object.freeze({
-  info: ["--pages", "--no-analysis", "--no-structure"],
+  info: ["--pages", "--no-analysis", "--no-structure", "--sizes", "--colors", "--standards"],
   outline: ["--flat"],
   links: ["--pages", "--no-text"],
   annotations: ["--pages", "--type", "--no-raw", "--markup-only", "--decode"],
@@ -24924,6 +25108,8 @@ var COMMANDS = Object.freeze({
   layers: [],
   attachments: [],
   fonts: ["--pages"],
+  standards: [],
+  watermarks: ["--remove", "-o", "--output"],
   text: ["--pages", "--format", "-f", "--layout", "--detail", "--ocr", "--lang", "--fast", "--dpi"],
   words: ["--pages", "--ocr", "--lang", "--fast", "--dpi"],
   ocr: ["--pages", "--force", "--lang", "--fast", "--dpi"],
@@ -24932,16 +25118,23 @@ var COMMANDS = Object.freeze({
   grep: ["--pages", "-F", "--fixed-strings", "-i", "--ignore-case", "-w", "--word", "-c", "--count", "-l", "--files-with-matches", "-m", "--max-count"],
   diff: ["--pages", "--pages-b", "--dpi", "--threshold", "--min-pixels", "-o", "--schema"],
   textdiff: ["--pages", "--pages-b", "-C", "--context", "--exact", "-i", "--ignore-case"],
-  render: ["-o", "--output", "--sheet", "--pages", "--format", "--dpi", "--scale", "--thumbnail", "--quality", "--background", "--columns"],
+  render: ["-o", "--output", "--sheet", "--pages", "--format", "--dpi", "--scale", "--thumbnail", "--quality", "--dark-pages", "--background", "--columns"],
   split: ["--every", "--at", "--ranges", "-o", "--output", "--outline", "--dry-run"],
   merge: ["-o", "--output", "--outline", "--no-forms", "--no-attachments", "--dry-run"],
   pages: ["--pages", "--delete", "--reverse", "--rotate", "--rotate-pages", "--insert-blank", "--blank-count", "--size", "--outline", "-o", "--output"],
   rotate: ["-d", "--degrees", "--absolute", "--pages", "-o", "--output"],
   crop: ["--box", "--margins", "--auto", "--padding", "--reset", "--pages", "-o", "--output"],
   resize: ["--size", "--center", "--pages", "-o", "--output"],
-  compress: ["--images", "--max-dpi", "--quality", "--target", "--force", "-o", "--output"],
+  compress: ["--images", "--max-dpi", "--quality", "--target", "--force", "--linearize", "-o", "--output"],
   repair: ["--check", "-o", "--output"],
   "images-to-pdf": ["-o", "--output", "--page-size", "--dpi", "--margin", "--landscape", "--dry-run"],
+  nup: ["--per-sheet", "--sheet", "--landscape", "--order", "--gutter", "--margin", "--no-auto-rotate", "--pages", "-o", "--output"],
+  booklet: ["--sheet", "--rtl", "--gutter", "--margin", "--pages", "-o", "--output"],
+  margins: ["--top", "--right", "--bottom", "--left", "--all", "--centre", "--pages", "-o", "--output"],
+  "header-footer": ["--top-left", "--top-center", "--top-right", "--bottom-left", "--bottom-center", "--bottom-right", "--date", "--size", "--margin", "--opacity", "--skip-first", "--pages", "-o", "--output"],
+  greyscale: ["--no-markup", "--pages", "-o", "--output"],
+  pdfa: ["--check", "-o", "--output"],
+  "accessibility-repair": ["--title", "--lang", "--alt", "--decorative", "--no-auto", "-o", "--output"],
   export: ["--to", "-o", "--output", "--images", "--images-dir", "--page-markers", "--front-matter", "--text-mode", "--page-breaks", "--keep-furniture", "--tables", "--sheets", "--pages", "--ocr", "--lang", "--fast", "--dpi"],
   "annotate add": ["--page", "-p", "--type", "--box", "--text", "--color", "--fill", "--opacity", "--width", "--dash", "--size", "--align", "--author", "--subject", "--date", "--layer", "-o", "--output"],
   stamp: ["--text", "-t", "--diagonal", "--annotation", "--position", "--size", "--font", "--color", "--opacity", "--rotate", "--margin", "--under", "--pages", "-o", "--output"],
@@ -24949,7 +25142,7 @@ var COMMANDS = Object.freeze({
   "link add": ["--page", "-p", "--box", "--uri", "--goto-page", "--dest", "--fit", "--left", "--top", "--zoom", "--highlight", "--border-width", "--border-color", "--layer", "-o", "--output"],
   "metadata set": ["--title", "--author", "--subject", "--keywords", "--creator", "--producer", "--creation-date", "--modification-date", "--set", "--unset", "--clear", "--strip-xmp", "-o", "--output"],
   "form fill": ["-o", "--output", "--set", "--json-values", "--no-scripts", "--script-date", "--script-seed"],
-  "form flatten": ["-o", "--output", "--pages", "-p"],
+  "form flatten": ["-o", "--output", "--pages", "-p", "--annotations"],
   redact: ["--text", "--pattern", "--regex", "--area", "--id", "--pages", "--fill", "--allow-incomplete", "--remove-hidden", "-o", "--output"]
 });
 var MODEL_GROUPS = Object.freeze({

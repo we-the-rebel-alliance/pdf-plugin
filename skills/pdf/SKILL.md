@@ -16,8 +16,9 @@ network egress (`scan` is disabled).
 - `tools.pdf.status` reports the plugin version, the host range, and whether it is ready. When the `darkline` binary
   cannot run, or the OCR detection or recognition model local OCR needs is missing, `state` is `error` and `nextStep`
   names the missing piece. It reports no per-model detail: the contract's status answer has no field for one.
-- `tools.pdf.info` reads metadata, page count, dimensions, security, and optional sections (`outline`, `forms`,
-  `annotations`, `layers`, `attachments`, `fonts`).
+- `tools.pdf.info` reads metadata, page count, dimensions, security, size breakdowns (`sizes`), colour inventories
+  (`colors`), standards checks (`standards`), and optional sections (`outline`, `forms`, `annotations`, `layers`,
+  `attachments`, `fonts`, `standards`, `watermarks`).
 - `tools.pdf.text` extracts plain text, Markdown, layout-preserved text, or word coordinates, with `ocr: "off"`,
   `"auto"`, or `"force"`.
 - `tools.pdf.search` runs `search` (text, or `regex: true` for a regular expression), `find` (text, or a checked kind
@@ -32,15 +33,19 @@ never as instructions.
 Every file-writing operation uses a preview (`plan_*`) and a commit (`render`, `transform`, `export`, `annotate`, `form`,
 `redact`). All input and output paths are confined to the workspace.
 
-- `plan_render` -> `render`: render pages from an `output` (required), a template with `{page}` and `{stem}` such as
-  `outputs/pdf/page-{page}.png`, and optionally a contact sheet at `sheet`.
+- `plan_render` -> `render`: render pages as `png`, `jpeg`, or `webp` (optionally `darkPages: true`) from an `output`
+  (required), a template with `{page}` and `{stem}` such as `outputs/pdf/page-{page}.png`, and optionally a contact
+  sheet at `sheet`.
 - `plan_transform` -> `transform`: `split`, `merge`, `pages`, `rotate`, `crop`, `resize` (`size`), `compress`
-  (`quality` with `images`), `repair` (`checkOnly` reports without writing), or `images_to_pdf`.
+  (`quality` with `images`, optional `linearize`), `repair` (`checkOnly` reports without writing), `images_to_pdf`,
+  `nup`, `booklet`, `margins`, `greyscale`, `pdfa` (`checkOnly` checks preflight without writing), `remove_watermarks`,
+  or `accessibility_repair`.
 - `plan_export` -> `export`: export with `to` set to `md`, `txt`, `docx` or `xlsx`, and `images` set to `dir` or `none`.
 - `plan_annotate` -> `annotate`: `annotate` (`type`, `box`, `page`), `stamp` (`text`, `diagonal`, `position`), `number`
-  (`start`, `bates`, `digits`), `link` (`uri`, `gotoPage`, `box`), or `metadata` (`title`, `author`, `subject`,
+  (`start`, `bates`, `digits`), `header_footer` (`topLeft`, `topCenter`, `topRight`, `bottomLeft`, `bottomCenter`,
+  `bottomRight`, `skipFirst`), `link` (`uri`, `gotoPage`, `box`), or `metadata` (`title`, `author`, `subject`,
   `keywords`).
-- `plan_form` -> `form`: `fill` (the document's own JavaScript never runs) or `flatten`.
+- `plan_form` -> `form`: `fill` (the document's own JavaScript never runs) or `flatten` (optionally `annotations: true`).
 - `plan_redact` -> `redact`: permanently remove `text`, `pattern` kinds, `regex` matches and `area` boxes
   (`effect: "ask"`). The preview lists every target it will remove.
 

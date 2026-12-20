@@ -11,5 +11,5 @@ What this repository is for, what it is not for, what it publishes, what it cons
 - **Consumes:**
   - `@we-the-rebel-alliance/plugin-contract` v0.9.0, pinned in `package-lock.json` to commit `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a`;
   - OpenCode `@opencode/plugin` 2.6.4 and `@opencode/sdk` 2.6.4 (host range `>=2.5.1 <2.7.0`, tested on `2.6.4`);
-  - host-installed or configured `darkline` CLI (`anomalyco/darkline` commit `4bb67b36ad79`) and optional local FP16 PP-OCR models.
+  - host-installed or configured `darkline` CLI (`anomalyco/darkline` commit `9709f6dc7c79`, Darkline 1.2.0) and optional local FP16 PP-OCR models.
 - **Run by:** OpenCode hosts that install the plugin; `deploy` does not run it.
