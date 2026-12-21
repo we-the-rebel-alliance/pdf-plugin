@@ -2,6 +2,12 @@
 
 All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this file.
 
+## Unreleased
+
+**Pending changes**
+
+- Move the `@we-the-rebel-alliance/plugin-contract` pin from tag `v0.10.0` (commit `2b82d278d07186852382fba26b51f974f3529466`) to the prerelease tag `v0.0.0-beta` (commit `06404083bb6a9f201e05c95410afefcbee0ca570`), record it as version `0.0.0-beta` in `NOTICE`, `README.md`, `CONTRIBUTING.md` and `docs/reference/contract.md`, and widen the contract pin assertions so a prerelease suffix is accepted.
+
 ## [0.0.5] - 2026-12-20
 
 - Export `presentation.v1.json` and the SVG and PNG icons for neutral and branded hosts.
