@@ -45,6 +45,7 @@ jobs:
           mkdir -p release
           npx --no-install plugin-kit conformance --json > release/conformance.json
           node -e 'const r = JSON.parse(require("node:fs").readFileSync("./release/conformance.json","utf8")); if (r.ok !== true) process.exit(1)'
+          chmod -R a+rX .
           npm pack --pack-destination release
           (cd release && sha256sum -- *.tgz conformance.json > SHA256SUMS)
       - name: Check the files against SHA256SUMS
@@ -56,4 +57,8 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release create "$TAG" release/*.tgz release/conformance.json release/SHA256SUMS --repo "$REPO" --verify-tag --title "$TAG" --generate-notes
+          flags=(--repo "$REPO" --verify-tag --title "$TAG" --generate-notes)
+          case "$TAG" in
+            *-*) flags+=(--prerelease --latest=false) ;;
+          esac
+          gh release create "$TAG" release/*.tgz release/conformance.json release/SHA256SUMS "${flags[@]}"

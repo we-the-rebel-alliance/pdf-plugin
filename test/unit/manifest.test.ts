@@ -106,7 +106,7 @@ test("the plugin is account-free and presents no sign-in", () => {
   assert.equal(manifest.version, 2)
   assert.equal(manifest.plugin.host.opencode, "2.6.7")
   assert.deepEqual(manifest.plugin.host.tested, [])
-  assert.equal(pkg.version, "0.0.0-beta")
+  assert.equal(pkg.version, "0.0.0-beta.1")
   assert.equal(pkg.devDependencies["@opencode/plugin"], "2.6.7")
   assert.equal(pkg.devDependencies["@opencode/sdk"], "2.6.7")
   assert.equal(manifest.accounts, undefined)
