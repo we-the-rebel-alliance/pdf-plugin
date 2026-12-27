@@ -1,6 +1,6 @@
 # Architecture
 
-`pdf-plugin` wraps Darkline's headless CLI (`darkline`) behind `plugin-contract` v0.0.0-beta.2 with manifest wire version
+`pdf-plugin` wraps Darkline's headless CLI (`darkline`) behind `plugin-contract` v0.0.0-beta.3 with manifest wire version
 2 and exact host support for OpenCode `2.6.7`:
 
 1. **`src/index.ts`:** Validates the host (`assertHost`), parses options (`readOptions`), wires `DarklineRunner` and

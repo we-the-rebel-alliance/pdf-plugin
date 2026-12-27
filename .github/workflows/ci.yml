@@ -37,6 +37,16 @@ jobs:
       - run: npm run typecheck
       - name: The committed bundle is the one the sources produce
         run: npm run bundle && git diff --exit-code dist/
+      - name: Download pinned darkline 1.2.0 (linux-x64-musl)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/darkline"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/darkline.tar.gz" "https://github.com/anomalyco/darkline/releases/download/v1.2.0/darkline-1.2.0-linux-x64-musl.tar.gz"
+          echo "e7f681818c94a7b03d9783c211452e1718d290c5eacc29527a793d2f34cf019e  $dir/darkline.tar.gz" | sha256sum --check --quiet
+          tar -xzf "$dir/darkline.tar.gz" -C "$dir"
+          echo "a385a34fef4bcb9b3c2ebc6375a4e57579617ac4e0ee3de0c6199c3e51291806  $dir/darkline" | sha256sum --check --quiet
+          echo "DARKLINE_BIN=$dir/darkline" >> "$GITHUB_ENV"
       - run: npm test
       - run: npm run pack
       - run: npx --no-install plugin-kit check

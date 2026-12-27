@@ -2,6 +2,11 @@
 
 All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this file.
 
+## 0.0.0-beta.2 (2026-12-27)
+
+- **Contract:** moves to `plugin-contract` v0.0.0-beta.3, commit `adf52f959f68bab604d8a28c457f7d60a1517986`.
+- **Tests and CI:** downloads and SHA-256 verifies the pinned Darkline 1.2.0 (`linux-x64-musl`) binary in CI and adds a real-binary test covering form filling and redaction while verifying the original PDF stays unchanged.
+
 ## [0.0.0-beta.1] - 2026-12-27
 
 - **Contract:** moves to `plugin-contract` v0.0.0-beta.2, commit `e6eb2d0715665d27fbe5f921171c5de224d2c3bd`.
