@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
-import { confinePath, ensureConfinedDir } from "../../src/confine.ts"
+import { confinePath } from "../../src/confine.ts"
 
 const isInputInvalid = (err: unknown): boolean => err instanceof SourceError && err.code === "INPUT_INVALID"
 
@@ -38,7 +38,7 @@ test("confinePath permits files inside workspace and projectDirectory and reject
     const okWrite = confinePath(workspace, "outputs/pdf/out.png", "write")
     assert.equal(okWrite.relative, "outputs/pdf/out.png")
 
-    const dir = ensureConfinedDir(workspace, "outputs/pdf")
+    const dir = confinePath(workspace, "outputs/pdf", "dir")
     assert.equal(dir.relative, "outputs/pdf")
 
     for (const bad of [

@@ -10,58 +10,57 @@
 import { execFile as execFileCallback } from "node:child_process"
 import { existsSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { delimiter, dirname, join } from "node:path"
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import pin from "../../manifest/darkline.json" with { type: "json" }
 import type { PdfOptions } from "../options.ts"
+import { MAX_STAGED_BYTES } from "../validation.ts"
 import type { BinaryStatus, OcrModelGroup, OcrModelStatus } from "./types.ts"
 
-/** The upstream commands this plugin may run, with every flag each one takes that the provider can reach. */
+/** The upstream commands this plugin may run, with every flag each one takes that the provider can send. */
 const COMMANDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  info: ["--pages", "--no-analysis", "--no-structure", "--sizes", "--colors", "--standards"],
-  outline: ["--flat"],
-  links: ["--pages", "--no-text"],
-  annotations: ["--pages", "--type", "--no-raw", "--markup-only", "--decode"],
-  forms: ["--pages", "-p", "--filled"],
+  info: ["--no-analysis", "--no-structure", "--sizes", "--colors", "--standards"],
+  outline: [],
+  annotations: [],
+  forms: [],
   layers: [],
   attachments: [],
-  fonts: ["--pages"],
+  fonts: [],
   standards: [],
-  watermarks: ["--remove", "-o", "--output"],
-  text: ["--pages", "--format", "-f", "--layout", "--detail", "--ocr", "--lang", "--fast", "--dpi"],
+  watermarks: ["--remove", "-o"],
+  text: ["--pages", "--format", "--layout", "--ocr", "--lang", "--fast", "--dpi"],
   words: ["--pages", "--ocr", "--lang", "--fast", "--dpi"],
-  ocr: ["--pages", "--force", "--lang", "--fast", "--dpi"],
-  search: ["--pages", "--regex", "-e", "--case-sensitive", "-s", "--whole-word", "-w", "--ignore-diacritics", "--context", "--max-hits", "--ocr", "--lang", "--fast", "--dpi"],
-  find: ["--pages", "--pattern", "--regex", "-e", "--case-sensitive", "-s", "--whole-word", "-w", "--ignore-diacritics", "--detail", "--max"],
-  grep: ["--pages", "-F", "--fixed-strings", "-i", "--ignore-case", "-w", "--word", "-c", "--count", "-l", "--files-with-matches", "-m", "--max-count"],
-  diff: ["--pages", "--pages-b", "--dpi", "--threshold", "--min-pixels", "-o", "--schema"],
-  textdiff: ["--pages", "--pages-b", "-C", "--context", "--exact", "-i", "--ignore-case"],
-  render: ["-o", "--output", "--sheet", "--pages", "--format", "--dpi", "--scale", "--thumbnail", "--quality", "--dark-pages", "--background", "--columns"],
-  split: ["--every", "--at", "--ranges", "-o", "--output", "--outline", "--dry-run"],
-  merge: ["-o", "--output", "--outline", "--no-forms", "--no-attachments", "--dry-run"],
-  pages: ["--pages", "--delete", "--reverse", "--rotate", "--rotate-pages", "--insert-blank", "--blank-count", "--size", "--outline", "-o", "--output"],
-  rotate: ["-d", "--degrees", "--absolute", "--pages", "-o", "--output"],
-  crop: ["--box", "--margins", "--auto", "--padding", "--reset", "--pages", "-o", "--output"],
-  resize: ["--size", "--center", "--pages", "-o", "--output"],
-  compress: ["--images", "--max-dpi", "--quality", "--target", "--force", "--linearize", "-o", "--output"],
-  repair: ["--check", "-o", "--output"],
-  "images-to-pdf": ["-o", "--output", "--page-size", "--dpi", "--margin", "--landscape", "--dry-run"],
-  nup: ["--per-sheet", "--sheet", "--landscape", "--order", "--gutter", "--margin", "--no-auto-rotate", "--pages", "-o", "--output"],
-  booklet: ["--sheet", "--rtl", "--gutter", "--margin", "--pages", "-o", "--output"],
-  margins: ["--top", "--right", "--bottom", "--left", "--all", "--centre", "--pages", "-o", "--output"],
-  "header-footer": ["--top-left", "--top-center", "--top-right", "--bottom-left", "--bottom-center", "--bottom-right", "--date", "--size", "--margin", "--opacity", "--skip-first", "--pages", "-o", "--output"],
-  greyscale: ["--no-markup", "--pages", "-o", "--output"],
-  pdfa: ["--check", "-o", "--output"],
-  "accessibility-repair": ["--title", "--lang", "--alt", "--decorative", "--no-auto", "-o", "--output"],
-  export: ["--to", "-o", "--output", "--images", "--images-dir", "--page-markers", "--front-matter", "--text-mode", "--page-breaks", "--keep-furniture", "--tables", "--sheets", "--pages", "--ocr", "--lang", "--fast", "--dpi"],
-  "annotate add": ["--page", "-p", "--type", "--box", "--text", "--color", "--fill", "--opacity", "--width", "--dash", "--size", "--align", "--author", "--subject", "--date", "--layer", "-o", "--output"],
-  stamp: ["--text", "-t", "--diagonal", "--annotation", "--position", "--size", "--font", "--color", "--opacity", "--rotate", "--margin", "--under", "--pages", "-o", "--output"],
-  number: ["--format", "--start", "--bates", "--digits", "--position", "--size", "--font", "--color", "--opacity", "--margin", "--under", "--pages", "-o", "--output"],
-  "link add": ["--page", "-p", "--box", "--uri", "--goto-page", "--dest", "--fit", "--left", "--top", "--zoom", "--highlight", "--border-width", "--border-color", "--layer", "-o", "--output"],
-  "metadata set": ["--title", "--author", "--subject", "--keywords", "--creator", "--producer", "--creation-date", "--modification-date", "--set", "--unset", "--clear", "--strip-xmp", "-o", "--output"],
-  "form fill": ["-o", "--output", "--set", "--json-values", "--no-scripts", "--script-date", "--script-seed"],
-  "form flatten": ["-o", "--output", "--pages", "-p", "--annotations"],
-  redact: ["--text", "--pattern", "--regex", "--area", "--id", "--pages", "--fill", "--allow-incomplete", "--remove-hidden", "-o", "--output"],
+  search: ["--pages", "--regex", "--ocr"],
+  find: ["--pages", "--pattern", "--regex", "--detail", "--max"],
+  grep: ["--pages", "--fixed-strings"],
+  diff: ["--pages", "--pages-b", "--dpi", "--threshold", "--min-pixels", "--schema", "--ignore-case", "--ignore-punctuation", "--no-graphics", "--no-forms", "--annotations", "--anchors"],
+  textdiff: ["--pages", "--pages-b", "--context", "--exact", "--ignore-case"],
+  render: ["-o", "--sheet", "--pages", "--format", "--dpi", "--scale", "--width", "--height", "--thumbnail", "--region", "--quality", "--dark-pages", "--background", "--columns", "--no-annotations"],
+  split: ["--every", "--at", "--ranges", "-o", "--outline"],
+  merge: ["-o", "--outline"],
+  pages: ["--pages", "--delete", "--reverse", "--rotate", "--outline", "-o"],
+  rotate: ["--degrees", "--absolute", "--pages", "-o"],
+  crop: ["--box", "--pages", "-o"],
+  resize: ["--size", "--center", "--pages", "-o"],
+  compress: ["--images", "--max-dpi", "--quality", "--linearize", "-o"],
+  repair: ["--check", "-o"],
+  "images-to-pdf": ["-o", "--page-size", "--margin", "--landscape"],
+  nup: ["--per-sheet", "--sheet", "--landscape", "--order", "--gutter", "--margin", "--no-auto-rotate", "--pages", "-o"],
+  booklet: ["--sheet", "--rtl", "--gutter", "--margin", "--pages", "-o"],
+  margins: ["--top", "--right", "--bottom", "--left", "--all", "--centre", "--pages", "-o"],
+  "header-footer": ["--top-left", "--top-center", "--top-right", "--bottom-left", "--bottom-center", "--bottom-right", "--date", "--size", "--margin", "--opacity", "--skip-first", "--pages", "-o"],
+  greyscale: ["--no-markup", "--pages", "-o"],
+  pdfa: ["--check", "-o"],
+  "accessibility-repair": ["--title", "--lang", "--alt", "--decorative", "--no-auto", "-o"],
+  export: ["--to", "-o", "--images", "--images-dir", "--page-markers", "--front-matter", "--text-mode", "--page-breaks", "--keep-furniture", "--tables", "--sheets", "--pages", "--ocr", "--lang", "--fast", "--dpi"],
+  "annotate add": ["--page", "--type", "--box", "--text", "--color", "--fill", "--opacity", "--size", "--author", "--subject", "-o"],
+  stamp: ["--text", "--diagonal", "--position", "--size", "--color", "--opacity", "--rotate", "--under", "--pages", "-o"],
+  number: ["--format", "--start", "--bates", "--digits", "--position", "--size", "--color", "--opacity", "--pages", "-o"],
+  "link add": ["--page", "--box", "--uri", "--goto-page", "--dest", "-o"],
+  "metadata set": ["--title", "--author", "--subject", "--keywords", "-o"],
+  "form fill": ["-o", "--set", "--no-scripts"],
+  "form flatten": ["-o", "--pages", "--annotations"],
+  redact: ["--text", "--pattern", "--regex", "--area", "--id", "--pages", "--fill", "--allow-incomplete", "--remove-hidden", "-o"],
 })
 
 /**
@@ -82,7 +81,7 @@ const MODEL_GROUPS: Readonly<Record<string, OcrModelGroup>> = Object.freeze({
 })
 
 /** The group a model belongs to; one this plugin has not seen is optional, so it can never make OCR look broken. */
-export function ocrModelGroup(id: string): OcrModelGroup {
+function ocrModelGroup(id: string): OcrModelGroup {
   return MODEL_GROUPS[id] ?? "optional"
 }
 
@@ -112,12 +111,12 @@ export function ocrReady(models: readonly OcrModelStatus[]): boolean {
 
 const PRESERVED_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "TZ"] as const
 
-export interface ExecResult {
+interface ExecResult {
   readonly stdout: string
   readonly stderr: string
 }
 
-export type ExecFn = (
+type ExecFn = (
   file: string,
   args: readonly string[],
   options: {
@@ -131,7 +130,7 @@ export type ExecFn = (
 
 const defaultExec: ExecFn = (file, args, options) =>
   new Promise((resolve, reject) => {
-    execFileCallback(
+    const child = execFileCallback(
       file,
       [...args],
       {
@@ -147,7 +146,9 @@ const defaultExec: ExecFn = (file, args, options) =>
           const enriched = error as Error & { stdout?: string; stderr?: string }
           enriched.stdout = stdout
           enriched.stderr = stderr
-          reject(enriched)
+          // An aborted child is reported before it has ended; wait, so nothing writes while the work folder is removed.
+          if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) child.once("exit", () => reject(enriched))
+          else reject(enriched)
           return
         }
         resolve({ stdout, stderr })
@@ -267,24 +268,48 @@ export function buildChildEnv(
   return env
 }
 
-function parseErrorPayload(stderr: string): { readonly code?: string | undefined; readonly message?: string | undefined; readonly hint?: string | undefined } | undefined {
+interface ParsedError {
+  readonly code: string
+  readonly message: string
+  readonly hint?: string | undefined
+  readonly file?: string | undefined
+}
+
+function parseErrorPayload(stderr: string): ParsedError | undefined {
   for (const line of stderr.split(/\r?\n/u).reverse()) {
     const trimmed = line.trim()
     if (!trimmed.startsWith("{")) continue
     try {
-      const parsed = JSON.parse(trimmed) as { readonly error?: { readonly code?: unknown; readonly message?: unknown; readonly hint?: unknown } }
-      if (typeof parsed?.error === "object" && parsed.error !== null) {
-        return {
-          code: typeof parsed.error.code === "string" ? parsed.error.code : undefined,
-          message: typeof parsed.error.message === "string" ? parsed.error.message : undefined,
-          hint: typeof parsed.error.hint === "string" ? parsed.error.hint : undefined,
-        }
+      const parsed = JSON.parse(trimmed) as {
+        readonly schema?: unknown
+        readonly error?: { readonly code?: unknown; readonly message?: unknown; readonly hint?: unknown; readonly file?: unknown }
+      }
+      if (parsed.schema !== "reader.error/1" || typeof parsed.error !== "object" || parsed.error === null) continue
+      if (typeof parsed.error.code !== "string" || parsed.error.code === "" || typeof parsed.error.message !== "string") continue
+      if (parsed.error.hint !== undefined && typeof parsed.error.hint !== "string") continue
+      if (parsed.error.file !== undefined && typeof parsed.error.file !== "string") continue
+      return {
+        code: parsed.error.code,
+        message: parsed.error.message,
+        ...(typeof parsed.error.hint === "string" ? { hint: parsed.error.hint } : {}),
+        ...(typeof parsed.error.file === "string" ? { file: parsed.error.file } : {}),
       }
     } catch {
       // Try earlier lines.
     }
   }
   return undefined
+}
+
+function safeErrorFile(file: string, cwd: string): string | undefined {
+  try {
+    const absolute = resolve(cwd, file)
+    const rel = relative(cwd, absolute)
+    if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined
+    return rel.split(sep).join("/")
+  } catch {
+    return undefined
+  }
 }
 
 /** The exit status a failed `execFile` reports, and its captured streams. */
@@ -314,7 +339,7 @@ function failureOf(error: unknown): {
   }
 }
 
-function mapFailure(error: unknown): SourceError {
+function mapFailure(error: unknown, cwd: string): SourceError {
   if (error instanceof SourceError) return error
   const err = failureOf(error)
   if (err.errno === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
@@ -332,54 +357,153 @@ function mapFailure(error: unknown): SourceError {
     })
   }
   const parsed = parseErrorPayload(err.stderr)
-  const detail = parsed?.message ?? (err.stderr.trim() || (error instanceof Error ? error.message : "darkline failed"))
+  const detail = parsed?.message ?? (err.code !== undefined ? `darkline exited with status ${err.code}` : "darkline failed without a structured error")
+  const safeFile = parsed?.file === undefined ? undefined : safeErrorFile(parsed.file, cwd)
+  const what = parsed === undefined
+    ? detail
+    : `darkline reported ${parsed.code}: ${detail}${safeFile === undefined ? "" : ` (${safeFile})`}`
   const hint = parsed?.hint ?? "Check the PDF path and options, then try again."
+  const upstream = parsed?.code
 
-  if (parsed?.code === "output_too_large") {
-    return new SourceError({ code: "TOO_LARGE", what: detail, next: hint })
+  if (upstream === "output_too_large") {
+    return new SourceError({ code: "TOO_LARGE", what, next: hint })
   }
-  if (err.code === 5 || parsed?.code === "encrypted") {
+  if (err.code === 5 || upstream === "encrypted") {
     return new SourceError({
       code: "PERMISSION_DENIED",
-      what: detail,
-      next: "Provide an unencrypted PDF; inline passwords are not accepted.",
+      what,
+      next: parsed?.hint ?? "Provide an unencrypted PDF; inline passwords are not accepted.",
     })
   }
-  if (err.code === 2 || err.code === 4 || parsed?.code === "invalid_argument" || parsed?.code === "outside_root") {
-    return new SourceError({ code: "INPUT_INVALID", what: detail, next: hint })
+  if (
+    err.code === 2 ||
+    err.code === 4 ||
+    upstream === "invalid_argument" ||
+    upstream === "page_out_of_range" ||
+    upstream === "would_overwrite_input" ||
+    upstream === "outside_root" ||
+    upstream === "invalid_pdf" ||
+    upstream === "truncated"
+  ) {
+    return new SourceError({ code: "INPUT_INVALID", what, next: hint })
   }
-  return new SourceError({ code: "UNAVAILABLE", what: detail, next: hint })
+  return new SourceError({ code: "UNAVAILABLE", what, next: hint })
 }
 
-/** Parse either one JSON value or NDJSON lines emitted by `darkline --json`. */
-export function parseDarklineJson(stdout: string): Record<string, unknown> {
-  const trimmed = stdout.trim()
-  if (trimmed === "") return {}
+function malformedResponse(what: string): SourceError {
+  return new SourceError({
+    code: "UNAVAILABLE",
+    what,
+    next: "Check the darkline binary version and try again.",
+  })
+}
+
+function plainJsonObject(text: string, what: string): Record<string, unknown> {
+  let parsed: unknown
   try {
-    const parsed = JSON.parse(trimmed) as unknown
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>
-    }
-    return { items: parsed }
+    parsed = JSON.parse(text) as unknown
   } catch {
-    const lines = trimmed
-      .split(/\r?\n/u)
-      .map((line) => line.trim())
-      .filter((line) => line !== "")
-    const records: unknown[] = []
-    for (const line of lines) {
-      try {
-        records.push(JSON.parse(line))
-      } catch {
-        throw new SourceError({
-          code: "UNAVAILABLE",
-          what: "darkline returned malformed JSON output",
-          next: "Check the darkline binary version and try again.",
-        })
-      }
-    }
+    throw malformedResponse(`darkline returned malformed JSON output (${what})`)
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw malformedResponse(`darkline returned a non-object JSON response (${what})`)
+  }
+  const object = parsed as Record<string, unknown>
+  if (Object.keys(object).length === 0) {
+    throw malformedResponse(`darkline returned an empty JSON object (${what})`)
+  }
+  return object
+}
+
+/** Parse one JSON object or strict NDJSON object records emitted by `darkline --json`. */
+export function parseDarklineJson(
+  stdout: string,
+  options: { readonly stream?: boolean | undefined; readonly allowEmpty?: boolean | undefined; readonly allowEmptyObject?: boolean | undefined } = {},
+): Record<string, unknown> {
+  const trimmed = stdout.trim()
+  if (trimmed === "") {
+    if (options.allowEmpty === true) return options.stream === true ? { records: [] } : {}
+    throw malformedResponse("darkline returned no JSON output")
+  }
+  if (options.stream === true) {
+    const lines = trimmed.split(/\r?\n/u)
+    if (lines.some((line) => line.trim() === "")) throw malformedResponse("darkline returned a blank NDJSON line")
+    const records = lines.map((line) => plainJsonObject(line.trim(), "NDJSON line"))
     return { records }
   }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed) as unknown
+  } catch {
+    throw malformedResponse("darkline returned malformed JSON output")
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw malformedResponse("darkline returned a non-object JSON response")
+  }
+  const object = parsed as Record<string, unknown>
+  if (Object.keys(object).length === 0 && options.allowEmptyObject !== true) {
+    throw malformedResponse("darkline returned an empty JSON object")
+  }
+  return object
+}
+
+const STREAM_COMMANDS = new Set(["text", "words", "grep"])
+
+const SCHEMA_BY_COMMAND: Readonly<Record<string, string>> = Object.freeze({
+  info: "reader.info/1",
+  outline: "reader.outline/1",
+  annotations: "reader.annotations/1",
+  forms: "reader.forms/1",
+  layers: "reader.layers/1",
+  attachments: "reader.attachments/1",
+  fonts: "reader.fonts/1",
+  standards: "reader.standards/1",
+  watermarks: "reader.watermarks/1",
+  text: "reader.text/1",
+  words: "reader.words/1",
+  search: "reader.search/1",
+  find: "reader.find/1",
+  grep: "reader.grep/1",
+  diff: "reader.diff/2",
+  textdiff: "reader.textdiff/1",
+  render: "reader.render/1",
+  split: "reader.write/1",
+  merge: "reader.write/1",
+  pages: "reader.write/1",
+  rotate: "reader.write/1",
+  crop: "reader.write/1",
+  resize: "reader.write/1",
+  compress: "reader.write/1",
+  repair: "reader.repair/1",
+  "images-to-pdf": "reader.write/1",
+  nup: "reader.write/1",
+  booklet: "reader.write/1",
+  margins: "reader.write/1",
+  "header-footer": "reader.write/1",
+  greyscale: "reader.write/1",
+  pdfa: "reader.write/1",
+  "accessibility-repair": "reader.write/1",
+  export: "reader.export/1",
+  "annotate add": "reader.write/1",
+  stamp: "reader.write/1",
+  number: "reader.write/1",
+  "link add": "reader.write/1",
+  "metadata set": "reader.write/1",
+  "form fill": "reader.write/1",
+  "form flatten": "reader.write/1",
+  redact: "reader.write/1",
+})
+
+function expectedSchema(key: string, flags: readonly string[]): string {
+  if (key === "watermarks") return flags.some((flag) => flag === "--remove" || flag.startsWith("--remove=")) ? "reader.write/1" : "reader.watermarks/1"
+  if (key === "pdfa" && flags.includes("--check")) return "reader.pdfa/1"
+  if (key === "diff" && flags.includes("--schema=1")) return "reader.diff/1"
+  return SCHEMA_BY_COMMAND[key] ?? ""
+}
+
+function assertCommandAnswer(key: string, answer: Record<string, unknown>): void {
+  if (Object.keys(answer).length === 0) throw malformedResponse(`darkline returned an empty response for ${key}`)
+  if ("records" in answer) throw malformedResponse(`darkline returned unexpected NDJSON records for ${key}`)
 }
 
 const FLAG = /^(-[A-Za-z]|--[a-z][a-z0-9-]*)(=.*)?$/s
@@ -433,6 +557,11 @@ export class DarklineRunner {
     this.exec = input.exec ?? defaultExec
   }
 
+  /** The staged file and time bounds, separate from stdout `maxOutputBytes`. */
+  limits(): { readonly maxStagedBytes: number; readonly timeoutMs: number } {
+    return { maxStagedBytes: MAX_STAGED_BYTES, timeoutMs: this.options.timeoutMs }
+  }
+
   async checkStatus(signal?: AbortSignal): Promise<BinaryStatus> {
     const binaryPath = resolveDarklineBinary(this.options, this.env)
     const pinned = pinnedOcrModels()
@@ -463,12 +592,12 @@ export class DarklineRunner {
         signal,
       })
       return { available: true, binaryPath, version: result.stdout.trim(), ocr }
-    } catch (error) {
+    } catch {
       return {
         available: false,
         binaryPath,
         ocr,
-        problem: error instanceof Error ? error.message : String(error),
+        problem: "The darkline binary could not report its version; check the binary path and its execution permissions.",
       }
     }
   }
@@ -489,7 +618,38 @@ export class DarklineRunner {
     readonly cwd: string
     readonly signal?: AbortSignal | undefined
   }): Promise<Record<string, unknown>> {
-    return parseDarklineJson(await this.run(input))
+    const key = input.command.join(" ")
+    const first = input.command[0] ?? ""
+    const flags = input.flags ?? []
+    const stream = STREAM_COMMANDS.has(first)
+    const parsed = parseDarklineJson(await this.run(input), {
+      stream,
+      allowEmpty: first === "grep" && (input.acceptExit ?? []).includes(1),
+    })
+    const expected = expectedSchema(key, flags)
+    if (stream) {
+      const records = parsed.records
+      if (!Array.isArray(records) || records.some((record) => typeof record !== "object" || record === null || Array.isArray(record))) {
+        throw malformedResponse(`darkline returned malformed stream records for ${key}`)
+      }
+      for (const record of records as readonly Record<string, unknown>[]) {
+        if (record.schema !== expected) throw malformedResponse(`darkline returned an unexpected schema for ${key}`)
+        if (first === "text" && (typeof record.page !== "number" || typeof record.text !== "string")) {
+          throw malformedResponse(`darkline returned malformed text records for ${key}`)
+        }
+        if (first === "words" && (typeof record.page !== "number" || !Array.isArray(record.words))) {
+          throw malformedResponse(`darkline returned malformed word records for ${key}`)
+        }
+        if (first === "grep" && (typeof record.file !== "string" || (record.page === undefined && typeof record.count !== "number"))) {
+          throw malformedResponse(`darkline returned malformed grep records for ${key}`)
+        }
+      }
+      return { schema: expected, records }
+    }
+    if (expected === "") throw malformedResponse(`No expected response schema is known for ${key}`)
+    if (parsed.schema !== expected) throw malformedResponse(`darkline returned an unexpected schema for ${key}`)
+    assertCommandAnswer(key, parsed)
+    return parsed
   }
 
   /**
@@ -563,7 +723,7 @@ export class DarklineRunner {
         }
         return err.stdout
       }
-      throw mapFailure(error)
+      throw mapFailure(error, input.cwd)
     }
   }
 }

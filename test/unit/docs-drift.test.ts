@@ -26,25 +26,29 @@ interface Manifest {
 
 const manifest = JSON.parse(read("package.json")) as Manifest
 
-test("every page names the tested OpenCode release the manifest lists", () => {
-  const tested = manifest.capabilities?.plugin?.host?.tested ?? []
-  assert.ok(tested.length > 0, "package.json capabilities.plugin.host.tested is empty")
+test("every page names only the exact beta OpenCode host, and the package pins agree", () => {
+  const host = manifest.capabilities?.plugin?.host
+  assert.equal(host?.opencode, "2.6.7")
+  // Tested stays empty until a stock binary pass is recorded.
+  assert.deepEqual(host?.tested, [])
   for (const name of ["@opencode/plugin", "@opencode/sdk"]) {
-    assert.ok(tested.includes(String(manifest.devDependencies?.[name])))
+    assert.equal(String(manifest.devDependencies?.[name]), host?.opencode, `${name} pin must match the host target`)
   }
   const pagesText = pages().map((page) => ({ page, text: read(page) }))
   const shapes = [
-    /tested on `?(\d+\.\d+\.\d+)`?/g,
     /@opencode\/(?:plugin|sdk)`? (\d+\.\d+\.\d+)/g,
-    /(?:installs?|real) OpenCode `?(\d+\.\d+\.\d+)`?/g,
+    /(?:installs?|real|on) OpenCode `?(\d+\.\d+\.\d+)`?/g,
+    /supports OpenCode `?(\d+\.\d+\.\d+)`?/g,
+    /exact `?(\d+\.\d+\.\d+)`? host/g,
   ]
   for (const { page, text } of pagesText) {
     for (const shape of shapes) {
       for (const match of text.matchAll(shape)) {
-        const release = match[1] ?? ""
-        assert.ok(tested.includes(release), `${page} names OpenCode ${release}`)
+        assert.equal(match[1], host?.opencode, `${page} names OpenCode ${match[1]}`)
       }
     }
+    assert.doesNotMatch(text, /tested on `?2\.6\.4`?/, `${page} claims an untested host`)
+    assert.doesNotMatch(text, /OpenCode `?2\.5\.1`?/, `${page} names the old floor host`)
   }
 })
 

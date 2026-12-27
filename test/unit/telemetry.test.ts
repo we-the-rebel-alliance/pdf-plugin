@@ -1,12 +1,14 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { AgentLike, PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
-import { register, type RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
+import type { RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
 import { manifest, version } from "../../src/manifest.ts"
-import { createTempWorkspace, runtimeFor } from "../support/handlers.ts"
+import { createHostRegistrar, createTempWorkspace, isolateTelemetry, runtimeFor } from "../support/handlers.ts"
 
 test("register emits plugin telemetry with version for pdf methods without accounts", async () => {
   const ws = createTempWorkspace()
+  const restoreTelemetry = isolateTelemetry()
+  const hostReg = createHostRegistrar()
   try {
     const { handlers } = runtimeFor(ws.workspace)
     const agents: AgentLike[] = [{ id: "build", permissions: [{ action: "*", resource: "*", effect: "allow" } as PermissionRule] }]
@@ -25,7 +27,7 @@ test("register emits plugin telemetry with version for pdf methods without accou
       permission: { assert: async () => undefined, hook: async () => ({ dispose: async () => undefined }) },
       tool: {
         transform: async (cb) => {
-          cb({ namespace: () => undefined, add: () => undefined })
+          cb({ namespace: () => undefined, add: () => undefined, list: () => [] })
           return { dispose: async () => undefined }
         },
       },
@@ -36,7 +38,7 @@ test("register emits plugin telemetry with version for pdf methods without accou
         },
       },
     }
-    const registration = await register(ctx, manifest, handlers, { telemetry: { version } })
+    const registration = await hostReg.register(ctx, manifest, handlers, { telemetry: { version } })
     try {
       const st = (await rpcHandlers.status?.(
         { sessionID: "ses_t", input: {} },
@@ -49,6 +51,8 @@ test("register emits plugin telemetry with version for pdf methods without accou
       await registration.dispose()
     }
   } finally {
+    hostReg.cleanup()
+    restoreTelemetry()
     ws.cleanup()
   }
 })

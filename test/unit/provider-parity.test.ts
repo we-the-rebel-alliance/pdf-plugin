@@ -30,7 +30,7 @@ function harness(): {
   const ws = createTempWorkspace("pdf-parity-")
   const outside = mkdtempSync(join(tmpdir(), "pdf-parity-outside-"))
   writeFileSync(join(outside, "secret.pdf"), "%PDF-1.7\n9 0 obj<<>>endobj\n")
-  const bin = writeFakeDarklineScript(ws.dir)
+  const bin = writeFakeDarklineScript(ws.dir, { writeOutputs: true })
   const runner = new DarklineRunner({ options: readOptions({ binaryPath: bin }) })
   return {
     dir: ws.dir,
@@ -133,13 +133,15 @@ test("a query can never open a file outside the workspace", async () => {
 test("grep searches by regex by default and takes -F for literal text, with the pattern first", async () => {
   const h = harness()
   try {
-    const regex = (await h.provider.search(h.workspace, { mode: "grep", files: ["sample.pdf"], query: "rev.*ue" })) as unknown as Answer
-    assert.equal(regex.command, "grep")
-    assert.deepEqual(regex.positionals, ["rev.*ue", join(h.dir, "sample.pdf")])
-    assert.equal(regex.flags.includes("--fixed-strings"), false)
+    const regex = (await h.provider.search(h.workspace, { mode: "grep", files: ["sample.pdf"], query: "rev.*ue" })) as unknown as { schema: string; records: Answer[] }
+    assert.equal(regex.schema, "reader.grep/1")
+    assert.equal(regex.records.length, 1)
+    assert.equal(regex.records[0]?.command, "grep")
+    assert.deepEqual(regex.records[0]?.positionals, ["rev.*ue", join(h.dir, "sample.pdf")])
+    assert.equal(regex.records[0]?.flags.includes("--fixed-strings"), false)
 
-    const literal = (await h.provider.search(h.workspace, { mode: "grep", files: ["sample.pdf"], query: "rev.*ue", regex: false })) as unknown as Answer
-    assert.ok(literal.flags.includes("--fixed-strings"))
+    const literal = (await h.provider.search(h.workspace, { mode: "grep", files: ["sample.pdf"], query: "rev.*ue", regex: false })) as unknown as { records: Answer[] }
+    assert.ok(literal.records[0]?.flags.includes("--fixed-strings"))
 
     // `grep` and `find` have no OCR flag upstream, so a mode that cannot use it refuses it rather than dropping it.
     await assert.rejects(
@@ -160,13 +162,12 @@ test("grep searches by regex by default and takes -F for literal text, with the 
   }
 })
 
-test("grep's exit status 1 (no match) is an empty match result, not an unavailable failure", async () => {
+test("grep's exit status 1 (no match) uses the same reader.grep/1 envelope as ordinary matches", async () => {
   const h = harness()
   try {
     // The fake binary exits 1, exactly as upstream `grep` does when nothing matched.
     const answer = await h.provider.search(h.workspace, { mode: "grep", files: ["sample.pdf"], query: "NO_MATCH_SENTINEL" })
-    assert.deepEqual(answer.matches, [])
-    assert.deepEqual(answer.records, [])
+    assert.deepEqual(answer, { schema: "reader.grep/1", records: [] })
   } finally {
     h.cleanup()
   }
@@ -191,25 +192,30 @@ test("render writes with -o and --sheet, never --out-dir or --contact-sheet", as
   }
 })
 
-test("text asks for Markdown without --json, because upstream would override the format, and wraps the prose", async () => {
+test("text asks for Markdown without --json, labels it with a plugin schema, and streams structured records", async () => {
   const h = harness()
   try {
     const markdown = (await h.provider.text(h.workspace, { file: "sample.pdf", format: "markdown" })) as {
       format: string
       text: string
       file: string
+      schema: string
     }
-    // The answer is the Markdown upstream wrote, not the page records a --json run would have produced.
+    // The answer is the Markdown upstream wrote with HTML page comments, never reader.text/1.
     assert.equal(markdown.format, "markdown")
-    assert.match(markdown.text, /^# Page 1/)
+    assert.equal(markdown.schema, "pdf.markdown/1")
+    assert.match(markdown.text, /^<!-- page 1 -->/)
+    assert.match(markdown.text, /<!-- page 2 -->/)
     assert.match(markdown.text, /Page 2 text/)
     assert.equal(markdown.file, join(h.dir, "sample.pdf"))
 
-    // A structured format still asks for JSON, and answers records.
-    const plain = (await h.provider.text(h.workspace, { file: "sample.pdf" })) as unknown as { records: unknown[] }
-    assert.equal(Array.isArray(plain.records), true)
+    // A structured format still asks for JSON and answers one uniform envelope with stream records.
+    const plain = (await h.provider.text(h.workspace, { file: "sample.pdf" })) as unknown as { schema: string; records: unknown[] }
+    assert.equal(plain.schema, "reader.text/1")
+    assert.equal(plain.records.length, 2)
 
     const words = JSON.stringify(await h.provider.text(h.workspace, { file: "sample.pdf", format: "words" }))
+    assert.match(words, /"schema":"reader.words\/1"/)
     assert.match(words, /"command":"words"/)
   } finally {
     h.cleanup()
@@ -410,11 +416,19 @@ test("transform uses --size for resize, --quality 1-100 with --images, and --che
       isSourceError("INPUT_INVALID"),
     )
 
-    // `repair --check` reports without writing, and the output flag is never passed with it.
+    // `repair --check` reports without writing and refuses a contradictory outPath.
+    await assert.rejects(
+      () => h.provider.transform(h.workspace, {
+        op: "repair",
+        files: ["sample.pdf"],
+        outPath: "outputs/repaired.pdf",
+        checkOnly: true,
+      }),
+      isSourceError("INPUT_INVALID"),
+    )
     const check = (await h.provider.transform(h.workspace, {
       op: "repair",
       files: ["sample.pdf"],
-      outPath: "outputs/repaired.pdf",
       checkOnly: true,
     })) as unknown as Answer
     assert.equal(check.command, "repair")
@@ -750,7 +764,7 @@ test("an accepted exit 1 with empty stdout fails closed, and grep's quiet exit 1
       files: ["sample.pdf"],
       query: "nothing",
     })
-    assert.deepEqual(answer.matches, [])
+    assert.deepEqual(answer, { schema: "reader.grep/1", records: [] })
   } finally {
     h.cleanup()
   }
@@ -797,6 +811,178 @@ test("a Markdown export preview names the figures folder it will write into", as
     assert.ok(chosen.changes.some((line) => line.includes('"assets/figures"')))
   } finally {
     ws.cleanup()
+  }
+})
+
+test("grep streams multi-line and multi-file reader.grep/1 records through one envelope", async () => {
+  const h = harness()
+  try {
+    const answer = await h.provider.search(h.workspace, {
+      mode: "grep",
+      files: ["sample.pdf", "other.pdf"],
+      query: "x",
+    }) as unknown as { schema: string; records: Array<{ schema: string; file: string; page?: number; count?: number }> }
+    assert.equal(answer.schema, "reader.grep/1")
+    assert.equal(answer.records.length, 2)
+    assert.deepEqual(answer.records.map((record) => record.schema), ["reader.grep/1", "reader.grep/1"])
+    assert.deepEqual(answer.records.map((record) => record.file), [join(h.dir, "sample.pdf"), join(h.dir, "other.pdf")])
+    const counted = await new DarklineRunner({
+      options: readOptions({ binaryPath: writeFakeDarklineScript(h.dir) }),
+      exec: async () => ({ stdout: '{"schema":"reader.grep/1","file":"sample.pdf","count":3}\n', stderr: "" }),
+    }).runJson({ command: ["grep"], positionals: ["x", join(h.dir, "sample.pdf")], cwd: h.dir })
+    assert.equal((counted.records as Array<{ count?: number }>)[0]?.count, 3)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("diff exposes change-list, visual and text modes with their upstream schemas and controls", async () => {
+  const h = harness()
+  try {
+    writeFileSync(join(h.dir, "different.pdf"), "%PDF-1.7\n3 0 obj<<>>endobj\n")
+    const changes = (await h.provider.diff(h.workspace, {
+      left: "sample.pdf",
+      right: "different.pdf",
+      ignoreCase: true,
+      ignorePunctuation: true,
+      noGraphics: true,
+      noForms: true,
+      annotations: true,
+      anchors: true,
+    })) as Record<string, unknown> & { readonly args?: readonly string[] }
+    assert.equal(changes.schema, "reader.diff/2")
+    for (const flag of ["--ignore-case", "--ignore-punctuation", "--no-graphics", "--no-forms", "--annotations", "--anchors"]) {
+      assert.ok((changes.args ?? []).includes(flag), `change-list diff missing ${flag}`)
+    }
+    assert.equal((changes.args ?? []).includes("--schema=1"), false)
+
+    const visual = (await h.provider.diff(h.workspace, {
+      left: "sample.pdf",
+      right: "different.pdf",
+      mode: "visual",
+      pages: "1-2",
+      pagesB: "1",
+      dpi: 120,
+      threshold: 10,
+      minPixels: 2,
+    })) as Record<string, unknown> & { readonly args?: readonly string[] }
+    assert.equal(visual.schema, "reader.diff/1")
+    for (const flag of ["--schema=1", "--pages=1-2", "--pages-b=1", "--dpi=120", "--threshold=10", "--min-pixels=2"]) {
+      assert.ok((visual.args ?? []).includes(flag), `visual diff missing ${flag}`)
+    }
+
+    const text = (await h.provider.diff(h.workspace, {
+      left: "sample.pdf",
+      right: "different.pdf",
+      mode: "text",
+      pages: "1-2",
+      pagesB: "2",
+      context: 3,
+      exact: true,
+      ignoreCase: true,
+    })) as Record<string, unknown> & { readonly args?: readonly string[] }
+    assert.equal(text.schema, "reader.textdiff/1")
+    assert.equal(text.command, "textdiff")
+    for (const flag of ["--pages=1-2", "--pages-b=2", "--context=3", "--exact", "--ignore-case"]) {
+      assert.ok((text.args ?? []).includes(flag), `text diff missing ${flag}`)
+    }
+
+    for (const bad of [
+      { left: "sample.pdf", right: "other.pdf", pages: "1" },
+      { left: "sample.pdf", right: "other.pdf", mode: "text" as const, dpi: 96 },
+      { left: "sample.pdf", right: "other.pdf", mode: "visual" as const, ignorePunctuation: true },
+      { left: "sample.pdf", right: "other.pdf", mode: "visual" as const, textOnly: true },
+    ]) {
+      await assert.rejects(() => h.provider.diff(h.workspace, bad), isSourceError("INPUT_INVALID"), JSON.stringify(bad))
+    }
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("render keeps given extensions, infers format without forcing one, and enforces sizing conflicts", async () => {
+  const h = harness()
+  try {
+    const inferred = (await h.provider.render(h.workspace, {
+      file: "sample.pdf",
+      output: "outputs/page-{page}.jpg",
+      pages: "1",
+    })) as unknown as { readonly schema: string; readonly args?: readonly string[]; readonly outputs: Array<{ path: string }> }
+    assert.equal(inferred.schema, "reader.render/1")
+    assert.equal((inferred.args ?? []).some((arg) => arg.startsWith("--format=")), false)
+    assert.equal(inferred.outputs[0]?.path, join(h.dir, "outputs", "page-1.jpg"))
+    assert.equal(existsSync(join(h.dir, "outputs", "page-1.jpg")), true)
+    assert.equal(existsSync(join(h.dir, "outputs", "page-1.jpg.png")), false)
+
+    const explicit = (await h.provider.render(h.workspace, {
+      file: "sample.pdf",
+      output: "outputs/explicit-{page}.png",
+      pages: "1",
+      format: "jpg",
+      width: 100,
+      region: "0,0,10,10",
+      noAnnotations: true,
+      darkPages: true,
+      background: "#ffffff",
+      columns: 2,
+      sheet: "outputs/sheet.png",
+    })) as unknown as { readonly args?: readonly string[]; readonly sheet?: { path: string } }
+    const args = explicit.args ?? []
+    assert.ok(args.includes("--format=jpeg"))
+    assert.ok(args.includes("--width=100"))
+    assert.ok(args.includes("--region=0,0,10,10"))
+    assert.ok(args.includes("--no-annotations"))
+    assert.ok(args.includes("--dark-pages"))
+    assert.equal(explicit.sheet?.path, join(h.dir, "outputs", "sheet.png"))
+
+    for (const bad of [
+      { file: "sample.pdf", output: "outputs/x.png", scale: 1, dpi: 96 },
+      { file: "sample.pdf", output: "outputs/x.png", scale: 1, width: 100 },
+      { file: "sample.pdf", output: "outputs/x.png", dpi: 96, thumbnail: 64 },
+      { file: "sample.pdf", output: "outputs/x.png", width: 100, height: 100 },
+      { file: "sample.pdf", output: "outputs/x.png", width: 100, thumbnail: 64 },
+      { file: "sample.pdf", output: "outputs/x.png", region: "-1,0,10,10" },
+    ]) {
+      await assert.rejects(() => h.provider.render(h.workspace, bad), isSourceError("INPUT_INVALID"), JSON.stringify(bad))
+    }
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("export passes documented upstream options and rejects the unsupported json target", async () => {
+  const h = harness()
+  try {
+    const answer = (await h.provider.exportPdf(h.workspace, {
+      file: "sample.pdf",
+      to: "md",
+      outPath: "outputs/options.md",
+      pages: "1",
+      frontMatter: true,
+      textMode: "layout",
+      pageBreaks: "ff",
+      keepFurniture: true,
+      tables: "stream",
+      sheets: "page",
+      ocr: "auto",
+      lang: ["en"],
+      fast: true,
+      dpi: 150,
+    })) as unknown as { readonly args?: readonly string[]; readonly output?: string }
+    const args = answer.args ?? []
+    for (const flag of [
+      "--front-matter", "--text-mode=layout", "--page-breaks=ff", "--keep-furniture",
+      "--tables=stream", "--sheets=page", "--ocr=auto", "--lang=en", "--fast", "--dpi=150",
+    ]) {
+      assert.ok(args.includes(flag), `export missing ${flag}`)
+    }
+    assert.equal(answer.output, join(h.dir, "outputs", "options.md"))
+    await assert.rejects(
+      () => h.provider.exportPdf(h.workspace, { file: "sample.pdf", to: "json" as never, outPath: "outputs/options.json" }),
+      isSourceError("INPUT_INVALID"),
+    )
+  } finally {
+    h.cleanup()
   }
 })
 

@@ -8,7 +8,7 @@ fork waits for approval before it runs there.
 | Job | Does |
 |---|---|
 | `check` | `npm ci --ignore-scripts`, then lint, typecheck, the bundle diff, the tests, the pack check, `plugin-kit check` and `plugin-kit docs --check` |
-| `install` | installs OpenCode 2.6.4 in an isolated `HOME` and the pushed commit as a plugin, then proves the package carries `dist/index.js` |
+| `install` | installs OpenCode 2.6.7 in an isolated `HOME` and the pushed commit as a plugin, then proves the package carries `dist/index.js` |
 | `docs` | calls `reusable-docs.yml@master` to build the site with `mkdocs build --strict` |
 | `actionlint` | calls `reusable-actionlint.yml@master` to check every workflow |
 | `repo-check` | calls `reusable-repository-check.yml@master` (`kind: plugin`) for repository standards |
@@ -35,10 +35,15 @@ branch builds and stops. Pages itself is a repository setting.
 
 ## `native.yml`
 
-Builds the static musl `darkline` binaries and the pinned FP16 PP-OCR model bundle from `manifest/darkline.json`, then
-combines them into one `darkline-native-bundle` artifact. It runs on a push to `master` that touches the manifest or the
-workflow itself, and on `workflow_dispatch`. Every action is pinned to a full commit SHA with the release it names in a
-trailing comment, so a tag moved upstream cannot change what runs here.
+Builds static musl `darkline` binaries for the two Linux musl targets and fetches the 12 pinned FP16 PP-OCR target files
+from `manifest/darkline.json`, then uploads workflow artifacts including `darkline-native-bundle`. The Darwin targets
+declared in the manifest are not built by `native.yml`; its model archive omits the upstream OCR notice and the CLI
+archives contain only `darkline`. These are workflow artifacts only and are not attached to the plugin GitHub Release.
+The beta release remains host-supplied native assets only: the plugin package and release carry no binary or model file.
+Pins, provenance and limitations are recorded in `manifest/native-assets.json` and `THIRD-PARTY-NOTICES.md`. The
+workflow runs on a push to `master` that touches the manifest or the workflow itself, and on `workflow_dispatch`.
+Every action is pinned to a full commit SHA with the release it names in a trailing comment, so a tag moved upstream
+cannot change what runs here.
 
 Both musl targets are compiled by `cargo zigbuild` against a pinned Zig 0.15.2, the toolchain the other Rust repositories
 in this organisation release with, and each Zig and cargo-zigbuild archive is checked against the SHA-256 it publishes.
@@ -49,9 +54,11 @@ dependency.
 
 ## `release.yml`
 
-A `v*` tag on a `master` commit whose CI passed creates the GitHub Release. The workflow checks that the tag names
-`package.json`'s version, runs the gate, writes the conformance report, packs the package, writes
-bare-filename `SHA256SUMS`, checks the files against it and creates the non-draft Release. Nothing is published to npm.
+A release tag on a `master` commit whose CI passed creates the GitHub Release through the repository release workflow.
+The workflow checks the tag against the package version, runs the gate, writes the conformance report, packs the
+package, writes bare-filename `SHA256SUMS`, checks the files against it and creates the non-draft Release. Nothing is
+published to npm. The beta tag and workflow caller pins are finalised by the release integration; no tag is created by
+an engineering branch.
 
 ## What the bundle proves
 

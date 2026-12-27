@@ -54,11 +54,11 @@ test("DarklineRunner executes allowlisted commands with -- separation, scrubbed 
 
     const info = await runner.runJson({
       command: ["info"],
-      flags: ["--pages=1"],
+      flags: ["--sizes"],
       positionals: [join(dir, "doc.pdf")],
       cwd: dir,
     })
-    assert.deepEqual(info.args, ["info", "--json", "--quiet", "--pages=1", "--", join(dir, "doc.pdf")])
+    assert.deepEqual(info.args, ["info", "--json", "--quiet", "--sizes", "--", join(dir, "doc.pdf")])
     assert.equal(info.envOcrModels, modelsDir)
     assert.equal(info.envLog, "")
     assert.equal(info.envDummyUnwanted, null)
@@ -99,7 +99,7 @@ test("the runner's allowlist refuses a flag the pinned command does not take", a
       [["render"], "--contact-sheet"],
       [["text"], "--markdown"],
       [["export"], "--format=markdown"],
-      [["export"], "--images"],
+      [["export"], "--images-mode=embed"],
       [["redact"], "--match=secret"],
       [["redact"], "--kind=email"],
       [["redact"], "--rect=1,2,3,4"],
@@ -218,11 +218,162 @@ test("the child environment keeps only the variables a run needs and sets the OC
   assert.equal(env.SECRET_TOKEN, undefined)
 })
 
-test("parseDarklineJson handles objects, arrays, and rejects malformed output", () => {
+test("parseDarklineJson handles one object and strict stream NDJSON, and rejects empty, scalar, array and malformed output", () => {
   assert.deepEqual(parseDarklineJson('{"ok":true}\n'), { ok: true })
-  assert.deepEqual(parseDarklineJson('{"p":1}\n{"p":2}\n'), { records: [{ p: 1 }, { p: 2 }] })
-  assert.throws(
-    () => parseDarklineJson("{bad-json"),
-    isSourceError("UNAVAILABLE"),
-  )
+  assert.deepEqual(parseDarklineJson('{"p":1}\n{"p":2}\n', { stream: true }), { records: [{ p: 1 }, { p: 2 }] })
+  for (const bad of ["", "{}", '"text"', "123", "null", "[]", "{bad-json", '{"p":1}\n{"p":2}\n', '{"p":1}\n2\n', '{"p":1}\n{}\n', '{"p":1}\n[2]\n']) {
+    assert.throws(() => parseDarklineJson(bad), isSourceError("UNAVAILABLE"), bad)
+  }
+  assert.throws(() => parseDarklineJson('{"p":1}\n\n{"p":2}\n', { stream: true }), isSourceError("UNAVAILABLE"))
+  assert.deepEqual(parseDarklineJson("", { allowEmpty: true }), {})
+  assert.deepEqual(parseDarklineJson("", { allowEmpty: true, stream: true }), { records: [] })
+  assert.deepEqual(parseDarklineJson("{}", { allowEmptyObject: true }), {})
+})
+
+test("runJson validates command schemas and stream shapes while grep keeps a uniform no-match envelope", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdf-runner-answer-shape-"))
+  try {
+    const bin = writeFakeDarklineScript(dir)
+    const doc = join(dir, "doc.pdf")
+    writeFileSync(doc, "%PDF")
+    const withOutput = (stdout: string) =>
+      new DarklineRunner({
+        options: readOptions({ binaryPath: bin }),
+        exec: async () => ({ stdout, stderr: "" }),
+      })
+    for (const stdout of [
+      "{}\n",
+      '"text"\n',
+      "123\n",
+      '{"schema":"reader.info/1"}\n{"x":1}\n',
+      '{"schema":"reader.info/1"}\n2\n',
+      '{"schema":""}\n',
+      '{"schema":"reader.info/2"}\n',
+      '{"not_schema":"reader.info/1"}\n',
+    ]) {
+      await assert.rejects(
+        () => withOutput(stdout).runJson({ command: ["info"], positionals: [doc], cwd: dir }),
+        isSourceError("UNAVAILABLE"),
+        stdout,
+      )
+    }
+    const text = await withOutput('{"schema":"reader.text/1","page":1,"text":"hello"}\n').runJson({
+      command: ["text"],
+      positionals: [doc],
+      cwd: dir,
+    })
+    assert.deepEqual(text, { schema: "reader.text/1", records: [{ schema: "reader.text/1", page: 1, text: "hello" }] })
+    const many = await withOutput('{"schema":"reader.grep/1","file":"a","page":1,"line":1,"text":"x"}\n{"schema":"reader.grep/1","file":"b","page":2,"line":1,"text":"x"}\n').runJson({
+      command: ["grep"],
+      positionals: ["x", doc],
+      cwd: dir,
+    })
+    assert.equal((many.records as unknown[]).length, 2)
+    const counted = await withOutput('{"schema":"reader.grep/1","file":"a","count":2}\n').runJson({
+      command: ["grep"],
+      positionals: ["x", doc],
+      cwd: dir,
+    })
+    assert.equal((counted.records as Array<{ count?: number }>)[0]?.count, 2)
+    await assert.rejects(
+      () => withOutput('{"schema":"reader.text/1"}\n').runJson({ command: ["text"], positionals: [doc], cwd: dir }),
+      isSourceError("UNAVAILABLE"),
+    )
+    await assert.rejects(
+      () => withOutput('{"schema":"reader.text/1"}\n{"schema":"reader.words/1"}\n').runJson({ command: ["text"], positionals: [doc], cwd: dir }),
+      isSourceError("UNAVAILABLE"),
+    )
+    const grepEmpty = new DarklineRunner({
+      options: readOptions({ binaryPath: bin }),
+      exec: async () => {
+        throw Object.assign(new Error("exited 1"), { code: 1, stdout: "", stderr: "" })
+      },
+    })
+    const empty = await grepEmpty.runJson({ command: ["grep"], flags: [], positionals: ["x", doc], acceptExit: [1], cwd: dir })
+    assert.deepEqual(empty, { schema: "reader.grep/1", records: [] })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("upstream reader.error/1 fields map safely without exposing argv or unconfined files", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdf-runner-errors-"))
+  try {
+    const bin = writeFakeDarklineScript(dir)
+    const doc = join(dir, "doc.pdf")
+    writeFileSync(doc, "%PDF")
+    const failing = (stderr: string, code = 6, message = "secret-argv /etc/passwd --text=SECRET") =>
+      new DarklineRunner({
+        options: readOptions({ binaryPath: bin }),
+        exec: async () => {
+          throw Object.assign(new Error(`Command failed: darkline --text=SECRET ${message}`), { code, stdout: "", stderr })
+        },
+      })
+    const errorDoc = (code: string, message: string, extra = {}) =>
+      `${JSON.stringify({ schema: "reader.error/1", error: { code, message, ...extra } })}\n`
+    const incomplete = await failing(errorDoc("redaction_incomplete", "after redaction, 2 characters remain", { hint: "--allow-incomplete writes the result anyway", file: join(dir, "doc.pdf") }), 6)
+      .runJson({ command: ["redact"], positionals: [doc], cwd: dir })
+      .then(() => undefined, (error: unknown) => error)
+    assert.ok(incomplete instanceof SourceError)
+    assert.equal(incomplete.code, "UNAVAILABLE")
+    assert.match(incomplete.what, /redaction_incomplete/)
+    assert.match(incomplete.what, /doc\.pdf/)
+    assert.match(incomplete.next, /allow-incomplete/)
+    assert.equal(incomplete.message.includes("Command failed"), false)
+    assert.equal(incomplete.message.includes("/etc/passwd"), false)
+    const io = await failing(errorDoc("io", "cannot read input", { file: "/outside/secret.pdf" }), 3)
+      .runJson({ command: ["info"], positionals: [doc], cwd: dir })
+      .then(() => undefined, (error: unknown) => error)
+    assert.ok(io instanceof SourceError)
+    assert.equal(io.code, "UNAVAILABLE")
+    assert.equal(io.message.includes("/outside/secret.pdf"), false)
+    const invalid = await failing(errorDoc("invalid_pdf", "not a PDF", { hint: "check the file" }), 4)
+      .runJson({ command: ["info"], positionals: [doc], cwd: dir })
+      .then(() => undefined, (error: unknown) => error)
+    assert.ok(invalid instanceof SourceError)
+    assert.equal(invalid.code, "INPUT_INVALID")
+    assert.match(invalid.next, /check the file/)
+    const huge = await failing(errorDoc("output_too_large", "stdout was too large"), 6)
+      .runJson({ command: ["info"], positionals: [doc], cwd: dir })
+      .then(() => undefined, (error: unknown) => error)
+    assert.ok(huge instanceof SourceError)
+    assert.equal(huge.code, "TOO_LARGE")
+    const plain = await failing("Command failed: darkline --text=SECRET /etc/passwd", 6)
+      .runJson({ command: ["info"], positionals: [doc], cwd: dir })
+      .then(() => undefined, (error: unknown) => error)
+    assert.ok(plain instanceof SourceError)
+    assert.equal(plain.message.includes("Command failed"), false)
+    assert.equal(plain.message.includes("/etc/passwd"), false)
+    assert.equal(plain.message.includes("SECRET"), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the runner enforces its stdout byte ceiling and timeout with contract refusals", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdf-runner-bounds-"))
+  try {
+    const doc = join(dir, "doc.pdf")
+    writeFileSync(doc, "%PDF")
+
+    const big = join(dir, "darkline-big")
+    writeFileSync(big, `#!${process.execPath}\nprocess.stdout.write("x".repeat(70000))\n`)
+    chmodSync(big, 0o755)
+    const bounded = new DarklineRunner({ options: readOptions({ binaryPath: big, maxOutputBytes: 65_536 }) })
+    await assert.rejects(
+      () => bounded.runJson({ command: ["info"], positionals: [doc], cwd: dir }),
+      isSourceError("TOO_LARGE"),
+    )
+
+    const slow = join(dir, "darkline-slow")
+    writeFileSync(slow, `#!${process.execPath}\nsetTimeout(() => process.exit(0), 5000)\n`)
+    chmodSync(slow, 0o755)
+    const timed = new DarklineRunner({ options: readOptions({ binaryPath: slow, timeoutMs: 1_000 }) })
+    await assert.rejects(
+      () => timed.runJson({ command: ["info"], positionals: [doc], cwd: dir }),
+      (error: unknown) => error instanceof SourceError && error.code === "UNAVAILABLE" && /timed out/.test(error.message),
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

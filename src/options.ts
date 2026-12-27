@@ -14,12 +14,12 @@ export interface PdfOptions {
 }
 
 const ACCESS_LEVELS = new Set<string>(["all", "ask-changes", "read-only"])
-export const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024
-export const MIN_OUTPUT_BYTES = 65_536
-export const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
-export const DEFAULT_TIMEOUT_MS = 120_000
-export const MIN_TIMEOUT_MS = 1_000
-export const MAX_TIMEOUT_MS = 600_000
+const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024
+const MIN_OUTPUT_BYTES = 65_536
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+const DEFAULT_TIMEOUT_MS = 120_000
+const MIN_TIMEOUT_MS = 1_000
+const MAX_TIMEOUT_MS = 600_000
 
 function optionalNonEmptyString(value: unknown, key: string): string | undefined {
   if (value === undefined) return undefined

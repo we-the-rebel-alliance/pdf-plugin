@@ -37,6 +37,8 @@ test("the manifest and the handler table declare the same 17 methods and exclude
     }
     assert.equal(manifest.methods.redact?.effect, "ask")
     assert.equal(manifest.methods.redact?.class, "delete")
+    assert.equal(manifest.methods.export?.effect, "ask")
+    assert.equal(manifest.methods.export?.class, "export")
   } finally {
     ws.cleanup()
   }
@@ -64,7 +66,57 @@ test("every action is a declared preview and commit, every input property has a 
   }
   const redact = manifest.actions.find((a) => a.id === "pdf.redact")
   assert.equal(redact?.reversible, false)
-  assert.equal(redact?.effect, "irreversible")
+  assert.deepEqual(redact?.effects, ["irreversible"])
+  for (const action of manifest.actions) {
+    if (action.id === "pdf.redact") continue
+    assert.deepEqual(action.effects, ["local"], `${action.id} is local`)
+    // The local actions write new workspace files but declare no tested undo action, so they are not reversible.
+    assert.equal(action.reversible, false, `${action.id} declares no undo action`)
+    assert.equal("undo" in action, false)
+  }
+})
+
+test("every tool description is one line of at most 300 characters, and the namespace at most 400", () => {
+  const ws = createTempWorkspace()
+  try {
+    const { handlers } = runtimeFor(ws.workspace)
+    for (const [name, handler] of Object.entries(handlers)) {
+      assert.ok(handler.description.length > 0, `${name} has no description`)
+      assert.ok(handler.description.length <= 300, `${name}'s description is ${handler.description.length} characters`)
+      assert.doesNotMatch(handler.description, /[\r\n]/, `${name}'s description is not one line`)
+    }
+    const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
+      readonly capabilities: { readonly plugin: { readonly summary: string } }
+    }
+    const summary = pkg.capabilities.plugin.summary
+    assert.equal(summary, manifest.plugin.summary)
+    assert.ok(summary.length > 0 && summary.length <= 400, `the namespace line is ${summary.length} characters`)
+    assert.doesNotMatch(summary, /[\r\n]/, "the namespace line is not one line")
+  } finally {
+    ws.cleanup()
+  }
+})
+
+test("the plugin is account-free and presents no sign-in", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
+    readonly capabilities: { readonly options: { readonly properties: Record<string, unknown> } }
+    readonly version: string
+    readonly devDependencies: Record<string, string>
+  }
+  assert.equal(manifest.version, 2)
+  assert.equal(manifest.plugin.host.opencode, "2.6.7")
+  assert.deepEqual(manifest.plugin.host.tested, [])
+  assert.equal(pkg.version, "0.0.0-beta")
+  assert.equal(pkg.devDependencies["@opencode/plugin"], "2.6.7")
+  assert.equal(pkg.devDependencies["@opencode/sdk"], "2.6.7")
+  assert.equal(manifest.accounts, undefined)
+  assert.equal("accounts" in pkg.capabilities.options.properties, false)
+  for (const [name, method] of Object.entries(manifest.methods)) {
+    assert.equal(method.accounts, "none", `${name} takes no account`)
+  }
+  const presentation = JSON.parse(readFileSync(new URL("../../presentation.v1.json", import.meta.url), "utf8")) as Record<string, unknown>
+  assert.equal(presentation.schemaVersion, 1)
+  assert.equal("connection" in presentation, false)
 })
 
 test("every action's declared input is the handler's own schema, so a flag change cannot leave one behind", () => {

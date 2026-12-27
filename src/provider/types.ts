@@ -11,6 +11,66 @@
  */
 import type { Workspace } from "../confine.ts"
 
+/** One existing file the preview showed would be overwritten, frozen by size and content hash. */
+export interface ReviewedOverwrite {
+  /** Workspace-relative destination path. */
+  readonly path: string
+  /** Byte length of the existing file at preview time. */
+  readonly size: number
+  /** SHA-256 hex digest of the existing file at preview time. */
+  readonly sha256: string
+  /** Filesystem device id of the approved inode. */
+  readonly dev: number
+  /** Filesystem inode number of the approved file. */
+  readonly ino: number
+  /** Modification time in milliseconds at preview time. */
+  readonly mtimeMs: number
+  /** Status-change time in milliseconds at preview time. */
+  readonly ctimeMs: number
+  /** Permission bits of the approved file. */
+  readonly mode: number
+}
+
+/** One input file frozen at preview time so a commit can refuse input changes before running. */
+export interface ReviewedInput {
+  /** Workspace-relative input path. */
+  readonly path: string
+  /** Byte length at preview time. */
+  readonly size: number
+  /** SHA-256 hex digest at preview time. */
+  readonly sha256: string
+  readonly dev: number
+  readonly ino: number
+  readonly mtimeMs: number
+  readonly ctimeMs: number
+  readonly mode: number
+}
+
+/** One exact split output frozen at preview time. */
+export interface ReviewedSplitPart {
+  readonly name: string
+  readonly relative: string
+  readonly pages: readonly number[]
+}
+
+/** Exact split count, names, pages and digest frozen at preview time. */
+export interface ReviewedSplit {
+  readonly pageCount: number
+  readonly template: string
+  readonly folder: string
+  readonly basenameTemplate: string
+  readonly stem: string
+  readonly parts: readonly ReviewedSplitPart[]
+  readonly digest: string
+}
+
+/** The preview evidence carried into a commit so changed inputs or destinations are refused. */
+export interface PlanReview {
+  readonly overwrites: readonly ReviewedOverwrite[]
+  readonly inputs?: readonly ReviewedInput[] | undefined
+  readonly split?: ReviewedSplit | undefined
+}
+
 /** `--ocr`: `off`, `auto` or `force`, as `cmd/ocr.rs` defines `OcrMode`. */
 export type OcrMode = "off" | "auto" | "force"
 /** The inspecting subcommands `info` fans out to; each takes the PDF as its only positional. */
@@ -139,29 +199,49 @@ export interface SearchRequest {
 export interface DiffRequest {
   readonly left: string
   readonly right: string
+  /** `changes` is reader.diff/2, `visual` is reader.diff/1, `text` is textdiff. `textOnly` remains an alias. */
+  readonly mode?: "changes" | "visual" | "text" | undefined
   readonly textOnly?: boolean | undefined
   readonly pages?: string | undefined
+  readonly pagesB?: string | undefined
+  readonly dpi?: number | undefined
+  readonly threshold?: number | undefined
+  readonly minPixels?: number | undefined
+  readonly ignoreCase?: boolean | undefined
+  readonly ignorePunctuation?: boolean | undefined
+  readonly noGraphics?: boolean | undefined
+  readonly noForms?: boolean | undefined
+  readonly annotations?: boolean | undefined
+  readonly anchors?: boolean | undefined
+  readonly context?: number | undefined
+  readonly exact?: boolean | undefined
 }
 
 export interface RenderRequest {
   readonly file: string
+  readonly review?: PlanReview | undefined
   /** `-o`: the output template, with `{page}` and `{stem}` as upstream fills them. */
   readonly output: string
   /** `--sheet`: one contact sheet image at this path. */
   readonly sheet?: string | undefined
   readonly pages?: string | undefined
-  readonly format?: "png" | "jpeg" | "webp" | undefined
+  readonly format?: "png" | "jpeg" | "jpg" | "webp" | undefined
   readonly dpi?: number | undefined
   readonly scale?: number | undefined
+  readonly width?: number | undefined
+  readonly height?: number | undefined
   readonly thumbnail?: number | undefined
+  readonly region?: string | undefined
   readonly quality?: number | undefined
   readonly darkPages?: boolean | undefined
   readonly background?: string | undefined
   readonly columns?: number | undefined
+  readonly noAnnotations?: boolean | undefined
 }
 
 export interface TransformRequest {
   readonly op: TransformOp
+  readonly review?: PlanReview | undefined
   readonly files: readonly string[]
   /** The output path, or the `{n}` template `split` writes. Absent only for `repair` or `pdfa` with `checkOnly`. */
   readonly outPath?: string | undefined
@@ -208,16 +288,28 @@ export interface TransformRequest {
 
 export interface ExportRequest {
   readonly file: string
+  readonly review?: PlanReview | undefined
   readonly to: ExportTo
   readonly outPath: string
   readonly pages?: string | undefined
   readonly images?: ImagesMode | undefined
   readonly imagesDir?: string | undefined
   readonly pageMarkers?: boolean | undefined
+  readonly frontMatter?: boolean | undefined
+  readonly textMode?: "paragraphs" | "lines" | "layout" | undefined
+  readonly pageBreaks?: "none" | "ff" | undefined
+  readonly keepFurniture?: boolean | undefined
+  readonly tables?: "auto" | "lattice" | "stream" | "none" | undefined
+  readonly sheets?: "table" | "page" | "document" | undefined
+  readonly ocr?: OcrMode | undefined
+  readonly lang?: readonly string[] | undefined
+  readonly fast?: boolean | undefined
+  readonly dpi?: number | undefined
 }
 
 export interface AnnotateRequest {
   readonly op: AnnotateOp
+  readonly review?: PlanReview | undefined
   readonly file: string
   readonly outPath: string
   readonly page?: number | undefined
@@ -257,6 +349,7 @@ export interface AnnotateRequest {
 
 export interface FormRequest {
   readonly op: FormOp
+  readonly review?: PlanReview | undefined
   readonly file: string
   readonly outPath: string
   readonly fields?: Readonly<Record<string, string | boolean>> | undefined
@@ -266,6 +359,7 @@ export interface FormRequest {
 
 export interface RedactRequest {
   readonly file: string
+  readonly review?: PlanReview | undefined
   readonly outPath: string
   /** `--text`: every occurrence of this text; repeatable. */
   readonly text?: readonly string[] | undefined
@@ -275,6 +369,14 @@ export interface RedactRequest {
   readonly regex?: readonly string[] | undefined
   /** `--area`: `PAGE:x,y,w,h`; repeatable. */
   readonly area?: readonly string[] | undefined
+  /** `--id`: a match id from `find`; repeatable. */
+  readonly id?: readonly string[] | undefined
+  /** `--fill`: colour drawn over each redaction area, or `none`; upstream defaults to black. */
+  readonly fill?: string | undefined
+  /** `--allow-incomplete`: write even when verification still finds leftover content. */
+  readonly allowIncomplete?: boolean | undefined
+  /** `--remove-hidden`: also remove redacted text from bookmarks, properties, XMP, annotations, layers and pieceinfo. Defaults to true here. */
+  readonly removeHidden?: boolean | undefined
   readonly pages?: string | undefined
 }
 

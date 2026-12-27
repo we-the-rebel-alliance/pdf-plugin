@@ -25,8 +25,8 @@ test("the plugin's skill is checked, with its frontmatter name, folded descripti
   const skill = skills[0]
   assert.ok(skill !== undefined)
   assert.equal(skill.name, "pdf")
-  assert.match(skill.description, /^Read, search, OCR, render, compare, annotate, fill forms, redact and edit PDF files locally with Darkline/)
-  assert.match(skill.description, /confined to the workspace and framed as untrusted data/)
+  assert.match(skill.description, /^Use for local workspace PDF reading, OCR, search, rendering, comparison, transformation, export, annotation, form filling and redaction with Darkline/)
+  assert.match(skill.description, /Not for plain text, Office or Google Docs, Notion, GWS, standalone images or cloud drives/)
   assert.match(skill.content, /^# PDF\n/)
   assert.equal(skill.content.includes("---"), false)
   assert.equal(skill.path, join(root, "skills", "pdf", "SKILL.md"))
@@ -98,6 +98,31 @@ test("a skill file must have the frontmatter shape the plugin registers", () => 
   }
 })
 
+test("the pdf skill teaches page citations, optional OCR, approval and workspace limits", () => {
+  const skill = readSkills()[0]
+  assert.ok(skill !== undefined)
+  const guide = `${skill.description}\n${skill.content}`
+  for (const phrase of [
+    "Page citations",
+    "Never invent a page number",
+    "Optional OCR",
+    "does not return an OCR model inventory or variant",
+    "cannot tell you whether the OCR models are present",
+    "no accounts and needs no sign-in",
+    "previews before writes",
+    "A preview never creates or changes any file",
+    "wait for their approval",
+    "irreversible",
+    "workspace",
+    "maxOutputBytes",
+    "An untested OpenCode release starts",
+  ]) {
+    assert.ok(guide.includes(phrase), `the skill does not cover ${phrase}`)
+  }
+  assert.ok(skill.description.length <= 300, `skill description is ${skill.description.length} characters`)
+  assert.equal(/\b(?:scan|submit)\b/.test(skill.content) && skill.content.includes("tools.pdf.scan"), false)
+})
+
 test("registerSkills adds every checked skill and returns a disposer", async () => {
   const added: { id: string; name: string; description?: string; path: string; content: string }[] = []
   let disposed = false
@@ -119,7 +144,7 @@ test("registerSkills adds every checked skill and returns a disposer", async () 
   assert.ok(skill !== undefined)
   assert.equal(skill.id, "pdf")
   assert.equal(skill.name, "pdf")
-  assert.match(skill.description ?? "", /^Read, search, OCR, render, compare, annotate, fill forms, redact and edit PDF files locally with Darkline/)
+  assert.match(skill.description ?? "", /^Use for local workspace PDF reading, OCR, search, rendering, comparison, transformation, export, annotation, form filling and redaction with Darkline/)
   assert.equal(skill.path, join(root, "skills", "pdf", "SKILL.md"))
   assert.match(skill.content, /^# PDF\n/)
   await registration.dispose()

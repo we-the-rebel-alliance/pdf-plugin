@@ -1,0 +1,756 @@
+{
+  "schemaVersion": 1,
+  "distribution": {
+    "mode": "host-supplied",
+    "pluginShipsBinaries": false,
+    "pluginShipsModels": false,
+    "releaseAttachesNativeAssets": false,
+    "releaseWorkflow": ".github/workflows/release.yml",
+    "releaseAssets": [
+      "packed plugin tarball",
+      "conformance.json",
+      "SHA256SUMS"
+    ],
+    "nativeWorkflow": {
+      "workflow": ".github/workflows/native.yml",
+      "artifactName": "darkline-native-bundle",
+      "publishedToRelease": false,
+      "builtCliTargets": [
+        "linux-x64-musl",
+        "linux-arm64-musl"
+      ],
+      "unbuiltDeclaredTargets": [
+        "darwin-arm64",
+        "darwin-x64"
+      ],
+      "modelTargetCount": 12,
+      "includesUpstreamOcrNotice": false
+    }
+  },
+  "upstream": {
+    "repository": "anomalyco/darkline",
+    "version": "1.2.0",
+    "tag": "v1.2.0",
+    "commit": "9709f6dc7c790b9cce61b83821996efe228cff5f",
+    "tree": "336ddc4682a37a5e5c741080d34ee0874fa79763",
+    "releaseId": 489568801,
+    "releaseImmutable": false,
+    "tagType": "lightweight",
+    "license": "MIT OR Apache-2.0",
+    "rustToolchain": "1.99.1",
+    "signingKey": {
+      "path": ".github/release/signing.pub",
+      "gitBlobSha1": "fb3f87f2c89b2afc95f169535edd6a1a7807811b",
+      "bytes": 113,
+      "sha256": "72a7f6f1fc75173fad538d96799c0cc788f9b020c9f3ab6d0fb5b55eda9347e9",
+      "type": "Ed25519",
+      "opensshFingerprint": "SHA256:SF7/UhdEieZA4cy8qN537TI2H9LbORIloa5xK89sRkM"
+    }
+  },
+  "identity": {
+    "sourceRevision": {
+      "repository": "anomalyco/darkline",
+      "tag": "v1.2.0",
+      "commit": "9709f6dc7c790b9cce61b83821996efe228cff5f",
+      "tree": "336ddc4682a37a5e5c741080d34ee0874fa79763",
+      "ocrSourceRelease": {
+        "tag": "ocr-models-source-1.0.0",
+        "id": 474530345,
+        "prerelease": true,
+        "immutable": false,
+        "tagCommit": "850a34c2ca0e7e6ec298aa4c52d5a40943d551c3",
+        "targetCommitish": "850a34c2ca0e7e6ec298aa4c52d5a40943d551c3",
+        "publishedAt": "2026-12-09T00:53:19Z",
+        "assetCount": 13,
+        "sha256sums": {
+          "file": "SHA256SUMS",
+          "bytes": 1092,
+          "sha256": "ce542a4f597c518d0046ffb8fc00cd2a8cb0f2aaf15446611ef4230574e7c0f8"
+        },
+        "differsFromPinnedCommit": true,
+        "huggingFaceOriginalsContacted": false,
+        "mirrorClaim": "byte-identical to PaddlePaddle Hugging Face ONNX exports as of 2026-12-09, not independently checked"
+      }
+    },
+    "manifests": {
+      "pluginPin": {
+        "path": "manifest/darkline.json",
+        "schemaVersion": 1,
+        "bytes": 3695,
+        "sha256": "8bdaa3b6a49812bad0d8d245dfc3a6aebcc27dbf706b9cb4958aef6b46fc6e20"
+      },
+      "upstreamOcr": {
+        "path": "models/ocr/manifest.tsv",
+        "version": "1.0.0",
+        "bytes": 5863,
+        "sha256": "67b9314f5a4758723547f8ef87ee1b67d786bb208d11032a1e05b530cb8adc60",
+        "gitBlobSha1": "fdcf5ca6e6b6881762e48f1c2e401e09ac5f5ab7",
+        "rows": 19,
+        "kinds": {
+          "upstream": 12,
+          "fp16": 6,
+          "repo": 1
+        }
+      },
+      "upstreamCliRelease": {
+        "file": "manifest-cli.json",
+        "schema": 1,
+        "sequence": 6,
+        "publishedAt": "2026-12-20T00:14:07Z",
+        "version": "1.2.0",
+        "rolloutPercent": 100,
+        "bytes": 3967,
+        "sha256": "9a2c5030e38120c7c3f8236e46035ef3b2e573ba6b369d443fd46abc05a6f7ae",
+        "targetCount": 13,
+        "requiredTargetKeys": [
+          "darwin-arm64",
+          "darwin-x64",
+          "linux-arm64-musl",
+          "linux-x64-musl"
+        ]
+      }
+    },
+    "offlineVerification": {
+      "darkline": {
+        "kind": "darkline-cli-release-verification-evidence",
+        "reportVersion": 1,
+        "result": "pass",
+        "bytes": 39278,
+        "sha256": "461ed5d69020617aad349fc4abb4bf5fdc42e6d8c42c2619c096973beceabfc3"
+      },
+      "cliSmoke": {
+        "target": "linux-x64-musl",
+        "executableSha256": "a385a34fef4bcb9b3c2ebc6375a4e57579617ac4e0ee3de0c6199c3e51291806",
+        "syntheticPdfInvocations": 46,
+        "ocr": false,
+        "bytes": 200777,
+        "sha256": "6cba7762e771de198d9ab9b4ee77124bb6fc572efffc01f7985bf8108c162833"
+      },
+      "ocr": {
+        "kind": "restricted-ocr-provenance-verification-proof",
+        "schemaVersion": 1,
+        "allChecksOk": true,
+        "checkCount": 17,
+        "targetSetSha256": "819793eeff1708247b8d5fd0e8db81c72d9dbe67ce21c6caaf8953205dcdbbb6",
+        "verifierSha256": "597a9bb8590d388438b770bb9b834f89f7066d78d6b92916ceebb9a4a8db2959",
+        "acquireScriptSha256": "7b0ebce1c52b74e962e6191b3cda6df1e9a352d825d6ad55ffdb6b4f092e9fca",
+        "bytes": 47161,
+        "sha256": "ad23e2283a94d4fd89c9a9b790d274055880a49ba38b54d64f05109066d1c1e1"
+      }
+    }
+  },
+  "cli": {
+    "packaging": {
+      "path": "scripts/package-cli.sh",
+      "gitBlobSha1": "af9f3cc3e651793a9ab0cb43e5622bf205fa584e",
+      "bytes": 2075,
+      "sha256": "5d847acc03b9d15ee66d3bd785748bb9290d5aa73335073b8f6d273a04ab8a29",
+      "archiveMemberPath": "darkline",
+      "archiveMemberMode": "0755",
+      "archiveMemberCount": 1,
+      "archiveLicenseOrNoticeFiles": []
+    },
+    "signedSums": {
+      "file": "SHA256SUMS",
+      "bytes": 2167,
+      "sha256": "eb7588466ae77c483e9d789b26734a5d9741619b747913443d90bfbd64aac2f4",
+      "payloadEntries": 22,
+      "rawSignature": {
+        "file": "SHA256SUMS.sig",
+        "bytes": 64,
+        "sha256": "255e97e565ad5338440768c714b1ca97a9a1103d336c591d614b63d01502082b",
+        "algorithm": "Ed25519 over SHA256SUMS bytes",
+        "verified": true
+      },
+      "sshSignature": {
+        "file": "SHA256SUMS.sshsig",
+        "bytes": 310,
+        "sha256": "96227fe657565115b6b3a73fa040d25c314cf9f9d74f6dafe08fd90fa54efd8e",
+        "namespace": "anomaly.darkline",
+        "hashAlgorithm": "sha512",
+        "verified": true
+      },
+      "signingKeyPath": ".github/release/signing.pub"
+    },
+    "targets": {
+      "linux-x64-musl": {
+        "triple": "x86_64-unknown-linux-musl",
+        "static": true,
+        "manifestKey": "linux-x64-musl",
+        "archive": {
+          "name": "darkline-1.2.0-linux-x64-musl.tar.gz",
+          "assetId": 908302913,
+          "bytes": 23561110,
+          "sha256": "e7f681818c94a7b03d9783c211452e1718d290c5eacc29527a793d2f34cf019e",
+          "pinKind": "upstream-release-asset-and-signed-sha256sums",
+          "format": "gzip-tar",
+          "tarUncompressedBytes": 61562880,
+          "memberCount": 1,
+          "licenseOrNoticeFiles": []
+        },
+        "executable": {
+          "path": "darkline",
+          "mode": "0755",
+          "bytes": 61552592,
+          "sha256": "a385a34fef4bcb9b3c2ebc6375a4e57579617ac4e0ee3de0c6199c3e51291806",
+          "pinKind": "observation-not-separately-published-upstream",
+          "format": "ELF",
+          "arch": "x86_64",
+          "bits": 64,
+          "endian": "little",
+          "fileType": "ET_DYN",
+          "staticObserved": true,
+          "dynamicInterpreter": null,
+          "neededLibraries": [],
+          "hasCodeSignature": false
+        },
+        "pluginNativeWorkflowBuilds": true,
+        "releaseAttached": false
+      },
+      "linux-arm64-musl": {
+        "triple": "aarch64-unknown-linux-musl",
+        "static": true,
+        "manifestKey": "linux-arm64-musl",
+        "archive": {
+          "name": "darkline-1.2.0-linux-arm64-musl.tar.gz",
+          "assetId": 908301574,
+          "bytes": 21914615,
+          "sha256": "79d1adb206acbabd45ece10065a422ac9fbbfec55be16e53324721ccb79d0b90",
+          "pinKind": "upstream-release-asset-and-signed-sha256sums",
+          "format": "gzip-tar",
+          "tarUncompressedBytes": 55449600,
+          "memberCount": 1,
+          "licenseOrNoticeFiles": []
+        },
+        "executable": {
+          "path": "darkline",
+          "mode": "0755",
+          "bytes": 55444104,
+          "sha256": "723de978536a168b36e297611a56ea134398a2d2e3ea10f351791571354573aa",
+          "pinKind": "observation-not-separately-published-upstream",
+          "format": "ELF",
+          "arch": "arm64",
+          "bits": 64,
+          "endian": "little",
+          "fileType": "ET_EXEC",
+          "staticObserved": true,
+          "dynamicInterpreter": null,
+          "neededLibraries": [],
+          "hasCodeSignature": false
+        },
+        "pluginNativeWorkflowBuilds": true,
+        "releaseAttached": false
+      },
+      "darwin-arm64": {
+        "triple": "aarch64-apple-darwin",
+        "static": false,
+        "manifestKey": "macos-arm64",
+        "archive": {
+          "name": "darkline-1.2.0-darwin-arm64.tar.gz",
+          "assetId": 908301285,
+          "bytes": 19710517,
+          "sha256": "292e0e37ca522dbcc299547cb9dadc2c6b00840aaab381c137d29d82e2514503",
+          "pinKind": "upstream-release-asset-and-signed-sha256sums",
+          "format": "gzip-tar",
+          "tarUncompressedBytes": 50421248,
+          "memberCount": 1,
+          "licenseOrNoticeFiles": []
+        },
+        "executable": {
+          "path": "darkline",
+          "mode": "0755",
+          "bytes": 50419536,
+          "sha256": "d1bf38e4ed5e38d90ce4d55b4262abb7ece6f940f04023a24cd2e216c589f189",
+          "pinKind": "observation-not-separately-published-upstream",
+          "format": "Mach-O",
+          "arch": "arm64",
+          "bits": 64,
+          "endian": "little",
+          "fileType": "MH_EXECUTE",
+          "staticObserved": false,
+          "dynamicInterpreter": "/usr/lib/dyld",
+          "neededLibraries": [
+            "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "/System/Library/Frameworks/Vision.framework/Versions/A/Vision",
+            "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libiconv.2.dylib",
+            "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+            "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+            "/usr/lib/libobjc.A.dylib"
+          ],
+          "hasCodeSignature": true
+        },
+        "pluginNativeWorkflowBuilds": false,
+        "releaseAttached": false
+      },
+      "darwin-x64": {
+        "triple": "x86_64-apple-darwin",
+        "static": false,
+        "manifestKey": "macos-x64",
+        "archive": {
+          "name": "darkline-1.2.0-darwin-x64.tar.gz",
+          "assetId": 908301432,
+          "bytes": 21983433,
+          "sha256": "e7e6b659a444468aa6559955e4b7f5d1a52d5d00e232465ffea2af8b983fb132",
+          "pinKind": "upstream-release-asset-and-signed-sha256sums",
+          "format": "gzip-tar",
+          "tarUncompressedBytes": 55771648,
+          "memberCount": 1,
+          "licenseOrNoticeFiles": []
+        },
+        "executable": {
+          "path": "darkline",
+          "mode": "0755",
+          "bytes": 55769840,
+          "sha256": "2919d05e968a300ae27baf2ea76a0a9e26f5fd0fd1f32b4de731376a104b823b",
+          "pinKind": "observation-not-separately-published-upstream",
+          "format": "Mach-O",
+          "arch": "x86_64",
+          "bits": 64,
+          "endian": "little",
+          "fileType": "MH_EXECUTE",
+          "staticObserved": false,
+          "dynamicInterpreter": "/usr/lib/dyld",
+          "neededLibraries": [
+            "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "/System/Library/Frameworks/Vision.framework/Versions/A/Vision",
+            "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libiconv.2.dylib",
+            "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+            "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+            "/usr/lib/libobjc.A.dylib"
+          ],
+          "hasCodeSignature": true
+        },
+        "pluginNativeWorkflowBuilds": false,
+        "releaseAttached": false
+      }
+    }
+  },
+  "ocr": {
+    "variant": "fp16",
+    "license": "Apache-2.0",
+    "baseUrl": "https://anoma.ly/release/darkline/files",
+    "targets": [
+      {
+        "model": "PP-OCRv6_small_det",
+        "filename": "inference.onnx",
+        "publishedName": "PP-OCRv6_small_det-fp16.onnx",
+        "sha256": "b53dc00c618e9c77d2602b815527d9c4ac74a4916b54971e4da9643bbc8364cc",
+        "bytes": 4977468,
+        "url": "https://anoma.ly/release/darkline/files/b53dc00c618e9c77d2602b815527d9c4ac74a4916b54971e4da9643bbc8364cc/PP-OCRv6_small_det-fp16.onnx",
+        "kind": "fp16",
+        "bytesProvenance": "measured-only",
+        "upstreamSource": "PP-OCRv6_small_det.onnx",
+        "upstreamSourceSha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+      },
+      {
+        "model": "PP-OCRv6_small_det",
+        "filename": "inference.yml",
+        "publishedName": "PP-OCRv6_small_det.yml",
+        "sha256": "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516",
+        "bytes": 885,
+        "url": "https://anoma.ly/release/darkline/files/193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516/PP-OCRv6_small_det.yml",
+        "kind": "upstream",
+        "bytesProvenance": "measured-and-release-metadata",
+        "upstreamSource": "PP-OCRv6_small_det.yml",
+        "upstreamSourceSha256": "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516"
+      },
+      {
+        "model": "PP-OCRv6_small_rec",
+        "filename": "inference.onnx",
+        "publishedName": "PP-OCRv6_small_rec-fp16.onnx",
+        "sha256": "3d994c22285b8dba95d3e92add80191640054e92c316bb04b6b303a562947743",
+        "bytes": 10624362,
+        "url": "https://anoma.ly/release/darkline/files/3d994c22285b8dba95d3e92add80191640054e92c316bb04b6b303a562947743/PP-OCRv6_small_rec-fp16.onnx",
+        "kind": "fp16",
+        "bytesProvenance": "measured-only",
+        "upstreamSource": "PP-OCRv6_small_rec.onnx",
+        "upstreamSourceSha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+      },
+      {
+        "model": "PP-OCRv6_small_rec",
+        "filename": "inference.yml",
+        "publishedName": "PP-OCRv6_small_rec.yml",
+        "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1",
+        "bytes": 150579,
+        "url": "https://anoma.ly/release/darkline/files/ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1/PP-OCRv6_small_rec.yml",
+        "kind": "upstream",
+        "bytesProvenance": "measured-and-release-metadata",
+        "upstreamSource": "PP-OCRv6_small_rec.yml",
+        "upstreamSourceSha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+      },
+      {
+        "model": "PP-OCRv6_tiny_det",
+        "filename": "inference.onnx",
+        "publishedName": "PP-OCRv6_tiny_det-fp16.onnx",
+        "sha256": "ff8cc3111288b0b1c2c364a5c9c0f4187278a701c9874718ce6eccbc00e76a8f",
+        "bytes": 927431,
+        "url": "https://anoma.ly/release/darkline/files/ff8cc3111288b0b1c2c364a5c9c0f4187278a701c9874718ce6eccbc00e76a8f/PP-OCRv6_tiny_det-fp16.onnx",
+        "kind": "fp16",
+        "bytesProvenance": "measured-only",
+        "upstreamSource": "PP-OCRv6_tiny_det.onnx",
+        "upstreamSourceSha256": "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"
+      },
+      {
+        "model": "PP-OCRv6_tiny_det",
+        "filename": "inference.yml",
+        "publishedName": "PP-OCRv6_tiny_det.yml",
+        "sha256": "3ac018be6f97499a08faa3bbdeb33640968d9307f6736d152902747a9f259593",
+        "bytes": 883,
+        "url": "https://anoma.ly/release/darkline/files/3ac018be6f97499a08faa3bbdeb33640968d9307f6736d152902747a9f259593/PP-OCRv6_tiny_det.yml",
+        "kind": "upstream",
+        "bytesProvenance": "measured-and-release-metadata",
+        "upstreamSource": "PP-OCRv6_tiny_det.yml",
+        "upstreamSourceSha256": "3ac018be6f97499a08faa3bbdeb33640968d9307f6736d152902747a9f259593"
+      },
+      {
+        "model": "PP-OCRv6_tiny_rec",
+        "filename": "inference.onnx",
+        "publishedName": "PP-OCRv6_tiny_rec-fp16.onnx",
+        "sha256": "4831ab3e84fc176b8a0839da81076a550301a7468f3c3eb3e9b3cdb8e8721cad",
+        "bytes": 2253959,
+        "url": "https://anoma.ly/release/darkline/files/4831ab3e84fc176b8a0839da81076a550301a7468f3c3eb3e9b3cdb8e8721cad/PP-OCRv6_tiny_rec-fp16.onnx",
+        "kind": "fp16",
+        "bytesProvenance": "measured-only",
+        "upstreamSource": "PP-OCRv6_tiny_rec.onnx",
+        "upstreamSourceSha256": "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6"
+      },
+      {
+        "model": "PP-OCRv6_tiny_rec",
+        "filename": "inference.yml",
+        "publishedName": "PP-OCRv6_tiny_rec.yml",
+        "sha256": "66170210bad538e83fff3c4a3867e547d6bf20b50d64b20347c4b913f3034ea1",
+        "bytes": 55571,
+        "url": "https://anoma.ly/release/darkline/files/66170210bad538e83fff3c4a3867e547d6bf20b50d64b20347c4b913f3034ea1/PP-OCRv6_tiny_rec.yml",
+        "kind": "upstream",
+        "bytesProvenance": "measured-and-release-metadata",
+        "upstreamSource": "PP-OCRv6_tiny_rec.yml",
+        "upstreamSourceSha256": "66170210bad538e83fff3c4a3867e547d6bf20b50d64b20347c4b913f3034ea1"
+      },
+      {
+        "model": "arabic_PP-OCRv5_mobile_rec",
+        "filename": "inference.onnx",
+        "publishedName": "arabic_PP-OCRv5_mobile_rec-fp16.onnx",
+        "sha256": "c02343e2bc220ef58e608eeec727479577c000734e56acbbe32c4a918c5ac4af",
+        "bytes": 4040757,
+        "url": "https://anoma.ly/release/darkline/files/c02343e2bc220ef58e608eeec727479577c000734e56acbbe32c4a918c5ac4af/arabic_PP-OCRv5_mobile_rec-fp16.onnx",
+        "kind": "fp16",
+        "bytesProvenance": "measured-only",
+        "upstreamSource": "arabic_PP-OCRv5_mobile_rec.onnx",
+        "upstreamSourceSha256": "799113ebf267fbe742deb99eb36e8d42c9ddc5291ceacf92add41b4d52a59110"
+      },
+      {
+        "model": "arabic_PP-OCRv5_mobile_rec",
+        "filename": "inference.yml",
+        "publishedName": "arabic_PP-OCRv5_mobile_rec.yml",
+        "sha256": "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6",
+        "bytes": 6165,
+        "url": "https://anoma.ly/release/darkline/files/21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6/arabic_PP-OCRv5_mobile_rec.yml",
+        "kind": "upstream",
+        "bytesProvenance": "measured-and-release-metadata",
+        "upstreamSource": "arabic_PP-OCRv5_mobile_rec.yml",
+        "upstreamSourceSha256": "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6"
+      },
+      {
+        "model": "PP-LCNet_x1_0_doc_ori",
+        "filename": "inference.onnx",
+        "publishedName": "PP-LCNet_x1_0_doc_ori-fp16.onnx",
+        "sha256": "552057248332dde371c3685526fa3e3376e1a6bf5d69e2a340960222f114b659",
+        "bytes": 3413141,
+        "url": "https://anoma.ly/release/darkline/files/552057248332dde371c3685526fa3e3376e1a6bf5d69e2a340960222f114b659/PP-LCNet_x1_0_doc_ori-fp16.onnx",
+        "kind": "fp16",
+        "bytesProvenance": "measured-only",
+        "upstreamSource": "PP-LCNet_x1_0_doc_ori.onnx",
+        "upstreamSourceSha256": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92"
+      },
+      {
+        "model": "PP-LCNet_x1_0_doc_ori",
+        "filename": "inference.yml",
+        "publishedName": "PP-LCNet_x1_0_doc_ori.yml",
+        "sha256": "9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26",
+        "bytes": 766,
+        "url": "https://anoma.ly/release/darkline/files/9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26/PP-LCNet_x1_0_doc_ori.yml",
+        "kind": "upstream",
+        "bytesProvenance": "measured-and-release-metadata",
+        "upstreamSource": "PP-LCNet_x1_0_doc_ori.yml",
+        "upstreamSourceSha256": "9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26"
+      }
+    ],
+    "upstreamSources": [
+      {
+        "filename": "PP-LCNet_x1_0_doc_ori.onnx",
+        "manifestTarget": "docori-lcnet-onnx",
+        "role": "fp32-onnx-source",
+        "bytes": 6788069,
+        "sha256": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
+        "assetId": 853035420,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/PP-LCNet_x1_0_doc_ori.onnx",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "PP-LCNet_x1_0_doc_ori.yml",
+        "manifestTarget": "docori-lcnet-yml",
+        "role": "shared-yaml",
+        "bytes": 766,
+        "sha256": "9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26",
+        "assetId": 853035481,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/PP-LCNet_x1_0_doc_ori.yml",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "PP-OCRv6_small_det.onnx",
+        "manifestTarget": "ocrv6-small_det-onnx",
+        "role": "fp32-onnx-source",
+        "bytes": 9880512,
+        "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+        "assetId": 853035414,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/PP-OCRv6_small_det.onnx",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "PP-OCRv6_small_det.yml",
+        "manifestTarget": "ocrv6-small_det-yml",
+        "role": "shared-yaml",
+        "bytes": 885,
+        "sha256": "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516",
+        "assetId": 853035484,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/PP-OCRv6_small_det.yml",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "PP-OCRv6_small_rec.onnx",
+        "manifestTarget": "ocrv6-small_rec-onnx",
+        "role": "fp32-onnx-source",
+        "bytes": 21159378,
+        "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+        "assetId": 853035417,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/PP-OCRv6_small_rec.onnx",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "PP-OCRv6_small_rec.yml",
+        "manifestTarget": "ocrv6-small_rec-yml",
+        "role": "shared-yaml",
+        "bytes": 150579,
+        "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1",
+        "assetId": 853035509,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/PP-OCRv6_small_rec.yml",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "PP-OCRv6_tiny_det.onnx",
+        "manifestTarget": "ocrv6-tiny_det-onnx",
+        "role": "fp32-onnx-source",
+        "bytes": 1780590,
+        "sha256": "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+        "assetId": 853035415,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/PP-OCRv6_tiny_det.onnx",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "PP-OCRv6_tiny_det.yml",
+        "manifestTarget": "ocrv6-tiny_det-yml",
+        "role": "shared-yaml",
+        "bytes": 883,
+        "sha256": "3ac018be6f97499a08faa3bbdeb33640968d9307f6736d152902747a9f259593",
+        "assetId": 853035520,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/PP-OCRv6_tiny_det.yml",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "PP-OCRv6_tiny_rec.onnx",
+        "manifestTarget": "ocrv6-tiny_rec-onnx",
+        "role": "fp32-onnx-source",
+        "bytes": 4462639,
+        "sha256": "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6",
+        "assetId": 853035471,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/PP-OCRv6_tiny_rec.onnx",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "PP-OCRv6_tiny_rec.yml",
+        "manifestTarget": "ocrv6-tiny_rec-yml",
+        "role": "shared-yaml",
+        "bytes": 55571,
+        "sha256": "66170210bad538e83fff3c4a3867e547d6bf20b50d64b20347c4b913f3034ea1",
+        "assetId": 853035519,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/PP-OCRv6_tiny_rec.yml",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "arabic_PP-OCRv5_mobile_rec.onnx",
+        "manifestTarget": "ocrv5-arabic_rec-onnx",
+        "role": "fp32-onnx-source",
+        "bytes": 7998947,
+        "sha256": "799113ebf267fbe742deb99eb36e8d42c9ddc5291ceacf92add41b4d52a59110",
+        "assetId": 853035412,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/arabic_PP-OCRv5_mobile_rec.onnx",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      },
+      {
+        "filename": "arabic_PP-OCRv5_mobile_rec.yml",
+        "manifestTarget": "ocrv5-arabic_rec-yml",
+        "role": "shared-yaml",
+        "bytes": 6165,
+        "sha256": "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6",
+        "assetId": 853035479,
+        "url": "https://github.com/anomalyco/darkline/releases/download/ocr-models-source-1.0.0/arabic_PP-OCRv5_mobile_rec.yml",
+        "pinKind": "upstream-release-manifest-and-release-asset-digest",
+        "retained": true
+      }
+    ],
+    "notice": {
+      "upstreamPath": "models/ocr/NOTICE.txt",
+      "pluginPath": "licenses/paddleocr-NOTICE.txt",
+      "bytes": 1729,
+      "sha256": "e7d7665077d905f73aedbf7ef268e06a445056a70d74f1613023dc370cb1d94e",
+      "gitBlobSha1": "5fc887ec518bcdabd945c5339fedaa9a40ccc296",
+      "verbatim": true,
+      "immutable": true,
+      "addendumPath": "licenses/paddleocr-NOTICE-ADDENDUM.md",
+      "addendumBytes": 2958,
+      "addendumSha256": "e3e974b3ee1814bd1ac307f942d7c7f807bfaf5d22cc2de9ec0d7e85a9824b9f",
+      "noticeConversionCall": "convert_float_to_float16(keep_io_types=True)",
+      "pinnedScriptConversionCall": "float16.convert_float_to_float16(model, keep_io_types=True, disable_shape_infer=True)",
+      "omitsDisableShapeInfer": true
+    },
+    "conversion": {
+      "reproduced": true,
+      "status": "reproduced offline from the pinned prerelease inputs",
+      "evidence": {
+        "bytes": 88148,
+        "sha256": "21fde22e31ef336371de2f1b6f462b210d2fe9fa4b67197331309ccf27801a1c",
+        "acquisitionSha256": "0d8722a3ddb7a030c77edc7b549121eca31c5c996a58479e1e64deb78ce6bfbd",
+        "wheelsSha256": "72ae3f3fe7d3bb6f59bc1bd6eda3960e6710fe72e1291cc4021f380e79748ee4",
+        "recipeImplementationSha256": "048ab99ad1a069d71bcb80d35d2c6905d3901f46257af63ae6bfb548a1bd5e90",
+        "environment": "CPython 3.12.3, Linux x86_64 with glibc",
+        "models": 6,
+        "runsPerModel": 2,
+        "matchingRuns": 12,
+        "identicalPublishedTargets": 6,
+        "upstreamScriptExecuted": false,
+        "modelInference": false
+      },
+      "sourceWorkflow": {
+        "path": ".github/workflows/release-models.yml",
+        "gitBlobSha1": "63cde598343afa739b5d4ab9e2220d791cc3f072",
+        "bytes": 13034,
+        "sha256": "c0a0f74712192844b7ce8fd29d9dd0e82a9a404406e9336b066d375b48ec9405"
+      },
+      "prepareScript": {
+        "path": ".github/release/prepare-models.sh",
+        "gitBlobSha1": "04139dd53d1270b405294b645b392f8e37bf4d4c",
+        "bytes": 8497,
+        "sha256": "6a08841475a67c34eb06178e4e653b9f963b5cc54380b299d275d43ba527e2ee"
+      },
+      "publishScript": {
+        "path": ".github/release/publish-models.sh",
+        "gitBlobSha1": "e15c13fdc8ef7cd8c4d8386076f0a1b7e499baab",
+        "bytes": 5457,
+        "sha256": "1de5617e6d429fee8eb1f97ba4c4b95ca0c40814d2090a7e077b2f0e56fd25f5"
+      },
+      "toolchainPins": [
+        "onnx==1.23.2",
+        "onnxconverter-common==1.16.0",
+        "numpy==2.5.5",
+        "protobuf==7.36.2",
+        "ml-dtypes==0.7.0",
+        "packaging==26.4",
+        "typing-extensions==4.16.0"
+      ],
+      "functionCall": "float16.convert_float_to_float16(model, keep_io_types=True, disable_shape_infer=True)",
+      "recipe": "onnx.save(float16.convert_float_to_float16(model, keep_io_types=True, disable_shape_infer=True), sys.argv[2])",
+      "doubleConversionCheck": true,
+      "doubleConversionDescription": "convert each FP32 source twice and require bit-identical output before checking the pinned target SHA-256",
+      "publishUrlTemplate": "$RELEASE/$app/files/$sha256/$filename",
+      "executed": true,
+      "upstreamSourceFilesRetained": true,
+      "huggingFaceOriginalsContacted": false
+    }
+  },
+  "licenses": {
+    "upstreamTexts": [
+      {
+        "spdx": "MIT",
+        "upstreamPath": "LICENSE-MIT",
+        "path": "licenses/darkline-LICENSE-MIT.txt",
+        "bytes": 1064,
+        "sha256": "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021",
+        "gitBlobSha1": "66aed1269d38e8aa2c090fbe20c52775e0fa9b32",
+        "verbatim": true,
+        "appliesTo": [
+          "anomalyco/darkline CLI"
+        ]
+      },
+      {
+        "spdx": "Apache-2.0",
+        "upstreamPath": "LICENSE-APACHE",
+        "path": "licenses/darkline-LICENSE-APACHE.txt",
+        "bytes": 11358,
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "gitBlobSha1": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+        "verbatim": true,
+        "appliesTo": [
+          "anomalyco/darkline CLI",
+          "PaddlePaddle PP-OCR models Apache-2.0 text referenced by models/ocr/NOTICE.txt"
+        ],
+        "provenanceNote": "Exact file from the pinned Darkline root; the upstream models/ocr tree contains no full Apache-2.0 licence file."
+      }
+    ],
+    "notIncluded": [
+      {
+        "name": "bundled fallback font licence texts (Caladea, Carlito, Liberation; SIL Open Font License 1.1 / Liberation Font License)",
+        "reason": "Named in licenses/darkline-NOTICE.txt, but exact texts are not present in the retained verified offline sources; none was invented or included."
+      },
+      {
+        "name": "complete Cargo dependency licence inventory",
+        "reason": "Not produced in the retained verified offline sources; licenses/darkline-NOTICE.txt names key crates only."
+      }
+    ],
+    "pluginNotices": [
+      {
+        "path": "licenses/darkline-NOTICE.txt",
+        "role": "plugin-authored Darkline crate and font summary",
+        "bytes": 1021,
+        "sha256": "d39745c88190d760411c4adb8fb945eb85c3925954ca49e7602d7a4fbc3ec6da"
+      },
+      {
+        "path": "licenses/paddleocr-NOTICE.txt",
+        "role": "verbatim upstream PaddleOCR notice",
+        "bytes": 1729,
+        "sha256": "e7d7665077d905f73aedbf7ef268e06a445056a70d74f1613023dc370cb1d94e"
+      },
+      {
+        "path": "licenses/paddleocr-NOTICE-ADDENDUM.md",
+        "role": "addendum correcting the omitted disable_shape_infer=True flag and recording toolchain pins",
+        "bytes": 2958,
+        "sha256": "e3e974b3ee1814bd1ac307f942d7c7f807bfaf5d22cc2de9ec0d7e85a9824b9f"
+      }
+    ]
+  },
+  "limitations": [
+    "Beta distribution is host-supplied native assets only: the plugin tarball and GitHub Release carry no darkline binary, CLI archive or OCR model file, and no release workflow was changed.",
+    "The native workflow uploads workflow artifacts for the two Linux musl CLI targets and the 12 FP16 OCR target files only; the Darwin targets declared in manifest/darkline.json are not built there, the workflow artifact is not attached to a GitHub Release, and its model archive omits models/ocr/NOTICE.txt.",
+    "The v1.2.0 release is immutable=false with a lightweight tag and the ocr-models-source-1.0.0 release is a mutable prerelease whose tag commit 850a34c2ca0e7e6ec298aa4c52d5a40943d551c3 differs from pinned commit 9709f6dc7c790b9cce61b83821996efe228cff5f; these pins bind the captured bytes and metadata only.",
+    "CLI archive sizes and SHA-256 values are covered by Ed25519-signed SHA256SUMS anchored in the pinned signing key. Inner executable sizes and SHA-256 values are local measurements.",
+    "Only the linux-x64-musl CLI ran in the synthetic smoke test. Other target runtimes, OCR inference and quality, Mach-O code-signature validity and notarisation remain untested.",
+    "OCR target byte lengths are measured observations: YAML lengths also match GitHub release metadata, while FP16 ONNX target lengths have no authoritative upstream length pin; upstream FP32 source lengths come from recorded release metadata and observations.",
+    "FP16 conversion was reproduced for the retained prerelease inputs and pinned toolchain only. The six FP32 files and six YAML files are held outside the package. Hugging Face originals were not contacted. The offline implementation used the inspected recipe without executing the upstream script.",
+    "Exact licence texts are included only where the retained verified offline sources provide them: pinned root LICENSE-MIT and LICENSE-APACHE are included verbatim, and licenses/paddleocr-NOTICE.txt is preserved verbatim with a separate addendum; fallback-font OFL/Liberation texts and a complete Cargo dependency licence inventory are absent from the verified sources and were not invented.",
+    "This metadata records factual provenance and pins only; it is not a legal compliance determination, acceptance or release approval."
+  ]
+}
