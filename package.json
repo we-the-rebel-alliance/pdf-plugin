@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/pdf-plugin",
-  "version": "0.0.0-beta.1",
+  "version": "0.0.0-beta.2",
   "private": true,
   "description": "Read, search, OCR, render, compare, annotate, fill forms, redact and edit PDF files locally with Darkline",
   "license": "MIT",
@@ -1453,7 +1453,7 @@
     "@opencode/plugin": "2.6.7",
     "@opencode/sdk": "2.6.7",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.2",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.3",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "yaml": "2.9.1"

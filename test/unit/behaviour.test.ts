@@ -4,6 +4,8 @@
  * the pinned Darkline and OCR metadata.
  */
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -2278,6 +2280,85 @@ test("previews warn when compress, flatten or redact may break a digital signatu
       outPath: "outputs/cu.pdf",
     })) as { readonly changes: readonly string[] }
     assert.equal(compressUnsigned.changes.some((line) => /digital signature/i.test(line)), false)
+  } finally {
+    ws.cleanup()
+  }
+})
+
+/** Build a valid single-page PDF 1.4 containing literal text lines for real-binary tests. */
+function makeMinimalPdf(lines: readonly string[]): Buffer {
+  const stream = ["BT", "/F1 12 Tf", "72 720 Td", ...lines.flatMap((line, i) => (i === 0 ? [`(${line}) Tj`] : ["0 -20 Td", `(${line}) Tj`])), "ET"].join("\n")
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    `5 0 obj\n<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream\nendobj\n`,
+  ]
+  const chunks: Buffer[] = [Buffer.from("%PDF-1.4\n")]
+  const offsets: number[] = [0]
+  let offset = chunks[0]?.length ?? 0
+  for (const obj of objects) {
+    offsets.push(offset)
+    const buf = Buffer.from(obj)
+    chunks.push(buf)
+    offset += buf.length
+  }
+  const xref = [`xref\n0 ${offsets.length}\n0000000000 65535 f \n`, ...offsets.slice(1).map((pos) => `${String(pos).padStart(10, "0")} 00000 n \n`)].join("")
+  chunks.push(Buffer.from(`${xref}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`))
+  return Buffer.concat(chunks)
+}
+
+test("real pinned darkline fills a form and redacts text without changing the original file", async (t) => {
+  const binaryPath = process.env.DARKLINE_BIN
+  if (binaryPath === undefined || binaryPath === "" || !existsSync(binaryPath)) {
+    t.skip("DARKLINE_BIN is not set")
+    return
+  }
+  const ws = createTempWorkspace("pdf-behaviour-real-darkline-")
+  try {
+    const basePdf = join(ws.dir, "base.pdf")
+    const sourcePdf = join(ws.dir, "source.pdf")
+    writeFileSync(basePdf, makeMinimalPdf(["EXAMPLE-KEEP", "EXAMPLE-SECRET-42", "example-user@example.test"]))
+    execFileSync(binaryPath, ["form", "add", basePdf, "--type", "text", "--name", "applicant", "--page", "1", "--box", "72,100,200,20", "-o", sourcePdf], {
+      stdio: "pipe",
+    })
+    const originalBytes = readFileSync(sourcePdf)
+    const originalHash = createHash("sha256").update(originalBytes).digest("hex")
+
+    const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ binaryPath }) }))
+    const handlers = handlersFor({ workspace: ws.workspace, provider, manifest, version, hostVersion: "2.6.7" })
+
+    const formPlan = await run(handlers, "plan_form", {
+      op: "fill",
+      file: "source.pdf",
+      outPath: "outputs/filled.pdf",
+      fields: { applicant: "example-value" },
+    })
+    await run(handlers, "form", { planId: "plan_real_form" }, { plan: formPlan })
+    const filledPath = join(ws.dir, "outputs/filled.pdf")
+    assert.equal(existsSync(filledPath), true)
+    const formsJson = execFileSync(binaryPath, ["forms", "--json", filledPath], { encoding: "utf8" })
+    assert.ok(formsJson.includes("example-value"), `filled value missing from forms output: ${formsJson}`)
+    assert.equal(createHash("sha256").update(readFileSync(sourcePdf)).digest("hex"), originalHash)
+
+    const redactPlan = await run(handlers, "plan_redact", {
+      file: "source.pdf",
+      outPath: "outputs/redacted.pdf",
+      text: ["EXAMPLE-SECRET-42"],
+      pattern: ["email"],
+    })
+    await run(handlers, "redact", { planId: "plan_real_redact" }, { plan: redactPlan })
+    const redactedPath = join(ws.dir, "outputs/redacted.pdf")
+    assert.equal(existsSync(redactedPath), true)
+    const extracted = execFileSync(binaryPath, ["text", "--json", redactedPath], { encoding: "utf8" })
+    assert.equal(extracted.includes("EXAMPLE-SECRET-42"), false)
+    assert.equal(extracted.includes("example-user@example.test"), false)
+    assert.equal(extracted.includes("EXAMPLE-KEEP"), true)
+    const rawRedacted = readFileSync(redactedPath, "latin1")
+    assert.equal(rawRedacted.includes("EXAMPLE-SECRET-42"), false)
+    assert.equal(rawRedacted.includes("example-user@example.test"), false)
+    assert.equal(createHash("sha256").update(readFileSync(sourcePdf)).digest("hex"), originalHash)
   } finally {
     ws.cleanup()
   }

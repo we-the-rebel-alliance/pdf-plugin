@@ -1,7 +1,7 @@
 # PDF
 
 <!-- header:start -->
-<!-- header:meta {"title":"PDF","tagline_1":"Local PDF reading, OCR, search, rendering, editing and redaction via Darkline.","tagline_2":"Strictly workspace-confined and untrusted-framed for OpenCode.","strip":"plugin-contract v0.0.0-beta.2 \u00b7 Darkline CLI \u00b7 zero network","licence":"MIT","lang":"TypeScript","has_release":true} -->
+<!-- header:meta {"title":"PDF","tagline_1":"Local PDF reading, OCR, search, rendering, editing and redaction via Darkline.","tagline_2":"Strictly workspace-confined and untrusted-framed for OpenCode.","strip":"plugin-contract v0.0.0-beta.3 \u00b7 Darkline CLI \u00b7 zero network","licence":"MIT","lang":"TypeScript","has_release":true} -->
 
 <div align="center">
 
@@ -27,7 +27,7 @@
 <div align="center">
 
 **Local PDF reading, OCR, search, rendering, editing and redaction via Darkline. Strictly workspace-confined and untrusted-framed for OpenCode.**
-plugin-contract v0.0.0-beta.2 · Darkline CLI · zero network
+plugin-contract v0.0.0-beta.3 · Darkline CLI · zero network
 
 [Docs](https://we-the-rebel-alliance.github.io/pdf-plugin/) · [Quickstart](#30-second-start) · [Contract](docs/reference/contract.md) · [Development](#development) · [Security](https://github.com/we-the-rebel-alliance/pdf-plugin/security/policy)
 
@@ -36,7 +36,7 @@ plugin-contract v0.0.0-beta.2 · Darkline CLI · zero network
 <!-- header:end -->
 
 `pdf-plugin` is a conforming OpenCode tools-only plugin on
-[plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.0.0-beta.2 wrapping Darkline (`darkline` CLI)
+[plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.0.0-beta.3 wrapping Darkline (`darkline` CLI)
 for local PDF inspection, text extraction, OCR, search, rendering, comparison, transformation, export, annotation,
 form filling, and redaction.
 
@@ -53,15 +53,15 @@ form filling, and redaction.
 
 - **For:** local workspace PDF reading, OCR, search, rendering, diff, transformation, export, annotation, form filling, and redaction in OpenCode via Darkline (`darkline` CLI; network scanning and outbound HTTP form submission are excluded).
 - **Not for:** network scanner discovery, outbound HTTP form submission, remote PDF services, or plain text and image editing outside PDF workflows.
-- **Publishes:** a GitHub Release holding the packed plugin tarball (manifest wire `capabilities.version` 2, package version `0.0.0-beta.1`, on plugin-contract v0.0.0-beta.2), `conformance.json`, and bare-filename `SHA256SUMS`; nothing to npm. The release attaches no Darkline CLI archive or binary and no OCR model file.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.2, at commit `e6eb2d0715665d27fbe5f921171c5de224d2c3bd` (`package-lock.json` resolves the same commit), OpenCode `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7, and the host-installed or configured `darkline` CLI binary (`anomalyco/darkline` commit `9709f6dc7c79`, Darkline 1.2.0).
+- **Publishes:** a GitHub Release holding the packed plugin tarball (manifest wire `capabilities.version` 2, package version `0.0.0-beta.2`, on plugin-contract v0.0.0-beta.3), `conformance.json`, and bare-filename `SHA256SUMS`; nothing to npm. The release attaches no Darkline CLI archive or binary and no OCR model file.
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.3, at commit `adf52f959f68bab604d8a28c457f7d60a1517986` (`package-lock.json` resolves the same commit), OpenCode `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7, and the host-installed or configured `darkline` CLI binary (`anomalyco/darkline` commit `9709f6dc7c79`, Darkline 1.2.0).
 - **Run by:** OpenCode `2.6.7` as the supported beta target (`tested` is empty; other versions start and report untested status, refusing only when a required API is missing); `deploy` does not run it.
 
 ### Connection display
 
 Hosts can load `./package.json` and `./presentation.v1.json` from the installed package without starting the plugin.
 Use `./icon.svg`, `./icon-128.png` or `./icon-256.png` for the plugin. Supply your own product name, logo and theme through
-[the presentation API](https://github.com/we-the-rebel-alliance/plugin-contract/blob/v0.0.0-beta.2/docs/reference/presentation.md).
+[the presentation API](https://github.com/we-the-rebel-alliance/plugin-contract/blob/v0.0.0-beta.3/docs/reference/presentation.md).
 The sidecar stays at presentation v1. This plugin has no accounts, so it omits `connection` and hosts show no sign-in. Check the local `darkline` prerequisite through `status` before treating it as ready; optional OCR models are discovered by requesting OCR and reporting `UNAVAILABLE` when absent.
 
 ## Native assets boundary
@@ -89,7 +89,7 @@ conversion tool versions are recorded only in the separate
 ## 30-second start
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.0-beta.1
+opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.0-beta.2
 opencode
 ```
 
@@ -187,7 +187,7 @@ npm run check
 npm test
 ```
 
-`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.2`.
+`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.3`.
 
 ## Release
 
