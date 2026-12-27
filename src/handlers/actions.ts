@@ -1,22 +1,41 @@
 /**
  * Preview-then-commit action handlers (`pdf.render`, `pdf.transform`, `pdf.export`, `pdf.annotate`, `pdf.form`, and
- * `pdf.redact`). Every preview checks workspace path confinement without writing anything; every commit verifies
- * `call.plan`, executes the confined operation, and answers `{ output, trust: "untrusted" }`.
+ * `pdf.redact`). Every preview validates and confines the full request without writing anything; every commit verifies
+ * `call.plan`, executes the confined operation through staged outputs, and answers `{ output, trust: "untrusted" }`.
  *
- * A preview names every change the commit will make. `plan_redact` lists every active target, so the person confirming
- * an irreversible redaction sees exactly the text, pattern kinds, regular expressions and areas that will be applied.
+ * A preview names every reviewed value and destination: form field values, metadata and header/footer text are shown
+ * exactly as JSON strings, template destinations and overwrite intent are resolved, and plan limits are enforced.
  */
 import { TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
-import { RegisterError, refusal, type MethodCall, type MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
-import { confineFiguresDir, confinePath } from "../confine.ts"
+import type { MethodCall, MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
+import { confinePath } from "../confine.ts"
 import type {
   AnnotateRequest,
   ExportRequest,
   FormRequest,
+  PlanReview,
   RedactRequest,
   RenderRequest,
   TransformRequest,
 } from "../provider/types.ts"
+import {
+  inputInvalid,
+  MAX_CHANGE_LENGTH,
+  MAX_PLAN_CHANGES,
+  pdfMayBeSigned,
+  planChanges,
+  resolveAnnotateRequest,
+  resolveExportRequest,
+  resolveFormRequest,
+  resolveRedactRequest,
+  resolveRenderRequest,
+  resolveTransformRequest,
+  reviewFor,
+  snapshotFile,
+  snapshotsMatch,
+  type FileSnapshot,
+  type PlannedOutput,
+} from "../validation.ts"
 import {
   ACTION_COMMIT_OUTPUT,
   ANNOTATE_INPUT,
@@ -28,60 +47,178 @@ import {
   TRANSFORM_INPUT,
   planOutputSchema,
 } from "./schemas.ts"
-import { mapError, overwriteNotice, readPlanPayload, workspaceOf, type HandlerDeps } from "./shared.ts"
+import { mapError, readPlanPayload, workspaceOf, type HandlerDeps } from "./shared.ts"
 
 const LOCAL_COST = "Runs locally with no external network call or fee."
-const DEFAULT_RENDER_TEMPLATE = "outputs/pdf/page-{page}.png"
 
-/**
- * The folder part of an output template, so a preview can confine and name it.
- *
- * A preview never creates it: `confinePath` keeps the missing segments of the nearest existing ancestor, so the plan
- * names a folder that does not exist yet without writing to disk. The folder is created in the commit.
- */
+const q = (value: string): string => JSON.stringify(value)
+
+function overwriteLines(outputs: readonly PlannedOutput[]): string[] {
+  return outputs
+    .filter((output) => output.exists)
+    .map((output) => `Overwrites existing file ${q(output.relative)}.`)
+}
+
+function withReview<T extends { readonly review?: PlanReview | undefined }>(request: T, review: PlanReview): T {
+  return { ...request, review }
+}
+
 function folderOf(template: string): string {
   const at = template.lastIndexOf("/")
   return at === -1 ? "." : template.slice(0, at)
 }
 
+function packChangeEntries(entries: readonly string[], what: string): string[] {
+  const lines: string[] = []
+  let current = ""
+  for (const entry of entries) {
+    if ([...entry].length > MAX_CHANGE_LENGTH) {
+      throw inputInvalid(
+        `A ${what} entry is over the ${MAX_CHANGE_LENGTH}-character preview change limit`,
+        `Shorten the output paths or reduce the split parts so every reviewed output and overwrite is named within ${MAX_CHANGE_LENGTH} characters.`,
+      )
+    }
+    const next = current === "" ? entry : `${current} ${entry}`
+    if ([...next].length <= MAX_CHANGE_LENGTH) {
+      current = next
+    } else {
+      if (current !== "") lines.push(current)
+      current = entry
+    }
+  }
+  if (current !== "") lines.push(current)
+  return lines
+}
+
+function splitDisclosureLines(
+  split: {
+    readonly template: string
+    readonly parts: readonly { readonly pages: readonly number[]; readonly name: string; readonly output: PlannedOutput }[]
+    readonly overwrites: readonly PlannedOutput[]
+  },
+  maxLines: number,
+): string[] {
+  const entries = split.parts.map((part) => {
+    const path = q(part.output.relative)
+    return part.output.exists ? `Overwrites existing file ${path}.` : `Writes ${path}.`
+  })
+  const lines = packChangeEntries(entries, "split output disclosure")
+  if (lines.length <= maxLines) return lines
+  const first = split.parts[0]
+  const last = split.parts[split.parts.length - 1]
+  const summary =
+    first !== undefined && last !== undefined
+      ? `Write ${split.parts.length} parts following ${q(split.template)} (${q(first.name)} to ${q(last.name)}).`
+      : `Write ${split.parts.length} parts following ${q(split.template)}.`
+  if (split.overwrites.length === 0 && maxLines >= 1 && [...summary].length <= MAX_CHANGE_LENGTH) {
+    return [summary]
+  }
+  const overwriteEntries = split.overwrites.map((output) => `Overwrites existing file ${q(output.relative)}.`)
+  const overwriteLines = packChangeEntries(overwriteEntries, "split output disclosure")
+  if (1 + overwriteLines.length <= maxLines && [...summary].length <= MAX_CHANGE_LENGTH) {
+    return [summary, ...overwriteLines]
+  }
+  throw inputInvalid(
+    `The split preview needs ${lines.length} change lines to disclose ${split.parts.length} expected outputs and every overwrite, over the ${MAX_PLAN_CHANGES}-line contract limit`,
+    "Reduce the split parts or selectors, or write to fresh output paths so all expected outputs and overwrites fit within the preview plan size.",
+  )
+}
+
+function transformDetails(request: TransformRequest): string[] {
+  const details: string[] = []
+  if (request.pages !== undefined) details.push(`pages ${q(request.pages)}`)
+  if (request.reverse === true) details.push("reverse order")
+  if (request.degrees !== undefined) details.push(`rotate ${request.degrees}°`)
+  if (request.absolute === true) details.push("absolute rotation")
+  if (request.box !== undefined) details.push(`crop box ${q(request.box)}`)
+  if (request.size !== undefined) details.push(`paper ${q(request.size)}`)
+  if (request.center === true) details.push("centre content")
+  if (request.quality !== undefined) details.push(`quality ${request.quality}`)
+  if (request.images === true) details.push("recompress images")
+  if (request.maxDpi !== undefined) details.push(`max ${request.maxDpi} dpi`)
+  if (request.linearize === true) details.push("linearised")
+  if (request.every !== undefined) details.push(`every ${request.every} pages`)
+  if (request.at !== undefined) details.push(`split at ${q(request.at)}`)
+  if (request.ranges !== undefined) details.push(`ranges ${q(request.ranges)}`)
+  if (request.pageSize !== undefined) details.push(`paper ${q(request.pageSize)}`)
+  if (request.perSheet !== undefined) details.push(`${request.perSheet} per sheet`)
+  if (request.sheet !== undefined) details.push(`paper ${q(request.sheet)}`)
+  if (request.landscape === true) details.push("landscape")
+  if (request.order !== undefined) details.push(`order ${q(request.order)}`)
+  if (request.gutter !== undefined) details.push(`gutter ${request.gutter}`)
+  if (request.margin !== undefined) details.push(`margin ${request.margin}`)
+  if (request.noAutoRotate === true) details.push("keep orientation")
+  if (request.rtl === true) details.push("right-to-left")
+  if (request.all !== undefined) details.push(`all margins ${request.all}`)
+  if (request.top !== undefined) details.push(`top margin ${request.top}`)
+  if (request.right !== undefined) details.push(`right margin ${request.right}`)
+  if (request.bottom !== undefined) details.push(`bottom margin ${request.bottom}`)
+  if (request.left !== undefined) details.push(`left margin ${request.left}`)
+  if (request.centre === true) details.push("centre page")
+  if (request.noMarkup === true) details.push("keep markup colour")
+  if (request.outline !== undefined) details.push(`outline ${q(request.outline)}`)
+  if (request.remove !== undefined) {
+    details.push(`watermark ${q(request.remove)}`)
+  } else if (request.op === "remove_watermarks") {
+    details.push('watermark "all"')
+  }
+  return details
+}
+
+/** The transforms that write a new file instead of appending to the source, so no signature stays valid in it. */
+const REWRITING_TRANSFORMS: ReadonlySet<TransformRequest["op"]> = new Set([
+  "split",
+  "merge",
+  "pages",
+  "compress",
+  "repair",
+  "nup",
+  "booklet",
+  "greyscale",
+  "pdfa",
+  "remove_watermarks",
+])
+
+function signatureWarning(action: string): string {
+  return `Warning: a source file appears to contain a digital signature; ${action} rewrites the file and breaks existing signatures. The source file keeps its signature.`
+}
+
 export function planRenderHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Preview rendering PDF pages or a contact sheet to workspace PNG/JPEG images without writing anything.",
+    description: "Preview rendering a workspace PDF to PNG, JPEG or WebP without writing. Input: file, output (template with {page}, {stem}); optional sheet, pages, format, dpi, scale, width, height, thumbnail, region, quality, darkPages, background, columns, noAnnotations. Local PDF only, not image editing.",
     input: RENDER_INPUT,
     output: planOutputSchema("render"),
     async run(input) {
       try {
         const ws = workspaceOf(deps)
-        const raw = input as { readonly file: string; readonly output?: string; readonly sheet?: string; readonly format?: "png" | "jpeg" | "webp" }
-        const file = confinePath(ws, raw.file, "read")
-        const extension = raw.format === "jpeg" ? "jpg" : raw.format === "webp" ? "webp" : "png"
-        const named = raw.output ?? DEFAULT_RENDER_TEMPLATE
-        const template = named.endsWith(`.${extension}`) ? named : `${named}.${extension}`
-        const folder = confinePath(ws, folderOf(template), "dir")
-        const sheet = raw.sheet === undefined ? undefined : confinePath(ws, raw.sheet, "write")
-        const changes = [`Render pages from "${file.relative}" into workspace folder "${folder.relative}".`]
-        // A template with no placeholder names one file, so its overwrite is knowable; a per-page template is not.
-        if (!template.includes("{page}") && !template.includes("{stem}")) {
-          changes.push(...overwriteNotice(confinePath(ws, template, "write").absolute, template))
-        }
-        if (sheet !== undefined) {
-          changes.push(...overwriteNotice(sheet.absolute, sheet.relative), `Also write a contact sheet at "${sheet.relative}".`)
+        const resolution = resolveRenderRequest(ws, input as unknown as RenderRequest)
+        const { file, template, sheet } = resolution
+        const lines = [`Render pages from ${q(file.relative)} into workspace folder ${q(template.folder.relative)}.`]
+        if (template.knownOutputs.length === 1) {
+          lines.push(`Write page image ${q(template.knownOutputs[0]?.relative ?? template.template)}.`)
+        } else if (template.knownOutputs.length > 1) {
+          const names = template.knownOutputs.map((output) => q(output.relative)).join(", ")
+          lines.push(
+            names.length <= 350
+              ? `Write ${template.knownOutputs.length} page images: ${names}.`
+              : `Write ${template.knownOutputs.length} page images following ${q(template.template)}.`,
+          )
         } else {
-          changes.push(`Write one image per page, following "${template}".`)
+          lines.push(`Write one image per page, following ${q(template.template)}.`)
         }
-        const req: RenderRequest = {
-          ...(input as unknown as RenderRequest),
-          file: file.absolute,
-          output: template,
-          ...(sheet === undefined ? {} : { sheet: sheet.absolute }),
+        lines.push(...overwriteLines(template.overwrites))
+        if (sheet !== undefined) {
+          lines.push(`Also write a contact sheet at ${q(sheet.relative)}.`)
+          if (sheet.exists) lines.push(`Overwrites existing file ${q(sheet.relative)}.`)
         }
+        const review = reviewFor(resolution.overwrites, [resolution.file])
         return {
           method: "render",
-          output: { operation: "render", outputPath: folder.relative },
-          changes,
+          output: { operation: "render", outputPath: template.folder.relative },
+          changes: planChanges(lines),
           cost: LOCAL_COST,
           trust: TRUST,
-          payload: req,
+          payload: withReview(resolution.request, review),
         }
       } catch (error) {
         mapError(error)
@@ -92,7 +229,7 @@ export function planRenderHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitRenderHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit rendering PDF pages into the previewed workspace folder.",
+    description: "Commit a previewed PDF render with planId only after plan_render approval. Stages images privately and rechecks inputs and overwrites; local PDF output only, not standalone image editing.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {
@@ -112,55 +249,102 @@ export function commitRenderHandler(deps: HandlerDeps): MethodHandler {
 
 export function planTransformHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Preview a PDF transformation (split, merge, pages, rotate, crop, resize, compress, repair, images_to_pdf) without writing.",
+    description: "Preview a workspace PDF transform without writing. Input: op, files, outPath and op options. Ops: split, merge, pages, rotate, crop, resize, compress, repair, images_to_pdf, nup, booklet, margins, greyscale, pdfa, remove_watermarks, accessibility_repair. Local PDFs only, not image editing.",
     input: TRANSFORM_INPUT,
     output: planOutputSchema("transform"),
     async run(input) {
       try {
         const ws = workspaceOf(deps)
         const raw = input as unknown as TransformRequest
-        if (raw.files.length === 0) {
-          throw new RegisterError(refusal("INPUT_INVALID", "At least one input file is required.", "Provide one or more workspace files."))
+        let resolution = resolveTransformRequest(ws, raw)
+        let metadataSnapshot: FileSnapshot | undefined
+        if (raw.op === "split" && resolution.splitPending === true) {
+          const source = resolution.files[0]
+          if (source === undefined) throw inputInvalid("split needs one input file", "Pass one workspace PDF file.")
+          const before = snapshotFile(source.absolute)
+          const info = await deps.provider.info(ws, { file: source.absolute, sections: ["info"] })
+          const after = snapshotFile(source.absolute)
+          if (!snapshotsMatch(before, after)) {
+            throw inputInvalid("The input changed while its page count was read", "Preview again so the split is planned from one unchanged input.")
+          }
+          const infoDoc = info.info
+          const count = typeof infoDoc === "object" && infoDoc !== null && !Array.isArray(infoDoc)
+            ? (infoDoc as Record<string, unknown>).page_count
+            : undefined
+          if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1) {
+            throw inputInvalid("The PDF page count could not be read for split", "Check the PDF file and try previewing again.")
+          }
+          metadataSnapshot = after
+          resolution = resolveTransformRequest(ws, raw, { pageCount: count })
         }
-        const files = raw.files.map((item) => confinePath(ws, item, "read").absolute)
-        if ((raw.op === "repair" || raw.op === "pdfa") && raw.checkOnly === true) {
-          const req: TransformRequest = { ...raw, files, outPath: undefined }
+        const request = resolution.request as TransformRequest
+        if (resolution.checkOnly) {
+          const first = resolution.files[0]
+          const review = reviewFor([], resolution.files)
           return {
             method: "transform",
-            output: { operation: req.op, outputPath: files[0] as string },
-            changes: [
-              raw.op === "pdfa"
+            output: { operation: request.op, outputPath: first?.absolute ?? "" },
+            changes: planChanges([
+              request.op === "pdfa"
                 ? "Check PDF/A-2b preflight without writing anything."
                 : "Check the file for damage and report it, without writing anything.",
-            ],
+            ]),
             cost: LOCAL_COST,
             trust: TRUST,
-            payload: req,
+            payload: withReview(resolution.request, review),
           }
         }
-        if (raw.outPath === undefined) {
-          throw new RegisterError(
-            refusal("INPUT_INVALID", `${raw.op} needs an output path.`, "Pass outPath for the result, or checkOnly for repair."),
-          )
-        }
-        // A preview only resolves and checks the path. `confinePath` keeps the missing segments of the nearest
-        // existing ancestor, so the plan names a folder that does not exist yet without writing to disk; the folder
-        // is created in the commit, the only place a preview-then-commit write may touch the filesystem.
-        const out = confinePath(ws, raw.outPath, "write")
-        const req: TransformRequest = { ...raw, files, outPath: out.absolute }
-        // A split template names many parts, so which of them already exist is not knowable from the preview alone.
-        const isTemplate = out.relative.includes("{n}") || out.relative.includes("{start}")
-        const changes = [
-          `Apply "${raw.op}" to ${files.map((path) => confinePath(ws, path, "read").relative).join(", ")} and write "${out.relative}".`,
-          ...(isTemplate ? [] : overwriteNotice(out.absolute, out.relative)),
+        const sourceNames = resolution.files.map((file) => file.relative).join(", ")
+        const lines = [
+          request.deletePages !== undefined
+            ? `Delete pages ${q(request.deletePages)} from ${sourceNames}; apply ${q(request.op)} and write ${q(resolution.output.relative)}.`
+            : `Apply ${q(request.op)} to ${sourceNames} and write ${q(resolution.output.relative)}.`,
         ]
+        if (REWRITING_TRANSFORMS.has(request.op) && resolution.files.some((file) => pdfMayBeSigned(file.absolute))) {
+          lines.push(signatureWarning(request.op === "compress" ? "compressing" : `"${request.op}"`))
+        }
+        if (request.op !== "accessibility_repair") {
+          const details = transformDetails(request)
+          if (details.length > 0) {
+            const detailLine = `Transform details: ${details.join(", ")}.`
+            if ([...detailLine].length <= MAX_CHANGE_LENGTH) {
+              lines.push(detailLine)
+            } else {
+              lines.push(...packChangeEntries(details.map((entry) => `${entry}.`), "transform details"))
+            }
+          }
+        }
+        if (request.op === "split") {
+          const split = resolution.split
+          if (split === undefined) throw inputInvalid("The split parts could not be planned", "Check the split options and preview again.")
+          const disclosure = splitDisclosureLines(split, MAX_PLAN_CHANGES - lines.length)
+          lines.push(...disclosure)
+          const ranges = split.parts.map((part) => `${part.pages[0] ?? ""}-${part.pages[part.pages.length - 1] ?? ""}`).join(", ")
+          const rangeLine = `Part source pages: ${ranges}.`
+          if (lines.length < MAX_PLAN_CHANGES && [...rangeLine].length <= MAX_CHANGE_LENGTH) lines.push(rangeLine)
+        }
+        if (request.op === "accessibility_repair") {
+          if (request.title !== undefined) lines.push(`Set document title to ${q(request.title)}.`)
+          if (request.lang !== undefined) lines.push(`Set document language to ${q(request.lang)}.`)
+          for (const alt of request.alts ?? []) lines.push(`Set figure alt text ${q(alt)}.`)
+          for (const decoration of request.decoratives ?? []) lines.push(`Mark figure ${q(decoration)} decorative.`)
+          if (request.noAuto === true) lines.push("Skip automatic accessibility fixes.")
+        }
+        if (request.op !== "split") lines.push(...overwriteLines(resolution.overwrites))
+        const review = reviewFor(resolution.overwrites, resolution.files, resolution.split)
+        if (metadataSnapshot !== undefined) {
+          const reviewed = review.inputs?.[0]
+          if (reviewed === undefined || !snapshotsMatch(metadataSnapshot, reviewed)) {
+            throw inputInvalid("The input changed after its page count was read", "Preview again so the split is planned from one unchanged input.")
+          }
+        }
         return {
           method: "transform",
-          output: { operation: raw.op, outputPath: out.relative },
-          changes,
+          output: { operation: request.op, outputPath: resolution.output.relative },
+          changes: planChanges(lines),
           cost: LOCAL_COST,
           trust: TRUST,
-          payload: req,
+          payload: withReview(request, review),
         }
       } catch (error) {
         mapError(error)
@@ -171,7 +355,7 @@ export function planTransformHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitTransformHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit the previewed PDF transformation into the workspace.",
+    description: "Commit a previewed PDF transform with planId only after plan_transform approval. Rechecks reviewed inputs, split sets and overwrites before installing locally; local PDFs only.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {
@@ -193,32 +377,29 @@ export function commitTransformHandler(deps: HandlerDeps): MethodHandler {
 
 export function planExportHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Preview exporting a PDF to Markdown, plain text, DOCX, or XLSX inside the workspace without writing.",
+    description: "Preview exporting a workspace PDF without writing. Input: file, to (md, txt, docx, xlsx), outPath; optional pages, images, imagesDir, pageMarkers, frontMatter, textMode, pageBreaks, keepFurniture, tables, sheets, ocr, lang, fast, dpi. Not for Office or cloud editing.",
     input: EXPORT_INPUT,
     output: planOutputSchema("export"),
     async run(input) {
       try {
         const ws = workspaceOf(deps)
-        const raw = input as unknown as ExportRequest
-        const file = confinePath(ws, raw.file, "read")
-        const out = confinePath(ws, raw.outPath, "write")
-        // The figures folder is named in the confirmation: a Markdown export writes figures there by name, so the
-        // person is told which folder it is before the commit runs, not only which file it writes.
-        const figures = raw.to === "md" && raw.images !== "none"
-          ? confineFiguresDir(ws, raw.imagesDir ?? siblingImagesDir(raw.outPath, ws))
-          : undefined
-        const req: ExportRequest = { ...raw, file: file.absolute, outPath: out.absolute }
+        const resolution = resolveExportRequest(ws, input as unknown as ExportRequest)
+        const req = resolution.request as ExportRequest
+        const lines = [
+          `Export ${q(resolution.file.relative)} as ${req.to} to ${q(resolution.output.relative)}; this creates a workspace copy and requires confirmation.`,
+        ]
+        if (resolution.figuresDir !== undefined) {
+          lines.push(`Write any figures into the workspace folder ${q(resolution.figuresDir.relative)}.`)
+        }
+        lines.push(...overwriteLines(resolution.overwrites))
+        const review = reviewFor(resolution.overwrites, [resolution.file])
         return {
           method: "export",
-          output: { operation: `export:${raw.to}`, outputPath: out.relative },
-          changes: [
-            `Export "${file.relative}" as ${raw.to} to "${out.relative}".`,
-            ...(figures === undefined ? [] : [`Write any figures into the workspace folder "${figures.relative}".`]),
-            ...overwriteNotice(out.absolute, out.relative),
-          ],
+          output: { operation: `export:${req.to}`, outputPath: resolution.output.relative },
+          changes: planChanges(lines),
           cost: LOCAL_COST,
           trust: TRUST,
-          payload: req,
+          payload: withReview(req, review),
         }
       } catch (error) {
         mapError(error)
@@ -229,7 +410,7 @@ export function planExportHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitExportHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit exporting the previewed PDF to a workspace file.",
+    description: "Commit a previewed PDF export with planId only after explicit confirmation and plan_export approval. Writes a workspace copy; local PDFs only, not editing Office, Notion or cloud files.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {
@@ -248,67 +429,139 @@ export function commitExportHandler(deps: HandlerDeps): MethodHandler {
   }
 }
 
-/**
- * The folder an export will write its figures into, named as the person sees it.
- *
- * `darkline` builds it beside the output as `<output stem>_images` (`apps/cli/src/cmd/export.rs`), so the preview
- * resolves that name against the workspace to show the same folder the commit will use.
- */
-function siblingImagesDir(outPath: string, workspace: { readonly directory: string }): string {
-  const at = outPath.lastIndexOf("/")
-  const folder = at === -1 ? "" : outPath.slice(0, at + 1)
-  const name = at === -1 ? outPath : outPath.slice(at + 1)
-  const dot = name.lastIndexOf(".")
-  const stem = dot <= 0 ? name : name.slice(0, dot)
-  const sibling = `${folder}${stem}_images`
-  return sibling === "" ? workspace.directory : sibling
-}
-
-
-/** The one line a preview uses for an annotation, naming the flags the commit will pass. */
-function annotateChange(raw: AnnotateRequest): string {
+function annotateChange(raw: AnnotateRequest, resolution: {
+  readonly file: { readonly relative: string }
+  readonly output: PlannedOutput
+  readonly overwrites: readonly PlannedOutput[]
+}): string[] {
+  const target = `Target ${q(resolution.file.relative)}, written to ${q(resolution.output.relative)}.`
+  const lines: string[] = []
   switch (raw.op) {
-    case "annotate":
-      return `Add a ${raw.type ?? "markup"} annotation on page ${raw.page ?? "?"}${raw.box === undefined ? "" : ` in box ${raw.box}`}.`
-    case "stamp":
-      return `Stamp "${raw.text ?? ""}"${raw.diagonal === true ? " diagonally" : ""} on the selected pages.`
-    case "number":
-      return raw.bates === undefined
-        ? `Number pages from ${raw.start ?? 1} as "${raw.numberFormat ?? "{n"}".`
-        : `Number pages with the Bates prefix "${raw.bates}" from ${raw.start ?? 1}.`
-    case "link":
-      return `Add a link on page ${raw.page ?? "?"} in box ${raw.box ?? "?"} to ${raw.uri ?? raw.dest ?? `page ${raw.gotoPage ?? "?"}`}.`
-    case "metadata":
-      return "Set the document metadata named in the plan."
-    case "header_footer":
-      return "Add headers and footers to the selected pages."
+    case "annotate": {
+      const details = [
+        `type ${q(String(raw.type))}`,
+        `page ${raw.page}`,
+        ...(raw.box === undefined ? [] : [`box ${q(raw.box)}`]),
+        ...(raw.text === undefined ? [] : [`text ${q(raw.text)}`]),
+        ...(raw.author === undefined ? [] : [`author ${q(raw.author)}`]),
+        ...(raw.subject === undefined ? [] : [`subject ${q(raw.subject)}`]),
+        ...(raw.color === undefined ? [] : [`colour ${q(raw.color)}`]),
+        ...(raw.fill === undefined ? [] : [`fill ${q(raw.fill)}`]),
+        ...(raw.opacity === undefined ? [] : [`opacity ${raw.opacity}`]),
+        ...(raw.size === undefined ? [] : [`size ${raw.size}`]),
+      ]
+      lines.push(`Add annotation with ${details.join(", ")}. ${target}`)
+      break
+    }
+    case "stamp": {
+      lines.push(`Stamp ${q(raw.text ?? "")}${raw.diagonal === true ? " diagonally" : ""} on the selected pages. ${target}`)
+      const details = [
+        ...(raw.pages === undefined ? [] : [`pages ${q(raw.pages)}`]),
+        ...(raw.position === undefined ? [] : [`position ${q(raw.position)}`]),
+        ...(raw.size === undefined ? [] : [`size ${raw.size}`]),
+        ...(raw.color === undefined ? [] : [`colour ${q(raw.color)}`]),
+        ...(raw.opacity === undefined ? [] : [`opacity ${raw.opacity}`]),
+        ...(raw.rotate === undefined ? [] : [`rotate ${raw.rotate}`]),
+        ...(raw.under === true ? ["draw beneath content"] : []),
+      ]
+      if (details.length > 0) lines.push(`Stamp details: ${details.join(", ")}.`)
+      break
+    }
+    case "number": {
+      lines.push(
+        raw.bates === undefined
+          ? `Number pages from ${raw.start ?? 1} as ${q(raw.numberFormat ?? "{n}")}. ${target}`
+          : `Number pages with the Bates prefix ${q(raw.bates)} from ${raw.start ?? 1}. ${target}`,
+      )
+      const details = [
+        ...(raw.start === undefined ? [] : [`start ${raw.start}`]),
+        ...(raw.bates === undefined ? [] : [`bates ${q(raw.bates)}`]),
+        ...(raw.digits === undefined ? [] : [`digits ${raw.digits}`]),
+        ...(raw.numberFormat === undefined ? [] : [`format ${q(raw.numberFormat)}`]),
+        ...(raw.position === undefined ? [] : [`position ${q(raw.position)}`]),
+        ...(raw.size === undefined ? [] : [`size ${raw.size}`]),
+        ...(raw.color === undefined ? [] : [`colour ${q(raw.color)}`]),
+        ...(raw.opacity === undefined ? [] : [`opacity ${raw.opacity}`]),
+        ...(raw.pages === undefined ? [] : [`pages ${q(raw.pages)}`]),
+      ]
+      if (details.length > 0) lines.push(`Number details: ${details.join(", ")}.`)
+      break
+    }
+    case "link": {
+      const targetDescription = raw.uri !== undefined
+        ? `uri ${q(raw.uri)}`
+        : raw.gotoPage !== undefined
+          ? `page ${raw.gotoPage}`
+          : `destination ${q(raw.dest ?? "")}`
+      lines.push(`Add a link on page ${raw.page ?? "?"} in box ${q(raw.box ?? "?")} to ${targetDescription}. ${target}`)
+      const details = [
+        ...(raw.uri === undefined ? [] : [`uri ${q(raw.uri)}`]),
+        ...(raw.gotoPage === undefined ? [] : [`gotoPage ${raw.gotoPage}`]),
+        ...(raw.dest === undefined ? [] : [`dest ${q(raw.dest)}`]),
+      ]
+      if (details.length > 1) lines.push(`Link details: ${details.join(", ")}.`)
+      break
+    }
+    case "metadata": {
+      lines.push(`Set document metadata in ${q(resolution.file.relative)}, writing ${q(resolution.output.relative)}.`)
+      for (const [key, value] of [
+        ["title", raw.title],
+        ["author", raw.author],
+        ["subject", raw.subject],
+        ["keywords", raw.keywords],
+      ] as const) {
+        if (value !== undefined) lines.push(`Set document metadata ${key} to ${q(value)}.`)
+      }
+      break
+    }
+    case "header_footer": {
+      lines.push(`Add headers and footers to ${q(resolution.file.relative)}, writing ${q(resolution.output.relative)}.`)
+      for (const [label, value] of [
+        ["top-left", raw.topLeft],
+        ["top-centre", raw.topCenter],
+        ["top-right", raw.topRight],
+        ["bottom-left", raw.bottomLeft],
+        ["bottom-centre", raw.bottomCenter],
+        ["bottom-right", raw.bottomRight],
+      ] as const) {
+        if (value !== undefined && value !== "") lines.push(`Set ${label} header/footer text to ${q(value)}.`)
+      }
+      const details = [
+        ...(raw.pages === undefined ? [] : [`pages ${q(raw.pages)}`]),
+        ...(raw.date === undefined ? [] : [`date ${q(raw.date)}`]),
+        ...(raw.size === undefined ? [] : [`size ${raw.size}`]),
+        ...(raw.margin === undefined ? [] : [`margin ${raw.margin}`]),
+        ...(raw.opacity === undefined ? [] : [`opacity ${raw.opacity}`]),
+        ...(raw.skipFirst === true ? ["skip first page"] : []),
+      ]
+      if (details.length > 0) lines.push(`Header and footer details: ${details.join(", ")}.`)
+      break
+    }
     default:
-      return `Apply "${String(raw.op)}".`
+      lines.push(`Apply ${q(String(raw.op))}. ${target}`)
   }
+  lines.push(...overwriteLines(resolution.overwrites))
+  return lines
 }
 
 export function planAnnotateHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Preview adding annotations, stamps, page/Bates numbers, links, or metadata to a PDF without writing.",
+    description: "Preview adding annotations, stamps, page/Bates numbers, links, metadata or headers/footers to a workspace PDF without writing. Input: op (annotate, stamp, number, link, metadata, header_footer), file, outPath and op fields. Local PDFs only.",
     input: ANNOTATE_INPUT,
     output: planOutputSchema("annotate"),
     async run(input) {
       try {
         const ws = workspaceOf(deps)
         const raw = input as unknown as AnnotateRequest
-        const file = confinePath(ws, raw.file, "read")
-        const out = confinePath(ws, raw.outPath, "write")
-        const req: AnnotateRequest = { ...raw, file: file.absolute, outPath: out.absolute }
+        const resolution = resolveAnnotateRequest(ws, raw)
+        const review = reviewFor(resolution.overwrites, [resolution.file])
         return {
           method: "annotate",
-          output: { operation: raw.op, outputPath: out.relative },
-          changes: [
-            `${annotateChange(raw)} Target "${file.relative}", written to "${out.relative}".`,
-            ...overwriteNotice(out.absolute, out.relative),
-          ],
+          output: { operation: raw.op, outputPath: resolution.output.relative },
+          changes: planChanges(annotateChange(raw, resolution)),
           cost: LOCAL_COST,
           trust: TRUST,
-          payload: req,
+          payload: withReview(resolution.request as AnnotateRequest, review),
         }
       } catch (error) {
         mapError(error)
@@ -319,7 +572,7 @@ export function planAnnotateHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitAnnotateHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit the previewed PDF annotation, stamp, numbering, link, or metadata update.",
+    description: "Commit a previewed PDF annotation, stamp, numbering, link, metadata or header/footer edit with planId only after plan_annotate approval. Local PDF output only.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {
@@ -340,29 +593,38 @@ export function commitAnnotateHandler(deps: HandlerDeps): MethodHandler {
 
 export function planFormHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Preview filling or flattening PDF form fields without writing.",
+    description: "Preview filling or flattening a workspace PDF form without writing. Input: op (fill, flatten), file, outPath; optional fields, pages, annotations. Document scripts never run. Local PDFs only, not Word, Notion or web forms.",
     input: FORM_INPUT,
     output: planOutputSchema("form"),
     async run(input) {
       try {
         const ws = workspaceOf(deps)
         const raw = input as unknown as FormRequest
-        if (raw.op === "fill" && (raw.fields === undefined || Object.keys(raw.fields).length === 0)) {
-          throw new RegisterError(refusal("INPUT_INVALID", "form fill requires at least one field value.", "Pass fields as a non-empty object."))
+        const resolution = resolveFormRequest(ws, raw)
+        const lines: string[] = []
+        if (raw.op === "flatten") {
+          lines.push(`Flatten form fields in ${q(resolution.file.relative)} and write ${q(resolution.output.relative)}.`)
+          if (pdfMayBeSigned(resolution.file.absolute)) lines.push(signatureWarning("flattening"))
+          if (raw.pages !== undefined) lines.push(`Flatten pages ${q(raw.pages)}.`)
+          if (raw.annotations === true) lines.push("Flatten annotations into the page content.")
+        } else {
+          const entries = Object.entries(raw.fields ?? {})
+          lines.push(
+            `Fill ${entries.length} form field(s) in ${q(resolution.file.relative)} and write ${q(resolution.output.relative)}, with the document's own scripts not run.`,
+          )
+          for (const [name, value] of entries) {
+            lines.push(`Set form field ${q(name)} to ${JSON.stringify(value)}.`)
+          }
         }
-        const file = confinePath(ws, raw.file, "read")
-        const out = confinePath(ws, raw.outPath, "write")
-        const req: FormRequest = { ...raw, file: file.absolute, outPath: out.absolute }
-        const change = raw.op === "flatten"
-          ? `Flatten form fields in "${file.relative}" and write "${out.relative}".`
-          : `Fill ${Object.keys(raw.fields ?? {}).length} form field(s) in "${file.relative}" and write "${out.relative}", with the document's own scripts not run.`
+        lines.push(...overwriteLines(resolution.overwrites))
+        const review = reviewFor(resolution.overwrites, [resolution.file])
         return {
           method: "form",
-          output: { operation: `form:${raw.op}`, outputPath: out.relative },
-          changes: [change, ...overwriteNotice(out.absolute, out.relative)],
+          output: { operation: `form:${raw.op}`, outputPath: resolution.output.relative },
+          changes: planChanges(lines),
           cost: LOCAL_COST,
           trust: TRUST,
-          payload: req,
+          payload: withReview(resolution.request as FormRequest, review),
         }
       } catch (error) {
         mapError(error)
@@ -373,7 +635,7 @@ export function planFormHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitFormHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit filling or flattening PDF form fields.",
+    description: "Commit a previewed PDF form fill or flatten with planId only after plan_form approval. Document scripts never run; local PDFs only, not Word, Notion or cloud forms.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {
@@ -392,83 +654,51 @@ export function commitFormHandler(deps: HandlerDeps): MethodHandler {
   }
 }
 
-/** The most sentences a preview may carry: the contract refuses a plan with more (`planOutputSchema`). */
-const MAX_CHANGES = 20
-
-/**
- * The most redaction targets one call may name.
- *
- * A preview must show every target in full, and `changes` holds at most 20 sentences: the opening, the page note and
- * the overwrite notice leave room for 16 targets. Refusing a wider call with a clear message is what keeps the
- * confirmation honest, because a person confirming an irreversible redaction must see every target rather than a
- * count of the ones that did not fit.
- */
-const MAX_REDACT_TARGETS = 16
-
-/** The redaction targets as the sentences a person confirms, every one of them, in the order they were named. */
 function redactTargets(raw: RedactRequest): string[] {
   const lines: string[] = []
-  for (const value of raw.text ?? []) lines.push(`Remove every occurrence of the text "${value}".`)
+  for (const value of raw.text ?? []) lines.push(`Remove every occurrence of the text ${q(value)}.`)
   for (const kind of raw.pattern ?? []) lines.push(`Remove every checked ${kind} pattern match.`)
   for (const expression of raw.regex ?? []) lines.push(`Remove every match of the regular expression /${expression}/.`)
-  for (const area of raw.area ?? []) lines.push(`Clear the area ${area} entirely.`)
+  for (const area of raw.area ?? []) lines.push(`Clear the area ${area.trim()} entirely.`)
+  for (const id of raw.id ?? []) lines.push(`Remove the find match id ${q(id.trim())}.`)
   if (raw.pages !== undefined) lines.push(`Search pages ${raw.pages} for text, patterns and regular expressions.`)
   return lines
 }
 
 export function planRedactHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Preview irreversible redaction of every named text, pattern, regular expression and area in a PDF without modifying any file.",
+    description: "Preview irreversible workspace PDF redaction without writing. Input: file, outPath; optional text, pattern, regex, area, id, pages, fill, allowIncomplete, removeHidden. Requires explicit approval; local PDFs only, not images or Office files.",
     input: REDACT_INPUT,
     output: planOutputSchema("redact"),
     async run(input) {
       try {
         const ws = workspaceOf(deps)
         const raw = input as unknown as RedactRequest
-        const active = (raw.text?.length ?? 0) + (raw.pattern?.length ?? 0) + (raw.regex?.length ?? 0) + (raw.area?.length ?? 0)
-        if (active === 0) {
-          throw new RegisterError(
-            refusal(
-              "INPUT_INVALID",
-              "redact requires at least one of text, pattern, regex, or area.",
-              "Name what to remove: the text, a checked pattern kind, a regular expression, or a page area.",
-            ),
-          )
-        }
-        if (active > MAX_REDACT_TARGETS) {
-          // The preview has to name every target, and the contract's 20-sentence budget holds 16 of them. Refusing is
-          // the honest answer: the alternative is a confirmation that hides what the commit will remove.
-          throw new RegisterError(
-            refusal(
-              "INPUT_INVALID",
-              `redact names ${active} targets, and one redaction shows at most ${MAX_REDACT_TARGETS} in full.`,
-              `Split it into calls of ${MAX_REDACT_TARGETS} targets or fewer, so every target is reviewed before it is removed.`,
-            ),
-          )
-        }
-        const file = confinePath(ws, raw.file, "read")
-        const out = confinePath(ws, raw.outPath, "write")
-        const req: RedactRequest = { ...raw, file: file.absolute, outPath: out.absolute }
-        const opening = `Permanently redact from "${file.relative}", writing "${out.relative}".`
-        const changes = [opening, ...redactTargets(raw), ...overwriteNotice(out.absolute, out.relative)]
-        // The target cap keeps this inside the contract's ceiling; the assertion is a guard on that arithmetic, not a
-        // truncation, so a future change to the numbers fails here instead of at a person's confirmation.
-        if (changes.length > MAX_CHANGES) {
-          throw new RegisterError(
-            refusal(
-              "INPUT_INVALID",
-              `The preview would carry ${changes.length} changes, over the ${MAX_CHANGES} the contract allows.`,
-              `Name ${MAX_REDACT_TARGETS} targets or fewer.`,
-            ),
-          )
-        }
+        const resolution = resolveRedactRequest(ws, raw)
+        const options = [
+          raw.removeHidden === false
+            ? "hidden copies (bookmarks, properties, XMP, annotations, layers, pieceinfo) may remain; set removeHidden true to remove them"
+            : "hidden copies in bookmarks, properties, XMP, annotations, layers and pieceinfo are removed",
+          `areas are filled with ${q(raw.fill?.trim() ?? "black")}`,
+          raw.allowIncomplete === true
+            ? "incomplete results are written even if verification finds remaining content"
+            : "verification must find no remaining content",
+        ]
+        const lines = [
+          `Permanently redact from ${q(resolution.file.relative)}, writing ${q(resolution.output.relative)}. This is irreversible and requires explicit approval before commit. Redact is experimental; check the result before sharing.`,
+          ...(pdfMayBeSigned(resolution.file.absolute) ? [signatureWarning("redacting")] : []),
+          ...redactTargets(raw),
+          ...overwriteLines(resolution.overwrites),
+          `Redaction options: ${options.join("; ")}.`,
+        ]
+        const review = reviewFor(resolution.overwrites, [resolution.file])
         return {
           method: "redact",
-          output: { operation: "redact", outputPath: out.relative },
-          changes,
+          output: { operation: "redact", outputPath: resolution.output.relative },
+          changes: planChanges(lines),
           cost: LOCAL_COST,
           trust: TRUST,
-          payload: req,
+          payload: withReview(resolution.request as RedactRequest, review),
         }
       } catch (error) {
         mapError(error)
@@ -479,7 +709,7 @@ export function planRedactHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitRedactHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit permanent PDF redaction after explicit confirmation.",
+    description: "Commit previewed irreversible PDF redaction with planId only after explicit approval of plan_redact. If declined, the source and workspace stay unchanged; local PDFs only.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {

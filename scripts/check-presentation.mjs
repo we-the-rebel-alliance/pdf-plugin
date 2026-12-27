@@ -17,15 +17,15 @@ try {
   const { name, presentation, artwork } = indexPresentation(dir)
   const resolve = createRequire(join(dir, "package.json")).resolve
   for (const file of ["package.json", "presentation.v1.json"]) {
-    assert.equal(resolve(name + "/" + file), join(dir, file))
+    assert.equal(resolve(`${name}/${file}`), join(dir, file))
   }
   for (const file of ["icon.svg", "icon-128.png", "icon-256.png"]) {
-    const path = resolve(name + "/" + file)
+    const path = resolve(`${name}/${file}`)
     assert.equal(path, join(dir, "assets", file))
     assert.ok(artwork.some(icon => join(dir, icon.src) === path))
   }
-  const bytes = readFileSync(resolve(name + "/icon-128.png"))
-  const providerIcon = "data:image/png;base64," + bytes.toString("base64")
+  const bytes = readFileSync(resolve(`${name}/icon-128.png`))
+  const providerIcon = `data:image/png;base64,${bytes.toString("base64")}`
   const stage = presentation.connection ? "review" : "ready"
   const input = { presentation, providerIcon, stage }
   const plain = connectionPage(input)

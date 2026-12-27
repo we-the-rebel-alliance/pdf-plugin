@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/pdf-plugin",
-  "version": "0.0.5",
+  "version": "0.0.0-beta",
   "private": true,
   "description": "Read, search, OCR, render, compare, annotate, fill forms, redact and edit PDF files locally with Darkline",
   "license": "MIT",
@@ -37,11 +37,11 @@
     "THIRD-PARTY-NOTICES.md"
   ],
   "capabilities": {
-    "version": 1,
+    "version": 2,
     "plugin": {
       "name": "pdf",
       "title": "PDF",
-      "summary": "Read, search, OCR, render, compare, annotate, fill forms, redact and edit workspace PDFs locally via Darkline, with no network and untrusted content framing.",
+      "summary": "Use for local workspace PDF inspection, text and OCR, search, diff, render, transform, export, annotation, forms and redaction via Darkline with previews and untrusted content framing. Not for plain text, Office or Google Docs, standalone images, Notion, GWS or cloud drives.",
       "vendor": {
         "id": "pdf",
         "name": "PDF",
@@ -62,11 +62,8 @@
         }
       ],
       "host": {
-        "opencode": ">=2.5.1 <2.7.0",
-        "tested": [
-          "2.6.4",
-          "2.5.1"
-        ]
+        "opencode": "2.6.7",
+        "tested": []
       }
     },
     "options": {
@@ -85,7 +82,7 @@
         "allowUntestedHost": {
           "type": "boolean",
           "default": false,
-          "description": "Start outside the tested OpenCode range."
+          "description": "Accepted and has no effect. The plugin starts on other OpenCode versions, and status reports them as untested."
         },
         "binaryPath": {
           "type": "string",
@@ -203,6 +200,7 @@
       },
       "export": {
         "class": "export",
+        "effect": "ask",
         "commits": "plan_export",
         "accounts": "none",
         "operations": [
@@ -276,8 +274,7 @@
         "id": "pdf.render",
         "title": "Render PDF pages",
         "description": "Render selected PDF pages, or a contact sheet, to workspace PNG/JPEG images.",
-        "reversible": true,
-        "effect": "local",
+        "reversible": false,
         "preview": "plan_render",
         "commit": "render",
         "input": {
@@ -293,7 +290,7 @@
               "type": "string",
               "minLength": 1,
               "title": "Output template",
-              "description": "Workspace path for the images, with {page} and {stem} as placeholders, such as \"outputs/pdf/page-{page}.png\"."
+              "description": "Workspace path for the images, with {page} and {stem} as placeholders in the final filename only, such as \"outputs/pdf/page-{page}.png\". Existing matching outputs and overwrites are checked at preview and commit; extensions are kept exactly as given."
             },
             "sheet": {
               "type": "string",
@@ -312,31 +309,57 @@
               "enum": [
                 "png",
                 "jpeg",
+                "jpg",
                 "webp"
               ],
               "title": "Image format",
-              "description": "Output image format (png, jpeg, or webp)."
+              "description": "Image format (png, jpeg/jpg, or webp); omitted, it follows each output extension (jpg/jpeg/webp, else png)."
             },
             "dpi": {
               "type": "number",
               "minimum": 36,
               "maximum": 600,
               "title": "DPI",
-              "description": "Render resolution in dots per inch."
+              "description": "Render resolution in dots per inch; conflicts with scale, width, height and thumbnail."
             },
             "scale": {
               "type": "number",
               "minimum": 0.1,
               "maximum": 8,
               "title": "Scale",
-              "description": "Pixels per point (1 is 72 DPI)."
+              "description": "Pixels per point (1 is 72 DPI); conflicts with dpi, width, height and thumbnail."
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "title": "Width",
+              "description": "Output width in pixels; conflicts with scale, dpi, height and thumbnail."
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "title": "Height",
+              "description": "Output height in pixels; conflicts with scale, dpi, width and thumbnail."
             },
             "thumbnail": {
               "type": "integer",
               "minimum": 16,
               "maximum": 4096,
               "title": "Thumbnail size",
-              "description": "Fit each page in a square of this many pixels."
+              "description": "Fit each page in a square of this many pixels; conflicts with scale, dpi, width and height."
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Region",
+              "description": "Only this region, x,y,w,h in page points from the top-left."
+            },
+            "noAnnotations": {
+              "type": "boolean",
+              "title": "No annotations",
+              "description": "Leave out annotation appearances (form fields, stamps)."
             },
             "quality": {
               "type": "integer",
@@ -394,14 +417,16 @@
             "outputPath"
           ],
           "additionalProperties": false
-        }
+        },
+        "effects": [
+          "local"
+        ]
       },
       {
         "id": "pdf.transform",
         "title": "Transform PDF files",
         "description": "Split, merge, reorder, rotate, crop, resize, compress, repair, or build a PDF from images inside the workspace.",
-        "reversible": true,
-        "effect": "local",
+        "reversible": false,
         "preview": "plan_transform",
         "commit": "transform",
         "input": {
@@ -433,7 +458,7 @@
             "files": {
               "type": "array",
               "title": "Input files",
-              "description": "One or more workspace input files (PDFs, or images for images_to_pdf).",
+              "description": "Workspace input files. Only merge and images_to_pdf accept several; every other transform takes exactly one file.",
               "items": {
                 "type": "string",
                 "minLength": 1
@@ -445,7 +470,7 @@
               "type": "string",
               "minLength": 1,
               "title": "Output path",
-              "description": "The result path, a template with {n} for split, or omitted for repair or pdfa with checkOnly."
+              "description": "The result path; for split a final-filename template with {n}, {start}, {end}, {stem} (default {stem}-{n}.pdf; placeholders may repeat); omitted for repair or pdfa with checkOnly."
             },
             "pages": {
               "type": "string",
@@ -511,21 +536,21 @@
             },
             "every": {
               "type": "integer",
-              "minimum": 1,
+              "minimum": 0,
               "title": "Pages per part",
-              "description": "Split a new file every N pages."
+              "description": "Split a new file every N pages (0 is treated as 1); conflicts with at and ranges."
             },
             "ranges": {
               "type": "string",
               "minLength": 1,
               "title": "Ranges",
-              "description": "One part per range, separated by semicolons, such as 1-3;4,6;7-."
+              "description": "One part per semicolon-separated range, such as 1-3;4,6;7-; conflicts with every and at."
             },
             "at": {
               "type": "string",
               "minLength": 1,
               "title": "Split at pages",
-              "description": "Start a new part at each of these pages, such as 5,10."
+              "description": "Start a new part at each of these pages, such as 5,10; conflicts with every and ranges."
             },
             "deletePages": {
               "type": "string",
@@ -663,13 +688,14 @@
             "lang": {
               "type": "string",
               "minLength": 1,
+              "maxLength": 300,
               "title": "Document language",
-              "description": "For accessibility_repair, set BCP 47 language tag (e.g. en)."
+              "description": "For accessibility_repair, a BCP 47 language tag such as en or de-DE (2-3 letter primary, 1-8 alphanumeric subtags)."
             },
             "alts": {
               "type": "array",
               "title": "Figure alt text",
-              "description": "For accessibility_repair, \"PAGE:INDEX=TEXT\" entries (1-based).",
+              "description": "For accessibility_repair, \"PAGE:INDEX=TEXT\" entries (1-based; spaces around the numbers are allowed and text after the first = is preserved exactly). Preview limit: 32 entries, 300 characters each, no control characters.",
               "items": {
                 "type": "string",
                 "minLength": 1
@@ -679,7 +705,7 @@
             "decoratives": {
               "type": "array",
               "title": "Decorative figures",
-              "description": "For accessibility_repair, \"PAGE:INDEX\" entries (1-based).",
+              "description": "For accessibility_repair, \"PAGE:INDEX\" entries (1-based; spaces around the numbers are allowed). Preview limit: 32 entries, 300 characters each, no control characters.",
               "items": {
                 "type": "string",
                 "minLength": 1
@@ -722,14 +748,16 @@
             "outputPath"
           ],
           "additionalProperties": false
-        }
+        },
+        "effects": [
+          "local"
+        ]
       },
       {
         "id": "pdf.export",
         "title": "Export PDF content",
         "description": "Export a workspace PDF to Markdown, plain text, DOCX, or XLSX.",
-        "reversible": true,
-        "effect": "local",
+        "reversible": false,
         "preview": "plan_export",
         "commit": "export",
         "input": {
@@ -750,7 +778,7 @@
                 "xlsx"
               ],
               "title": "Export format",
-              "description": "Markdown, plain text, Word or Excel."
+              "description": "Markdown, plain text, Word or Excel. Upstream --to json is not exposed by this plugin."
             },
             "outPath": {
               "type": "string",
@@ -782,7 +810,89 @@
             "pageMarkers": {
               "type": "boolean",
               "title": "Page markers",
-              "description": "Write a page marker before each page of Markdown."
+              "description": "Write an HTML page marker before each page of Markdown."
+            },
+            "frontMatter": {
+              "type": "boolean",
+              "title": "Front matter",
+              "description": "Markdown: YAML front matter from document metadata."
+            },
+            "textMode": {
+              "type": "string",
+              "enum": [
+                "paragraphs",
+                "lines",
+                "layout"
+              ],
+              "title": "Text mode",
+              "description": "Plain-text layout."
+            },
+            "pageBreaks": {
+              "type": "string",
+              "enum": [
+                "none",
+                "ff"
+              ],
+              "title": "Page breaks",
+              "description": "Between pages in plain text (ff inserts form feeds)."
+            },
+            "keepFurniture": {
+              "type": "boolean",
+              "title": "Keep furniture",
+              "description": "Keep running heads, feet and page numbers."
+            },
+            "tables": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "lattice",
+                "stream",
+                "none"
+              ],
+              "title": "Tables",
+              "description": "Which tables to look for."
+            },
+            "sheets": {
+              "type": "string",
+              "enum": [
+                "table",
+                "page",
+                "document"
+              ],
+              "title": "Excel sheets",
+              "description": "Which tables an Excel sheet holds."
+            },
+            "ocr": {
+              "type": "string",
+              "enum": [
+                "off",
+                "auto",
+                "force"
+              ],
+              "title": "OCR mode",
+              "description": "Recognise text in scanned pages first."
+            },
+            "lang": {
+              "type": "array",
+              "title": "OCR languages",
+              "description": "Optional BCP-47 language hints.",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 8
+            },
+            "fast": {
+              "type": "boolean",
+              "title": "Fast OCR",
+              "description": "Use faster, lower-resolution OCR models."
+            },
+            "dpi": {
+              "type": "number",
+              "minimum": 72,
+              "maximum": 600,
+              "title": "OCR DPI",
+              "description": "Render resolution for OCR."
             }
           },
           "required": [
@@ -816,14 +926,16 @@
             "outputPath"
           ],
           "additionalProperties": false
-        }
+        },
+        "effects": [
+          "local"
+        ]
       },
       {
         "id": "pdf.annotate",
         "title": "Annotate or stamp PDF",
         "description": "Add annotations, stamps, page/Bates numbers, links, or metadata to a workspace PDF.",
-        "reversible": true,
-        "effect": "local",
+        "reversible": false,
         "preview": "plan_annotate",
         "commit": "annotate",
         "input": {
@@ -885,8 +997,9 @@
             "text": {
               "type": "string",
               "minLength": 1,
+              "maxLength": 300,
               "title": "Text",
-              "description": "The stamp words, or an annotation's note."
+              "description": "The stamp words, or an annotation's note; listed exactly in the preview."
             },
             "color": {
               "type": "string",
@@ -979,53 +1092,63 @@
             },
             "title": {
               "type": "string",
+              "maxLength": 300,
               "title": "Title",
-              "description": "The document title."
+              "description": "The document title; listed exactly in the preview."
             },
             "author": {
               "type": "string",
+              "maxLength": 300,
               "title": "Author",
-              "description": "The document author."
+              "description": "The document author; listed exactly in the preview."
             },
             "subject": {
               "type": "string",
+              "maxLength": 300,
               "title": "Subject",
-              "description": "The document subject."
+              "description": "The document subject; listed exactly in the preview."
             },
             "keywords": {
               "type": "string",
+              "maxLength": 300,
               "title": "Keywords",
-              "description": "The document keywords."
+              "description": "The document keywords; listed exactly in the preview."
             },
             "topLeft": {
               "type": "string",
+              "maxLength": 300,
               "title": "Top-left text",
-              "description": "For header_footer, text at the top left (supports {page}, {pages}, {date}, {title}, {file})."
+              "description": "For header_footer, text at the top left; listed exactly in the preview (supports {page}, {pages}, {date}, {title}, {file})."
             },
             "topCenter": {
               "type": "string",
+              "maxLength": 300,
               "title": "Top-centre text",
-              "description": "For header_footer, text at the top centre."
+              "description": "For header_footer, text at the top centre; listed exactly in the preview."
             },
             "topRight": {
               "type": "string",
+              "maxLength": 300,
               "title": "Top-right text",
-              "description": "For header_footer, text at the top right."
+              "description": "For header_footer, text at the top right; listed exactly in the preview."
             },
             "bottomLeft": {
               "type": "string",
+              "maxLength": 300,
               "title": "Bottom-left text",
-              "description": "For header_footer, text at the bottom left."
+              "description": "For header_footer, text at the bottom left; listed exactly in the preview."
             },
             "bottomCenter": {
               "type": "string",
+              "maxLength": 300,
               "title": "Bottom-centre text",
-              "description": "For header_footer, text at the bottom centre."
+              "description": "For header_footer, text at the bottom centre; listed exactly in the preview."
             },
             "bottomRight": {
               "type": "string",
+              "maxLength": 300,
               "title": "Bottom-right text",
-              "description": "For header_footer, text at the bottom right."
+              "description": "For header_footer, text at the bottom right; listed exactly in the preview."
             },
             "date": {
               "type": "string",
@@ -1076,14 +1199,16 @@
             "outputPath"
           ],
           "additionalProperties": false
-        }
+        },
+        "effects": [
+          "local"
+        ]
       },
       {
         "id": "pdf.form",
         "title": "Fill or flatten PDF form",
         "description": "Populate or flatten PDF form fields into a workspace PDF.",
-        "reversible": true,
-        "effect": "local",
+        "reversible": false,
         "preview": "plan_form",
         "commit": "form",
         "input": {
@@ -1113,12 +1238,14 @@
             "fields": {
               "type": "object",
               "title": "Field values",
-              "description": "Form field names mapped to string or boolean values. The document's own scripts never run.",
+              "description": "Form field names mapped to string or boolean values, at most 16 fields; every value is listed exactly in the preview. The document's own scripts never run.",
+              "maxProperties": 16,
               "additionalProperties": {
                 "type": [
                   "string",
                   "boolean"
-                ]
+                ],
+                "maxLength": 300
               }
             },
             "pages": {
@@ -1164,14 +1291,16 @@
             "outputPath"
           ],
           "additionalProperties": false
-        }
+        },
+        "effects": [
+          "local"
+        ]
       },
       {
         "id": "pdf.redact",
         "title": "Redact PDF content",
         "description": "Permanently remove named text, checked pattern kinds, regular expression matches and areas from a workspace PDF.",
         "reversible": false,
-        "effect": "irreversible",
         "preview": "plan_redact",
         "commit": "redact",
         "input": {
@@ -1229,12 +1358,39 @@
             "area": {
               "type": "array",
               "title": "Areas",
-              "description": "Boxes to clear, written PAGE:x,y,w,h in points from the top left, such as \"1:72,96,200,20\".",
+              "description": "Boxes to clear, written PAGE:x,y,w,h in points from the top left with positive width and height, such as \"1:72,96,200,20\".",
               "items": {
                 "type": "string",
                 "minLength": 1
               },
               "maxItems": 16
+            },
+            "id": {
+              "type": "array",
+              "title": "Find match ids",
+              "description": "Redact matches named by find ids for this exact file; repeatable.",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 16
+            },
+            "fill": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Area fill",
+              "description": "Colour drawn over each area: a colour name, #rrggbb, or \"none\" (default black)."
+            },
+            "allowIncomplete": {
+              "type": "boolean",
+              "title": "Allow incomplete",
+              "description": "Write the result even when verification still finds leftover content; default false refuses with redaction_incomplete."
+            },
+            "removeHidden": {
+              "type": "boolean",
+              "default": true,
+              "title": "Remove hidden copies",
+              "description": "Also remove redacted text from bookmarks, properties, XMP, annotations, layers and pieceinfo. Defaults true here; set false to match upstream's default warning behaviour."
             },
             "pages": {
               "type": "string",
@@ -1273,7 +1429,10 @@
             "outputPath"
           ],
           "additionalProperties": false
-        }
+        },
+        "effects": [
+          "irreversible"
+        ]
       }
     ],
     "events": {}
@@ -1291,10 +1450,10 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
-    "@opencode/plugin": "2.6.4",
-    "@opencode/sdk": "2.6.4",
+    "@opencode/plugin": "2.6.7",
+    "@opencode/sdk": "2.6.7",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.1",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "yaml": "2.9.1"

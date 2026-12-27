@@ -26,22 +26,22 @@ excluded).
 ## Layout
 
 - `src/index.ts`: `Plugin.define({ id, setup })`, `assertHost`, options, Darkline runner, skills, grant verifier, `register`.
-- `src/confine.ts`, `src/options.ts`, `src/grants.ts`, `src/manifest.ts`, `src/skills.ts`: confinement, config, grants, manifest, skills.
-- `src/provider/`: `types.ts`, `runner.ts` (`execFile` wrapper with subcommand allowlist), `darkline.ts`.
+- `src/confine.ts`, `src/options.ts`, `src/grants.ts`, `src/manifest.ts`, `src/skills.ts`, `src/validation.ts`: confinement, config, grants, manifest, skills, shared preview/commit validation.
+- `src/provider/`: `types.ts`, `runner.ts` (`execFile` wrapper with subcommand allowlist), `darkline.ts`, `staging.ts` (private workspace staging, bounds and rollback).
 - `src/handlers/`: `schemas.ts`, `shared.ts`, `reads.ts`, `actions.ts`, `index.ts`.
 - `skills/pdf/SKILL.md`: agent guide; `manifest/darkline.json`: pinned Darkline commit and FP16 OCR model digests.
 
 ## Rules
 
 1. **The manifest is the source of truth.** Declare every method and action in `package.json` `capabilities` first.
-2. **Strict confinement.** Every path goes through `confinePath` / `ensureConfinedDir` in `src/confine.ts`; `scan` is never allowed.
-3. **Preview then commit.** Every file write pairs a read-only `plan_*` preview with its commit handler; `pdf.redact` enforces `effect: "ask"`.
+2. **Strict confinement.** Every path goes through `confinePath` in `src/confine.ts`; `scan` is never allowed.
+3. **Preview then commit.** Every file write pairs a read-only `plan_*` preview with its commit handler through central validation and staged outputs; `pdf.redact` and `pdf.export` enforce `effect: "ask"`.
 4. **Untrusted data.** All PDF text, OCR output, and metadata carry `trust: "untrusted"`.
 
 ## Tests
 
-- `test/unit/confine.test.ts`, `test/unit/runner.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
-- `test/unit/notice.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
+- `test/unit/confine.test.ts`, `test/unit/runner.test.ts`, `test/unit/handlers.test.ts`, `test/unit/behaviour.test.ts`, `test/unit/manifest.test.ts`
+- `test/unit/notice.test.ts`, `test/unit/native-assets.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
 - `test/unit/provider-parity.test.ts`, `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`
 - `test/conformance/fixture.test.ts`
 - `test/host/act.test.ts`, `test/host/bundle.test.ts`, `test/host/entry.test.ts`, `test/host/host.test.ts`, `test/host/skills.test.ts`

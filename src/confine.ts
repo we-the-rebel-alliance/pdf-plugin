@@ -10,7 +10,7 @@
  * Writes are fail-closed: a dangling symbolic link anywhere on the path is refused, because the operating system
  * would otherwise create the file at the link's target, which may sit outside the workspace.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs"
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 
@@ -25,6 +25,20 @@ export interface ConfinedPath {
   /** The path as reported to a person: relative to the workspace, or to the matched root when it sits beside it. */
   readonly relative: string
   /** The workspace root the path was matched against. */
+  readonly root: string
+}
+
+export interface ConfinedOutput extends ConfinedPath {
+  /** Whether a regular file already exists at the destination. */
+  readonly exists: boolean
+}
+
+export interface OwnedWorkDir {
+  /** The private directory created inside the workspace. */
+  readonly absolute: string
+  /** The directory reported relative to the workspace root. */
+  readonly relative: string
+  /** The workspace root that owns it. */
   readonly root: string
 }
 
@@ -145,12 +159,6 @@ export function confinePath(workspace: Workspace, rawPath: string, mode: "read" 
   }
 }
 
-export function ensureConfinedDir(workspace: Workspace, rawDir: string): ConfinedPath {
-  const confined = confinePath(workspace, rawDir, "dir")
-  mkdirSync(confined.absolute, { recursive: true })
-  return confinePath(workspace, rawDir, "dir")
-}
-
 /**
  * A folder a command will write files into by name, confined and checked before the command runs.
  *
@@ -163,8 +171,94 @@ export function ensureConfinedDir(workspace: Workspace, rawDir: string): Confine
  * The folder is not created here. Upstream creates it only when it has a figure to write, so a PDF with no figures
  * leaves no empty folder behind.
  */
+/** Refuse a symbolic link in any existing segment of a raw workspace path that is about to be written. */
+function rejectSymlinkSegments(workspace: Workspace, rawPath: string): void {
+  const trimmed = checkRawPath(rawPath)
+  const candidate = resolve(workspace.directory, trimmed)
+  const roots = [workspace.directory, workspace.projectDirectory]
+    .filter((root): root is string => typeof root === "string" && root.trim() !== "")
+    .map((root) => resolve(root))
+  const root = roots.find((entry) => inside(entry, candidate))
+  if (root === undefined) return
+  const rel = relative(root, candidate)
+  if (rel === "") return
+  let cursor = root
+  for (const segment of rel.split(sep)) {
+    cursor = join(cursor, segment)
+    let stat: ReturnType<typeof lstatSync>
+    try {
+      stat = lstatSync(cursor)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") break
+      throw error
+    }
+    if (stat.isSymbolicLink()) {
+      throw inputInvalid(
+        `"${trimmed}" passes through a symbolic link`,
+        "Choose a real workspace path without symbolic links, then preview again.",
+      )
+    }
+  }
+}
+
+/**
+ * Confine a file destination for writing, refusing symbolic links anywhere on the path and a directory at the end.
+ * A regular file that already exists is allowed and reported as `exists`, so a preview can show its overwrite intent.
+ */
+export function confineOutputFile(workspace: Workspace, rawPath: string): ConfinedOutput {
+  rejectSymlinkSegments(workspace, rawPath)
+  const confined = confinePath(workspace, rawPath, "write")
+  let exists = false
+  try {
+    const stat = lstatSync(confined.absolute)
+    if (stat.isSymbolicLink()) {
+      throw inputInvalid(`"${confined.relative}" is a symbolic link`, "Choose a real destination path without symbolic links.")
+    }
+    if (!stat.isFile()) {
+      throw inputInvalid(`"${confined.relative}" exists and is not a regular file`, "Choose a file destination path that is not a directory.")
+    }
+    exists = true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+  }
+  return { ...confined, exists }
+}
+
+/**
+ * Confine a directory destination for writing without creating it, refusing symbolic links on the path and a
+ * regular file at the end. A missing directory is allowed; it is created only by the commit.
+ */
+export function confineOutputDir(workspace: Workspace, rawPath: string): ConfinedPath {
+  rejectSymlinkSegments(workspace, rawPath)
+  const confined = confinePath(workspace, rawPath, "dir")
+  try {
+    const stat = lstatSync(confined.absolute)
+    if (stat.isSymbolicLink()) {
+      throw inputInvalid(`"${confined.relative}" is a symbolic link`, "Choose a real workspace directory without symbolic links.")
+    }
+    if (!stat.isDirectory()) {
+      throw inputInvalid(`"${confined.relative}" exists and is not a directory`, "Choose a workspace directory path, not a file.")
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+  }
+  return confined
+}
+
+/** Create a private, uniquely named work directory inside the workspace for staging a commit. */
+export function createOwnedWorkDir(workspace: Workspace): OwnedWorkDir {
+  const root = confinePath(workspace, ".", "dir")
+  const stat = lstatSync(root.absolute)
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw inputInvalid("The workspace root is not a real directory", "Open a workspace directory on a local filesystem.")
+  }
+  const absolute = mkdtempSync(join(root.absolute, ".pdf-plugin-work-"))
+  chmodSync(absolute, 0o700)
+  return { absolute, relative: toPosixRelative(root.absolute, absolute), root: root.absolute }
+}
+
 export function confineFiguresDir(workspace: Workspace, rawDir: string): ConfinedPath {
-  const confined = confinePath(workspace, rawDir, "write")
+  const confined = confineOutputDir(workspace, rawDir)
   if (!existsSync(confined.absolute)) return confined
 
   const stat = lstatSync(confined.absolute)
@@ -189,16 +283,3 @@ export function confineFiguresDir(workspace: Workspace, rawDir: string): Confine
   }
   return confined
 }
-
-/**
- * A folder a command will write files into by name, confined and checked before the command runs.
- *
- * `darkline` writes an export's figures with `std::fs::write(dir.join(name))` (`crates/export/src/files.rs`), at
- * names it chooses (`image-<object>.jpg`, `image-<object>.png`, and so on). A symbolic link planted at one of those
- * names is followed by that write, which would put file content wherever the link points. The folder itself is
- * therefore checked strictly: if it exists it must be a real directory, not a link, and it must be empty, so no
- * pre-planted link can be overwritten and nothing already there can be replaced.
- *
- * The folder is not created here. Upstream creates it only when it has a figure to write, so a PDF with no figures
- * leaves no empty folder behind.
- */

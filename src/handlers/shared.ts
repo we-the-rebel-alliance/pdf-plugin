@@ -1,8 +1,7 @@
 /**
  * Shared handler helpers: workspace resolution, `unguardedAgents` forwarding, `SourceError` -> `RegisterError` refusal
- * mapping, plan extraction, and the overwrite notice every preview gives when its destination already exists.
+ * mapping and plan extraction.
  */
-import { existsSync } from "node:fs"
 import { SourceError, TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
 import { RegisterError, refusal, type MethodCall } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { Workspace } from "../confine.ts"
@@ -50,15 +49,4 @@ export function readPlanPayload<T>(call: Pick<MethodCall, "plan">, expectedMetho
     )
   }
   return plan.payload as T
-}
-
-/**
- * The sentence a preview adds when its destination already holds a file.
- *
- * The commit replaces it, so the person confirming the plan is told exactly that, and the same wording is used for
- * every action.
- */
-export function overwriteNotice(absolutePath: string, relativePath: string): string[] {
-  if (!existsSync(absolutePath)) return []
-  return [`Overwrites existing file "${relativePath}".`]
 }

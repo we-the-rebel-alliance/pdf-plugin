@@ -29,6 +29,22 @@ plugin's error means the same as another's.
 | `OPTIONS_INVALID` | the plugin's options do not match their schema |
 | `UNAVAILABLE` | the provider could not be reached |
 
+## Upstream `darkline` error mapping
+
+Structured `reader.error/1` stderr fields are preserved in the refusal (`what` carries the upstream code, message and
+confined workspace-relative file when in-workspace; `next` carries the hint). Raw child-process error messages and argv
+are never used as detail.
+
+| Upstream exit/code | Plugin code |
+|---|---|
+| 2, `invalid_argument`, `page_out_of_range`, `would_overwrite_input`, `outside_root` | `INPUT_INVALID` |
+| 3, `io`, `changed`, `busy` | `UNAVAILABLE` (local CLI I/O failure) |
+| 4, `invalid_pdf`, `truncated` | `INPUT_INVALID` |
+| 5, `encrypted` | `PERMISSION_DENIED` |
+| `output_too_large`, stdout byte ceiling | `TOO_LARGE` |
+| timeout | `UNAVAILABLE` (`timed out`) |
+| 6, `render_failed`, `unsupported`, `cancelled`, `limit`, write_failed, `redaction_incomplete` | `UNAVAILABLE` (operation failed; `redaction_incomplete` keeps its hint about `--allow-incomplete`) |
+
 ## Pdf's own codes
 
 None. The plugin declares no code of its own, so every failure it answers is one of the contract's.

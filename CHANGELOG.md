@@ -2,11 +2,60 @@
 
 All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this file.
 
-## Unreleased
+## [0.0.0-beta] - 2026-12-27
 
-**Pending changes**
+- **Contract:** moves to `plugin-contract` v0.0.0-beta.1, commit `db6f0b6c3d407022e0ec8527df9063589a33fc10`.
 
-- Move the `@we-the-rebel-alliance/plugin-contract` pin from tag `v0.10.0` (commit `2b82d278d07186852382fba26b51f974f3529466`) to the prerelease tag `v0.0.0-beta` (commit `06404083bb6a9f201e05c95410afefcbee0ca570`), record it as version `0.0.0-beta` in `NOTICE`, `README.md`, `CONTRIBUTING.md` and `docs/reference/contract.md`, and widen the contract pin assertions so a prerelease suffix is accepted.
+`v0.0.0-beta` is a beta release for OpenCode 2.6.7.
+
+- Initial `@we-the-rebel-alliance/pdf-plugin` implementation wrapping Darkline's headless `darkline` CLI (`info`, `text`, `search`, `diff`, `pdf.render`, `pdf.transform`, `pdf.export`, `pdf.annotate`, `pdf.form`, `pdf.redact`) with strict workspace path confinement, untrusted data framing, and static `musl` + FP16 PP-OCR packaging workflow.
+- **OpenCode baseline bump:** raise the beta host baseline from OpenCode `2.6.6` to `2.6.7`, keeping `tested: []`,
+  and refresh the `@opencode/plugin` and `@opencode/sdk` `2.6.7`
+  development pins without changing the contract pin.
+- **Release cleanup:** remove unused helpers, limit the runner allowlist to commands and flags the provider sends,
+  tighten tool descriptions, skill routing and the namespace line with clear boundaries against text, image, document,
+  GWS and Notion plugins, correct access and option documentation, and use British English consistently.
+- Name the required detector or recogniser missing from an OCR installation, even when the directory path is long.
+- Record separate evidence for the Linux x64 CLI smoke test and two offline conversions of each of the six
+  pinned OCR models. Both conversions matched the published bytes. OCR inference remains untested.
+- **Host-supplied native assets boundary:** keep beta binaries and OCR models host-supplied with no binary or model
+  distribution and no release workflow change; add `manifest/native-assets.json` with separate pins for every CLI
+  archive and executable, OCR target and upstream FP32 source, source-revision/run/manifest identity and conversion
+  toolchain/recipe, preserve the verbatim upstream OCR notice with a separate `disable_shape_infer=True` addendum,
+  add exact pinned `LICENSE-MIT` and `LICENSE-APACHE` texts, and add lightweight drift, package and documentation checks.
+- **v2 manifest and exact host beta:** set the package version to `0.0.0-beta`, manifest wire
+  `capabilities.version: 2`, host `opencode: "2.6.6"` with `tested: []`, and exact
+  `@opencode/plugin` and `@opencode/sdk` `2.6.6` development pins.
+- **Action metadata:** replace each action's single `effect` with the v2 `effects` list. `pdf.render`,
+  `pdf.transform`, `pdf.export`, `pdf.annotate` and `pdf.form` declare `["local"]`; `pdf.redact` declares
+  `["irreversible"]`. All six actions declare `reversible: false` because no tested undo action is exposed, and
+  `redact` keeps method `effect: "ask"`.
+- **No sign-in:** the account-free plugin omits `accounts` and keeps presentation v1 without `connection`; `status`
+  answers `accounts: []`.
+- **Preview, approval and synthetic file tests:** prove all 17 methods and 6 actions, effect-free previews with unchanged
+  workspace snapshots, declined and unapproved redaction leaving no output, approved redaction and form-fill file
+  changes, page citations, optional OCR absent and present, path escapes, output/timeout bounds, and the pinned
+  Darkline/OCR metadata against disposable synthetic files and a strict fake CLI.
+- **Refreshed skill and docs:** add page citation guidance, optional OCR handling, approval and decline rules, workspace
+  limits and examples to `skills/pdf/SKILL.md` and regenerate the manifest-derived documentation.
+- **Review follow-up:** freeze the exact split page count, names, source pages and digest in the preview plan and refuse a changed count at commit even with unchanged bytes; pack/report every split output and overwrite within the 20-line/500-character plan limits or explicitly refuse oversized plans; record precise bigint inode/size/mtimeNs/ctimeNs metadata around each content hash, verify completion with short opposite-order metadata sweeps instead of heavy re-reads, guard each known file immediately before destructive cleanup, and never recursively delete unknown entries; preserve modified backups, replaced outputs, edited quarantined files and unknown entries in a retained private work directory with actionable recovery guidance, with regressions for all these interleavings.
+- **Cleanup guard review:** validate every held private file and installed destination before the first cleanup unlink; sweep installed destinations before the final private-file metadata guard immediately at each unlink (documenting the unavoidable final-instant assumption without filesystem locking); refresh only expected link-count ctimeNs across remaining hard-link aliases without restamping mutable metadata or content; keep changed partial-rollback backups uncertain and available in the retained work directory while restoring them best-effort; add deterministic regressions for held-file prevalidation preserving later backups, held-descriptor backup edits during the destination drift scan, mutated aliases during cleanup, committed outputs and changed backups.
+- **Upstream reconciliation:** mirror split `{n}` zero-padding, `{start}`/`{end}`, repeated placeholders, `every`/`at`/`ranges` selectors and exact commit sets bounded at preview from read-only page metadata and frozen inputs; parse stream commands (`text`, `words`, `grep`) as strict NDJSON with uniform `{schema, records}` envelopes, expected schema IDs and a uniform grep no-match answer; label Markdown as `pdf.markdown/1` with upstream HTML page comments; expose redaction `removeHidden` (default true), `fill`, `id`, `allowIncomplete`, positive area sizes, Rust-regex pass-through, hidden-copy/incomplete warnings and `redaction_incomplete` error mapping; validate BCP 47 language and upstream whitespace locators; reject extra files for single-input transforms; rewrite final result paths and Markdown figure links; map structured `reader.error/1` without argv; expose diff change/visual/text modes and render format inference/controls plus export options; narrow and document unsupported options. Harden staging by creating private directories before moving originals, revalidating moved backups and installed destinations immediately before success, and preserving concurrent-writer edits as uncertain outcomes without cleanup deletion.
+- **Review edge hardening:** bind approved overwrites to the reviewed device, inode, size, SHA-256, mtime, ctime and
+  mode; install new outputs with atomic no-replace hard links from the adjacent private work directory and fail closed
+  without a cross-device copy fallback; verify moved backups and quarantine rollback paths before removing only this
+  transaction's exact file, preserving externally changed content and the previous file in the retained private work
+  directory with an uncertain outcome and no automatic retry; reject repeated/ambiguous split placeholders and
+  non-contiguous or missing split part numbers; reject empty object, scalar and malformed NDJSON CLI responses with
+  command-aware checks; preserve exact reviewed accessibility alt text and decorative entries, reject whitespace-only alt
+  text, and never echo rejected control-bearing input.
+- The `@we-the-rebel-alliance/plugin-contract` dependency is pinned by git tag and lock entry.
+- **Review hardening:** centralise request validation for previews and commits; reject invalid command variants and
+  malformed redaction areas before confirmation; resolve and verify render and split template expansions, existing
+  files, symbolic links and overwrite intent at preview and commit; show exact form, metadata and header/footer values
+  within plan limits; require confirmation for `pdf.export`; stage commits in a private workspace work directory with
+  bounded filenames, file count, aggregate bytes and time, input hash checks and safe rollback/uncertain outcome;
+  correct OCR status documentation and skill guidance.
 
 ## [0.0.5] - 2026-12-20
 
@@ -27,14 +76,4 @@ All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this 
 
 - The Release workflow now packs `conformance.json` with `plugin-kit conformance --json` and fails when the report's
   `ok` is not `true`, so the pack step no longer stops with `KIT_USAGE: check takes no positional arguments`.
-
-## [Unreleased]
-
-- Initial `@we-the-rebel-alliance/pdf-plugin` implementation wrapping Darkline's headless `darkline` CLI (`info`, `text`, `search`, `diff`, `pdf.render`, `pdf.transform`, `pdf.export`, `pdf.annotate`, `pdf.form`, `pdf.redact`) with strict workspace path confinement, untrusted data framing, and static `musl` + FP16 PP-OCR packaging workflow.
-- Every command, flag and positional order now matches the pinned `anomalyco/darkline@4bb67b3` clap definitions exactly: `search FILE QUERY` and `find FILE [QUERY]` take the confined file first, `render` uses `-o` and `--sheet`, `text` uses `--format markdown`, `export` uses `--to` and `--images`, `form fill` always passes `--no-scripts`, `redact` uses `--text`/`--pattern`/`--regex`/`--area`, and `grep` exit status 1 is an empty result.
-- `plan_redact` now names every text, pattern, regular expression and area the commit will apply, and every preview says when it overwrites an existing file.
-- A dangling symbolic link is refused for writes, and `projectDirectory` is confined once without re-resolving a relative path against a second root.
-- A Markdown export's figures folder is confined and checked before the run: an export writes `image-<object>.<ext>` by name, so a folder that is a link, a plain file, or holds anything at all is refused rather than written through, and the folder is never created when a document has no figures.
-- The plugin no longer assumes a vendor install prefix: the binary and the OCR models resolve through options, environment variables, the machine's `PATH` and its XDG cache. `status` reports readiness, and answers `state: "error"` with a `nextStep` naming a missing `darkline` binary or a missing required OCR model.
-- The pinned PaddleOCR notice is now verbatim upstream's `models/ocr/NOTICE.txt`, and the `actions/download-artifact` pin in `native.yml` names a commit that exists.
 

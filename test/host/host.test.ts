@@ -5,22 +5,35 @@ import { manifest } from "../../src/manifest.ts"
 
 const context = (version: string, options: Readonly<Record<string, unknown>> = {}) => ({ app: { version }, options })
 
-test("a tested host starts, and so does the floor release", () => {
-  assert.doesNotThrow(() => assertHost(context("2.6.4"), manifest))
-  assert.doesNotThrow(() => assertHost(context("2.5.1"), manifest))
+test("the exact 2.6.7 beta host starts and reports its untested status", () => {
+  assert.deepEqual(manifest.plugin.host, { opencode: "2.6.7", tested: [] })
+  const status = assertHost(context("2.6.7"), manifest)
+  assert.deepEqual({ version: status.version, range: status.range, testedOn: status.testedOn, tested: status.tested }, {
+    version: "2.6.7",
+    range: "2.6.7",
+    testedOn: [],
+    tested: false,
+  })
+  assert.match(status.note ?? "", /OpenCode 2\.6\.7 is the supported target for pdf/)
 })
 
-test("an untested host gets the contract's clean refusal", () => {
-  const refusal = `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode 2.7.0 is outside it. Next step: install OpenCode 2.6.4, or set allowUntestedHost.`
+test("an outside host starts and reports untested status, with no option override", () => {
+  for (const other of ["2.5.1", "2.6.4", "2.6.5", "2.6.6", "2.7.0", "2.5.0", "3.0.0", "not a version"]) {
+    const status = assertHost(context(other), manifest)
+    assert.equal(status.version, other)
+    assert.equal(status.range, "2.6.7")
+    assert.deepEqual(status.testedOn, [])
+    assert.equal(status.tested, false)
+    assert.match(status.note ?? "", new RegExp(`OpenCode ${other} is untested with pdf`))
+    const overridden = assertHost(context(other, { allowUntestedHost: true }), manifest)
+    assert.deepEqual(overridden, status)
+  }
+})
+
+test("a missing required API refuses, naming the missing API", () => {
+  const partial = { ...context("2.6.7"), agent: { list: async () => [] } }
   assert.throws(
-    () => assertHost(context("2.7.0"), manifest),
-    (error: unknown) => error instanceof Error && error.message === refusal,
+    () => assertHost(partial, manifest),
+    (error: unknown) => error instanceof Error && /^UNAVAILABLE: pdf needs /.test(error.message) && error.message.includes("ctx.agent.transform"),
   )
-  assert.throws(() => assertHost(context("2.5.0"), manifest), /^Error: HOST_UNTESTED: /)
-  assert.throws(() => assertHost(context("3.0.0"), manifest), /^Error: HOST_UNTESTED: /)
-  assert.throws(() => assertHost(context("not a version"), manifest), /^Error: HOST_UNTESTED: /)
-})
-
-test("allowUntestedHost starts the plugin outside the range", () => {
-  assert.doesNotThrow(() => assertHost(context("2.7.0", { allowUntestedHost: true }), manifest))
 })

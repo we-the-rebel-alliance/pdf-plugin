@@ -12,6 +12,7 @@ import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import type { AgentLike, PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
+import { createHostRegistrar, isolateTelemetry } from "../support/handlers.ts"
 
 const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 const bundlePath = join(root, "dist", "index.js")
@@ -30,7 +31,7 @@ async function statusOf(options: Readonly<Record<string, unknown>>, directory: s
   const agents: { id: string; permissions: PermissionRule[] }[] = [{ id: "build", permissions: [] }]
   let methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
   const context = {
-    app: { version: "2.6.4" },
+    app: { version: "2.6.7" },
     location: { directory, project: { directory } },
     options,
     storage: { async get() { return undefined }, async set() { return undefined } },
@@ -59,8 +60,8 @@ async function statusOf(options: Readonly<Record<string, unknown>>, directory: s
       },
     },
     tool: {
-      async transform(callback: (editor: { namespace(value: unknown): void; add(tool: unknown): void }) => void) {
-        callback({ namespace: () => undefined, add: () => undefined })
+      async transform(callback: (editor: { namespace(value: unknown): void; add(tool: unknown): void; list(): readonly unknown[] }) => void) {
+        callback({ namespace: () => undefined, add: () => undefined, list: () => [] })
         return { dispose: async () => undefined }
       },
     },
@@ -82,7 +83,10 @@ async function statusOf(options: Readonly<Record<string, unknown>>, directory: s
       },
     },
   }
-  const dispose = await plugin.setup(context)
+  const restoreTelemetry = isolateTelemetry()
+  const hostReg = createHostRegistrar()
+  const setup = plugin.setup as unknown as (context: unknown, hostRegister: unknown) => Promise<() => Promise<void>>
+  const dispose = await setup(context, hostReg.register)
   try {
     const answer = await methods.status?.(
       { sessionID: "ses_bundle", input: {} },
@@ -91,6 +95,8 @@ async function statusOf(options: Readonly<Record<string, unknown>>, directory: s
     return answer as Record<string, unknown>
   } finally {
     await dispose()
+    hostReg.cleanup()
+    restoreTelemetry()
   }
 }
 
@@ -136,7 +142,21 @@ test("the shipped bundle reports the pinned OCR models, so status does not go bl
     const broken = await statusOf({ binaryPath: fakeBinary(dir), ocrModelsDir: detectionOnly }, dir)
     assert.equal(broken.state, "error")
     assert.match(String(broken.nextStep), /PP-OCRv6_small_rec/)
-    assert.match(String(broken.nextStep), new RegExp(detectionOnly.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+    const advice = `PP-OCR FP16 models: add PP-OCRv6_small_rec to ${detectionOnly}.`
+    if (advice.length <= 160) assert.equal(broken.nextStep, advice)
+    else assert.match(String(broken.nextStep), /options\.ocrModelsDir/)
+
+    // Keep both required ids, even when the full path would push them past the status limit.
+    const optionalOnly = modelsAt(join(dir, "long-path/".repeat(20)), ["PP-OCRv6_tiny_det"])
+    const long = await statusOf({ binaryPath: fakeBinary(dir), ocrModelsDir: optionalOnly }, dir)
+    assert.equal(long.state, "error")
+    assert.equal(long.nextStep, "PP-OCR FP16 models: add PP-OCRv6_small_det and PP-OCRv6_small_rec. Check options.ocrModelsDir.")
+
+    const recognitionOnly = modelsAt(join(dir, "rec"), ["PP-OCRv6_small_rec"])
+    const missingDetector = await statusOf({ binaryPath: fakeBinary(dir), ocrModelsDir: recognitionOnly }, dir)
+    assert.equal(missingDetector.state, "error")
+    assert.match(String(missingDetector.nextStep), /add PP-OCRv6_small_det/)
+    assert.doesNotMatch(String(missingDetector.nextStep), /PP-OCRv6_small_rec|tiny|arabic/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

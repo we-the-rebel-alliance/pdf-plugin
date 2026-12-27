@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { RegisterError } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -174,20 +174,28 @@ test("every action previews without writing, commits with its plan, and rejects 
 test("createDarklineProvider drives the strict fake darkline CLI binary end-to-end", async () => {
   const ws = createTempWorkspace()
   try {
-    const bin = writeFakeDarklineScript(ws.dir)
+    const bin = writeFakeDarklineScript(ws.dir, { writeOutputs: true })
     const runner = new DarklineRunner({ options: readOptions({ binaryPath: bin }) })
     const provider = createDarklineProvider(runner)
     const info = await provider.info(ws.workspace, { file: "sample.pdf" })
     assert.equal(info.file, `${ws.dir}/sample.pdf`)
     const red = await provider.redact(ws.workspace, {
-      file: "sample.pdf",
+      file: "synthetic.pdf",
       outPath: "outputs/red.pdf",
-      text: ["secret"],
+      text: ["SECRET-PDF-42"],
     })
     const args = red.args as string[]
-    assert.deepEqual(args.slice(0, 4), ["redact", "--json", "--quiet", `-o=${ws.dir}/outputs/red.pdf`])
-    assert.ok(args.includes("--text=secret"))
-    assert.deepEqual(args.slice(-2), ["--", `${ws.dir}/sample.pdf`])
+    assert.deepEqual(args.slice(0, 3), ["redact", "--json", "--quiet"])
+    assert.match(String(args[3]), /^-o=\//)
+    assert.ok(args.includes("--text=SECRET-PDF-42"))
+    assert.ok(args.includes("--remove-hidden"))
+    assert.deepEqual(args.slice(-2), ["--", `${ws.dir}/synthetic.pdf`])
+    assert.equal(existsSync(`${ws.dir}/outputs/red.pdf`), true)
+    assert.equal(readFileSync(`${ws.dir}/outputs/red.pdf`, "utf8").includes("SECRET-PDF-42"), false)
+    assert.equal(readdirSync(ws.dir).some((name) => name.startsWith(".pdf-plugin-work-")), false)
+    const outputs = red.outputs as Array<{ path: string }>
+    assert.equal(outputs[0]?.path, `${ws.dir}/outputs/red.pdf`)
+    assert.equal(JSON.stringify(red).includes(".pdf-plugin-work-"), false)
   } finally {
     ws.cleanup()
   }
@@ -302,10 +310,11 @@ test("a Markdown request answers the Markdown upstream wrote, not the records --
     const bin = writeFakeDarklineScript(ws.dir)
     const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ binaryPath: bin }) }))
     const request: TextRequest = { file: "sample.pdf", format: "markdown" }
-    const answer = (await provider.text(ws.workspace, request)) as { format: string; text: string }
+    const answer = (await provider.text(ws.workspace, request)) as { format: string; text: string; schema: string }
     // The prose, wrapped in this plugin's own shape; no --markdown flag anywhere, because upstream has none.
     assert.equal(answer.format, "markdown")
-    assert.match(answer.text, /^# Page 1/)
+    assert.equal(answer.schema, "pdf.markdown/1")
+    assert.match(answer.text, /^<!-- page 1 -->/)
     assert.equal(JSON.stringify(answer).includes("--markdown"), false)
   } finally {
     ws.cleanup()

@@ -1,7 +1,7 @@
 # Capabilities
 
-`pdf-plugin` declares 5 read methods and 6 preview-then-commit write actions (`17` methods total), all operating locally
-over workspace PDFs via Darkline.
+`pdf-plugin` declares 11 read methods (5 reads and 6 read-only `plan_*` previews) and 6 commit methods for 6
+preview-then-commit actions (17 methods total), all operating locally over workspace PDFs via Darkline.
 
 <!-- generated:capabilities -->
 ### Methods
@@ -28,12 +28,12 @@ over workspace PDFs via Darkline.
 
 ### Sources
 
-| Source | Kind | Reads or output | Method | Cost |
-|---|---|---|---|---|
+| Source | Kind | Reads or output | Method | Category | Private | Operations | Cost |
+|---|---|---|---|---|---|---|---|
 
 ### Actions
 
-| Action | Effect | Preview | Commit |
+| Action | Effects | Preview | Commit |
 |---|---|---|---|
 | `pdf.render` | local | `plan_render` | `render` |
 | `pdf.transform` | local | `plan_transform` | `transform` |

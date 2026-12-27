@@ -12,7 +12,7 @@ import { readInstalledManifest } from "@we-the-rebel-alliance/plugin-contract/ma
 import { ACTION_KEY } from "../../src/grants.ts"
 import plugin from "../../src/index.ts"
 import { version } from "../../src/manifest.ts"
-import { createTempWorkspace, writeFakeDarklineScript } from "../support/handlers.ts"
+import { createHostRegistrar, createTempWorkspace, isolateTelemetry, writeFakeDarklineScript } from "../support/handlers.ts"
 
 const CONSUMER = "consumer:entry-test"
 const NOW = Math.floor(Date.now() / 1000)
@@ -20,6 +20,8 @@ const RULES: readonly PermissionRule[] = [{ action: "*", resource: "*", effect: 
 
 test("setup registers grant wiring and drives pdf.redact end-to-end against fake darkline CLI", async () => {
   const ws = createTempWorkspace()
+  const restoreTelemetry = isolateTelemetry()
+  const hostReg = createHostRegistrar()
   const { privateKey, publicKey } = generateKeyPairSync("ed25519")
   const prevKey = (globalThis as Record<PropertyKey, unknown>)[ACTION_KEY]
   ;(globalThis as Record<PropertyKey, unknown>)[ACTION_KEY] = {
@@ -28,13 +30,13 @@ test("setup registers grant wiring and drives pdf.redact end-to-end against fake
   }
 
   try {
-    const fakeBin = writeFakeDarklineScript(ws.dir)
+    const fakeBin = writeFakeDarklineScript(ws.dir, { writeOutputs: true })
     const agents: { id: string; permissions: PermissionRule[] }[] = [{ id: "build", permissions: [] }]
     const storage = new Map<string, unknown>()
     let methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
 
     const context = {
-      app: { version: "2.6.4" },
+      app: { version: "2.6.7" },
       location: { directory: ws.dir, project: { directory: ws.dir } },
       options: { access: "all", binaryPath: fakeBin },
       storage: {
@@ -70,8 +72,8 @@ test("setup registers grant wiring and drives pdf.redact end-to-end against fake
         },
       },
       tool: {
-        async transform(cb: (ed: { namespace(v: unknown): void; add(t: unknown): void }) => void) {
-          cb({ namespace: () => undefined, add: () => undefined })
+        async transform(cb: (ed: { namespace(v: unknown): void; add(t: unknown): void; list(): readonly unknown[] }) => void) {
+          cb({ namespace: () => undefined, add: () => undefined, list: () => [] })
           return { dispose: async () => undefined }
         },
       },
@@ -94,7 +96,8 @@ test("setup registers grant wiring and drives pdf.redact end-to-end against fake
       },
     }
 
-    const dispose = await plugin.setup(context as never)
+    const setup = plugin.setup as unknown as (context: unknown, hostRegister: unknown) => Promise<() => Promise<void>>
+    const dispose = await setup(context, hostReg.register)
     try {
       const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version })
       assert.equal(read.ok, true)
@@ -107,7 +110,12 @@ test("setup registers grant wiring and drives pdf.redact end-to-end against fake
         status: async () => ({ accounts: [] }),
         call: async (req) =>
           methods[req.method]?.(
-            { sessionID: req.sessionID, input: req.input, ...(req.grant === undefined ? {} : { grant: req.grant, consumer: req.consumer }) },
+            {
+              sessionID: req.sessionID,
+              input: req.input,
+              consumer: req.consumer ?? CONSUMER,
+              ...(req.grant === undefined ? {} : { grant: req.grant }),
+            },
             { signal: new AbortController().signal, error: (t: string, m: string, d: unknown) => Object.assign(new Error(m), { type: t, data: d }) },
           ),
       }
@@ -156,6 +164,8 @@ test("setup registers grant wiring and drives pdf.redact end-to-end against fake
       await dispose?.()
     }
   } finally {
+    hostReg.cleanup()
+    restoreTelemetry()
     if (prevKey === undefined) delete (globalThis as Record<PropertyKey, unknown>)[ACTION_KEY]
     else (globalThis as Record<PropertyKey, unknown>)[ACTION_KEY] = prevKey
     ws.cleanup()
