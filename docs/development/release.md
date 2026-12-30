@@ -1,6 +1,6 @@
 # Release
 
-An annotated tag `v<version>` on a green commit of `master` starts `release.yml`. Prepare the version (`0.0.6`),
+An annotated tag `v<version>` on a green commit of `master` starts `release.yml`. Prepare the version (`0.0.7`),
 lockfile, `CHANGELOG.md`, `fixtures/conformance.json` and committed `dist/index.js` in one pull request.
 
 You can also run:

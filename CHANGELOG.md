@@ -2,6 +2,17 @@
 
 All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this file.
 
+## [0.0.7] - 2026-12-30
+
+- **Documentation unification:** aligns `README.md` to the canonical ten-section layout, moves the native assets
+  boundary to `docs/reference/native-assets.md` and links it from the README and the docs navigation, pins the
+  install example to `#v0.0.7`, removes stale approval wording so every page reflects allow-by-default under
+  `options.access: "all"` alongside `ask-changes` and `read-only`, and keeps the skill complete over all four read
+  methods (`info`, `text`, `search`, `diff`) and all six actions (`render`, `transform`, `export`, `annotate`, `form`,
+  `redact`).
+- **Release:** prepares plain version `0.0.7` in `package.json`, `package-lock.json`, docs and the conformance
+  fixture; `dist/index.js` and `fixtures/conformance.json` are regenerated from the updated sources and pins.
+
 ## [0.0.6] - 2026-12-30
 
 - **Contract:** moves `@we-the-rebel-alliance/plugin-contract` to `plugin-contract` v0.8.3, commit

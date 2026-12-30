@@ -36,9 +36,10 @@ models, the call answers `UNAVAILABLE`; tell the person that local OCR models ar
 
 ## Preview-then-commit writes
 
-Every file write pairs a read-only `plan_*` preview with a gated commit. The preview writes nothing, shows every reviewed
-value and destination, and lists overwrites for the person to approve. If the person declines, do not commit and leave
-the workspace untouched. Template outputs are checked against their expanded filenames, symbolic links, existing files
+Every file write pairs a read-only `plan_*` preview with a commit. The preview writes nothing, shows every reviewed
+value and destination, and lists overwrites for review. Under `all` the commit runs under the person's OpenCode
+permission rules, `ask-changes` asks before it, `read-only` denies it with no prompt, and a manifest `effect: "deny"` is
+always off. If the person declines or the host refuses the commit, do not commit and leave the workspace untouched. Template outputs are checked against their expanded filenames, symbolic links, existing files
 and overwrite intent at preview and commit; if a destination appears or changes after the preview, preview again.
 Commits stage outputs in a private workspace directory, check inputs are unchanged, and roll back safely on failure.
 An overwrite is committed only if the destination still has the reviewed device, inode, size, hash, times and mode; new
