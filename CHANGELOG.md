@@ -2,6 +2,28 @@
 
 All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this file.
 
+## [0.0.6] - 2026-12-30
+
+- **Contract:** moves `@we-the-rebel-alliance/plugin-contract` to `plugin-contract` v0.8.3, commit
+  `cccf84a31421717b335bde9f7d06bf86e5a863ec`, over `git+https://`, and rebuilds `dist/index.js`, `fixtures/conformance.json`
+  and `NOTICE`.
+- **Allow-by-default permissions:** under `options.access: "all"` every non-denied method runs by default under the
+  person's OpenCode permission rules; `ask-changes` asks before every mutating method (`render`, `transform`, `export`,
+  `annotate`, `form`, `redact`), `read-only` denies them with no prompt, and manifest `effect: "deny"` and explicit user
+  `ask` or `deny` rules always apply. Removes the inert `effect: "ask"` declarations from the `export` and `redact`
+  methods, refreshes the access option text, tool descriptions, preview wording, skill and docs to match the contract.
+- **Sources and actions audit:** verified all 4 read methods (`info`, `text`, `search`, `diff`), 6 preview-then-commit
+  actions (`pdf.render`, `pdf.transform`, `pdf.export`, `pdf.annotate`, `pdf.form`, `pdf.redact`) and the Darkline
+  1.2.0 command surface. The plugin stays actions-only over user-specified workspace PDF paths with `sources: []`: it
+  has no accounts, cursors, external feeds or snapshot provider, and every operation requires an explicit confined
+  path. The six actions cover the local render, transform, export, annotate, form and redact command families, with
+  preview/commit validation, staging, rollback and untrusted framing; network `scan`, outbound `submit`, encryption,
+  low-level authoring and remaining read-only metadata commands stay out of scope by design and no fake source or
+  action is declared.
+- **Release:** prepares plain version `0.0.6` and tag `v0.0.6`; the custom `release.yml` creates a normal
+  non-prerelease release for any tag without a hyphen, and its version check accepts `v0.0.6`. Updates README, docs,
+  skills and tests to plain release tags and removes stale beta pins.
+
 ## 0.0.0-beta.3 (2026-12-28)
 
 - **Contract:** moves to `plugin-contract` v0.0.0-beta.6, commit `c8fbd1b6d9af4bdb8459ef82f6979051c16aed23`.

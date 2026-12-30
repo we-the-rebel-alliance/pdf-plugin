@@ -26,12 +26,12 @@ npm test
 | `test/unit/native-assets.test.ts` | host-supplied native asset boundary, unchanged `manifest/darkline.json`, pinned CLI archives and executables, OCR targets and upstream FP32 sources, source-revision/run/manifest identities, conversion toolchain and recipe, immutable verbatim notices, licence texts, addendum correction, package file list and documentation pins |
 | `test/unit/lockfile.test.ts` | no installed `cross-spawn` below 7.1.0, and zero `git+ssh:` resolutions |
 | `test/unit/telemetry.test.ts` | `register()` telemetry wiring on tools-only `status` calls with a disposable data root |
-| `test/unit/skills.test.ts` | `skills/pdf/SKILL.md` frontmatter parsing, registration, citation guidance, optional OCR, approval and workspace limits |
+| `test/unit/skills.test.ts` | `skills/pdf/SKILL.md` frontmatter parsing, registration, citation guidance, optional OCR, permission guidance and workspace limits |
 | `test/unit/grants.test.ts` | Ed25519 grant key reading and single-use `jti` ledger |
 | `test/unit/docs-drift.test.ts` | exact OpenCode 2.6.7 host and package pins, contract pin, nav coverage, error table, and test suite list |
 | `test/conformance/fixture.test.ts` | recorded `fixtures/conformance.json` status and all 6 actions replay cleanly |
 | `test/host/bundle.test.ts` | the shipped `dist/index.js` itself: the pinned OCR model names are inlined, and `status` stays correct with the required pair, every model, and detection alone |
-| `test/host/act.test.ts` | all 6 actions preview and commit end-to-end via `act()` and `register()`, effect-free redaction preview, refused unapproved commit, approved redaction and form-fill file changes, plus `read-only` / `ask` rules, a refused `ask-changes` commit, and refused missing, mis-signed and replayed grants |
+| `test/host/act.test.ts` | all 6 actions preview and commit end-to-end via `act()` and `register()`, effect-free redaction preview, refused commit, allowed redaction and form-fill file changes, plus allow-by-default `all`, `ask-changes`, and `read-only` rules, a refused commit, and refused missing, mis-signed and replayed grants |
 | `test/host/entry.test.ts` | `Plugin.define` `setup()` wires grant verification and drives `pdf.redact` against fake `darkline` CLI |
 | `test/host/host.test.ts` | exact host compatibility gate (`2.6.7`, empty `tested`, no option override) |
 | `test/host/skills.test.ts` | `skills/pdf/SKILL.md` loads in the real OpenCode 2.6.7 host |

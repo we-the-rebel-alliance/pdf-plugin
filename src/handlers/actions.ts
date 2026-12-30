@@ -229,7 +229,7 @@ export function planRenderHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitRenderHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit a previewed PDF render with planId only after plan_render approval. Stages images privately and rechecks inputs and overwrites; local PDF output only, not standalone image editing.",
+    description: "Commit a previewed PDF render with planId from plan_render. Stages images privately and rechecks inputs and overwrites; local PDF output only, not standalone image editing.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {
@@ -355,7 +355,7 @@ export function planTransformHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitTransformHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit a previewed PDF transform with planId only after plan_transform approval. Rechecks reviewed inputs, split sets and overwrites before installing locally; local PDFs only.",
+    description: "Commit a previewed PDF transform with planId from plan_transform. Rechecks reviewed inputs, split sets and overwrites before installing locally; local PDFs only.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {
@@ -386,7 +386,7 @@ export function planExportHandler(deps: HandlerDeps): MethodHandler {
         const resolution = resolveExportRequest(ws, input as unknown as ExportRequest)
         const req = resolution.request as ExportRequest
         const lines = [
-          `Export ${q(resolution.file.relative)} as ${req.to} to ${q(resolution.output.relative)}; this creates a workspace copy and requires confirmation.`,
+          `Export ${q(resolution.file.relative)} as ${req.to} to ${q(resolution.output.relative)}; this creates a workspace copy.`,
         ]
         if (resolution.figuresDir !== undefined) {
           lines.push(`Write any figures into the workspace folder ${q(resolution.figuresDir.relative)}.`)
@@ -410,7 +410,7 @@ export function planExportHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitExportHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit a previewed PDF export with planId only after explicit confirmation and plan_export approval. Writes a workspace copy; local PDFs only, not editing Office, Notion or cloud files.",
+    description: "Commit a previewed PDF export with planId from plan_export. Writes a workspace copy; local PDFs only, not editing Office, Notion or cloud files.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {
@@ -572,7 +572,7 @@ export function planAnnotateHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitAnnotateHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit a previewed PDF annotation, stamp, numbering, link, metadata or header/footer edit with planId only after plan_annotate approval. Local PDF output only.",
+    description: "Commit a previewed PDF annotation, stamp, numbering, link, metadata or header/footer edit with planId from plan_annotate. Local PDF output only.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {
@@ -635,7 +635,7 @@ export function planFormHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitFormHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit a previewed PDF form fill or flatten with planId only after plan_form approval. Document scripts never run; local PDFs only, not Word, Notion or cloud forms.",
+    description: "Commit a previewed PDF form fill or flatten with planId from plan_form. Document scripts never run; local PDFs only, not Word, Notion or cloud forms.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {
@@ -667,7 +667,7 @@ function redactTargets(raw: RedactRequest): string[] {
 
 export function planRedactHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Preview irreversible workspace PDF redaction without writing. Input: file, outPath; optional text, pattern, regex, area, id, pages, fill, allowIncomplete, removeHidden. Requires explicit approval; local PDFs only, not images or Office files.",
+    description: "Preview irreversible workspace PDF redaction without writing. Input: file, outPath; optional text, pattern, regex, area, id, pages, fill, allowIncomplete, removeHidden. Local PDFs only, not images or Office files.",
     input: REDACT_INPUT,
     output: planOutputSchema("redact"),
     async run(input) {
@@ -685,7 +685,7 @@ export function planRedactHandler(deps: HandlerDeps): MethodHandler {
             : "verification must find no remaining content",
         ]
         const lines = [
-          `Permanently redact from ${q(resolution.file.relative)}, writing ${q(resolution.output.relative)}. This is irreversible and requires explicit approval before commit. Redact is experimental; check the result before sharing.`,
+          `Permanently redact from ${q(resolution.file.relative)}, writing ${q(resolution.output.relative)}. This is irreversible. Redact is experimental; check the result before sharing.`,
           ...(pdfMayBeSigned(resolution.file.absolute) ? [signatureWarning("redacting")] : []),
           ...redactTargets(raw),
           ...overwriteLines(resolution.overwrites),
@@ -709,7 +709,7 @@ export function planRedactHandler(deps: HandlerDeps): MethodHandler {
 
 export function commitRedactHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Commit previewed irreversible PDF redaction with planId only after explicit approval of plan_redact. If declined, the source and workspace stay unchanged; local PDFs only.",
+    description: "Commit previewed irreversible PDF redaction with planId from plan_redact. If declined, the source and workspace stay unchanged; local PDFs only.",
     input: COMMIT_INPUT,
     output: ACTION_COMMIT_OUTPUT,
     async run(_input, call: MethodCall) {

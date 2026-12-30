@@ -1,5 +1,5 @@
 /**
- * Repository-owned behavioural checks for the v2 beta: all 17 methods and 6 actions, effect-free previews, real
+ * Repository-owned behavioural checks for v2: all 17 methods and 6 actions, effect-free previews, real
  * disposable file changes through the strict fake Darkline CLI, page citations, optional OCR, workspace escapes and
  * the pinned Darkline and OCR metadata.
  */
@@ -616,7 +616,7 @@ test("previews show exact form, metadata and header/footer values and refuse ove
       to: "txt",
       outPath: "outputs/synthetic.txt",
     })) as { readonly changes: readonly string[] }
-    assert.ok(exported.changes.some((line) => line.includes("requires confirmation")))
+    assert.ok(exported.changes.some((line) => line.includes("creates a workspace copy")))
     assert.equal(calls.length, 0)
   } finally {
     ws.cleanup()

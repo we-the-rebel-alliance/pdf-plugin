@@ -1,7 +1,7 @@
 # Contributing
 
 This repository is an OpenCode plugin on
-[plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.0.0-beta.6. See [AGENTS.md](AGENTS.md) for the
+[plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.8.3. See [AGENTS.md](AGENTS.md) for the
 working guide.
 
 ## Set up and check

@@ -26,7 +26,7 @@ interface Manifest {
 
 const manifest = JSON.parse(read("package.json")) as Manifest
 
-test("every page names only the exact beta OpenCode host, and the package pins agree", () => {
+test("every page names only the exact supported OpenCode host, and the package pins agree", () => {
   const host = manifest.capabilities?.plugin?.host
   assert.equal(host?.opencode, "2.6.7")
   // Tested stays empty until a stock binary pass is recorded.

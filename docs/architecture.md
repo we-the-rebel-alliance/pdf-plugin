@@ -1,6 +1,6 @@
 # Architecture
 
-`pdf-plugin` wraps Darkline's headless CLI (`darkline`) behind `plugin-contract` v0.0.0-beta.6 with manifest wire version
+`pdf-plugin` wraps Darkline's headless CLI (`darkline`) behind `plugin-contract` v0.8.3 with manifest wire version
 2 and exact host support for OpenCode `2.6.7`:
 
 1. **`src/index.ts`:** Validates the host (`assertHost`), parses options (`readOptions`), wires `DarklineRunner` and
@@ -51,8 +51,9 @@
 
 The five local actions `pdf.render`, `pdf.transform`, `pdf.export`, `pdf.annotate` and `pdf.form` declare
 `effects: ["local"]` and `reversible: false`, because the plugin exposes no tested undo action. `pdf.redact` declares
-`effects: ["irreversible"]` and `reversible: false`; its method `redact` narrows every access level with
-`effect: "ask"`. The `export` method also declares `effect: "ask"` so exports require explicit confirmation.
+`effects: ["irreversible"]` and `reversible: false`. Every commit method is mutating, so all six ask under
+`ask-changes` and are denied under `read-only`; under `all` they follow the contract's allow-by-default policy and the
+person's OpenCode permission rules. No method declares `effect: "ask"`.
 
 ## The upstream shape the provider targets
 

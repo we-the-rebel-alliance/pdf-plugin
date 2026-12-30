@@ -35,9 +35,9 @@ test("the manifest and the handler table declare the same 17 methods and exclude
     for (const entry of entries) {
       assert.equal(entry.item.accounts, "none")
     }
-    assert.equal(manifest.methods.redact?.effect, "ask")
+    assert.equal(manifest.methods.redact?.effect, undefined)
     assert.equal(manifest.methods.redact?.class, "delete")
-    assert.equal(manifest.methods.export?.effect, "ask")
+    assert.equal(manifest.methods.export?.effect, undefined)
     assert.equal(manifest.methods.export?.class, "export")
   } finally {
     ws.cleanup()
@@ -106,7 +106,7 @@ test("the plugin is account-free and presents no sign-in", () => {
   assert.equal(manifest.version, 2)
   assert.equal(manifest.plugin.host.opencode, "2.6.7")
   assert.deepEqual(manifest.plugin.host.tested, [])
-  assert.equal(pkg.version, "0.0.0-beta.3")
+  assert.equal(pkg.version, "0.0.6")
   assert.equal(pkg.devDependencies["@opencode/plugin"], "2.6.7")
   assert.equal(pkg.devDependencies["@opencode/sdk"], "2.6.7")
   assert.equal(manifest.accounts, undefined)

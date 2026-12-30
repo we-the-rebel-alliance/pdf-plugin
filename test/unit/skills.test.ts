@@ -98,7 +98,7 @@ test("a skill file must have the frontmatter shape the plugin registers", () => 
   }
 })
 
-test("the pdf skill teaches page citations, optional OCR, approval and workspace limits", () => {
+test("the pdf skill teaches page citations, optional OCR, permissions and workspace limits", () => {
   const skill = readSkills()[0]
   assert.ok(skill !== undefined)
   const guide = `${skill.description}\n${skill.content}`
@@ -111,7 +111,10 @@ test("the pdf skill teaches page citations, optional OCR, approval and workspace
     "no accounts and needs no sign-in",
     "previews before writes",
     "A preview never creates or changes any file",
-    "wait for their approval",
+    "Access levels and rules",
+    "ask-changes",
+    "read-only",
+    "effect: \"deny\"",
     "irreversible",
     "workspace",
     "maxOutputBytes",
