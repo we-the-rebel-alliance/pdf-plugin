@@ -6,7 +6,7 @@ Configure `pdf-plugin` in `opencode.jsonc`:
 {
   "plugins": [
     {
-      "package": "github:we-the-rebel-alliance/pdf-plugin#v0.0.6",
+      "package": "github:we-the-rebel-alliance/pdf-plugin#v0.0.7",
       "options": {
         "access": "all"
       }
@@ -29,5 +29,6 @@ Preview a write before committing:
 ```
 
 Call `tools.pdf.plan_render` with that object, show the preview, then call `tools.pdf.render` with only the returned
-`planId` after the person approves. A preview never writes files; commits stage output in a private work directory and
+`planId`. Under `all` the commit runs under the person's OpenCode permission rules, `ask-changes` asks before it, and
+`read-only` denies it with no prompt. A preview never writes files; commits stage output in a private work directory and
 refuse new or changed destinations.

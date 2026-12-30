@@ -108,6 +108,7 @@ nav:
       - Accounts: accounts.md
       - Automations: automations.md
       - Access: reference/access.md
+      - Native assets: reference/native-assets.md
       - Errors: reference/errors.md
       - Security: security.md
   - Development:
