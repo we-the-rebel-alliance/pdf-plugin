@@ -1,7 +1,7 @@
 # PDF
 
 <!-- header:start -->
-<!-- header:meta {"title":"PDF","tagline_1":"Local PDF reading, OCR, search, rendering, editing and redaction via Darkline.","tagline_2":"Strictly workspace-confined and untrusted-framed for OpenCode.","strip":"plugin-contract v0.0.0-beta.6 \u00b7 Darkline CLI \u00b7 zero network","licence":"MIT","lang":"TypeScript","has_release":true} -->
+<!-- header:meta {"title":"PDF","tagline_1":"Local PDF reading, OCR, search, rendering, editing and redaction via Darkline.","tagline_2":"Strictly workspace-confined and untrusted-framed for OpenCode.","strip":"plugin-contract v0.8.3 \u00b7 Darkline CLI \u00b7 zero network","licence":"MIT","lang":"TypeScript","has_release":true} -->
 
 <div align="center">
 
@@ -27,7 +27,7 @@
 <div align="center">
 
 **Local PDF reading, OCR, search, rendering, editing and redaction via Darkline. Strictly workspace-confined and untrusted-framed for OpenCode.**
-plugin-contract v0.0.0-beta.6 · Darkline CLI · zero network
+plugin-contract v0.8.3 · Darkline CLI · zero network
 
 [Docs](https://we-the-rebel-alliance.github.io/pdf-plugin/) · [Quickstart](#30-second-start) · [Contract](docs/reference/contract.md) · [Development](#development) · [Security](https://github.com/we-the-rebel-alliance/pdf-plugin/security/policy)
 
@@ -36,7 +36,7 @@ plugin-contract v0.0.0-beta.6 · Darkline CLI · zero network
 <!-- header:end -->
 
 `pdf-plugin` is a conforming OpenCode tools-only plugin on
-[plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.0.0-beta.6 wrapping Darkline (`darkline` CLI)
+[plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.8.3 wrapping Darkline (`darkline` CLI)
 for local PDF inspection, text extraction, OCR, search, rendering, comparison, transformation, export, annotation,
 form filling, and redaction.
 
@@ -45,7 +45,7 @@ form filling, and redaction.
 - **Inspects PDFs (`info`).** Reports metadata, page count, dimensions, encryption, size breakdowns (`sizes`), colour inventories (`colors`), standards conformance (`standards`), outlines, forms, annotations, layers, attachments, fonts, and structured watermarks (`watermarks`).
 - **Extracts text and OCR (`text`).** Extracts structured `reader.text/1`/`reader.words/1` stream records or Markdown with upstream `<!-- page N -->` page comments under the plugin's `pdf.markdown/1` schema, with `ocr: "off"`, `"auto"`, or `"force"` via local PP-OCR ONNX models (`rten`).
 - **Searches and compares (`search`, `diff`).** Runs `search` for text or a regular expression, `find` for text or a checked kind (`email`, `phone`, `iban`, `card`, `date`, `url`), `grep` across several PDFs with a uniform `reader.grep/1` records envelope (including no match), and `diff` in change-list (`reader.diff/2`), visual-regions (`reader.diff/1`) or text (`reader.textdiff/1`) modes.
-- **Preview-then-commit writes.** Pairs effect-free read-only `plan_*` previews with gated commits for the six actions `pdf.render`, `pdf.transform`, `pdf.export`, `pdf.annotate`, `pdf.form` and `pdf.redact`. Previews show form field values, metadata and header/footer text exactly, resolve exact render/split expansions against existing files and symbolic links (split `{n}` padding, `{start}`/`{end}`, repeated placeholders and selector counts bounded from read-only page metadata), and state overwrite intent. `export` asks for confirmation, copies content to a new workspace file, rewrites/verifies Markdown figure links and returns final workspace paths. `pdf.redact` declares `effects: ["irreversible"]` and its method `redact` requires explicit approval (`effect: "ask"`); its preview lists every text, pattern, regular expression, area and find id it will remove and discloses hidden-copy handling (`removeHidden` defaults true here), fill colour and incomplete-result policy. Commits stage outputs in a private work directory and roll back safely on failure.
+- **Preview-then-commit writes.** Pairs effect-free read-only `plan_*` previews with gated commits for the six actions `pdf.render`, `pdf.transform`, `pdf.export`, `pdf.annotate`, `pdf.form` and `pdf.redact`. Previews show form field values, metadata and header/footer text exactly, resolve exact render/split expansions against existing files and symbolic links (split `{n}` padding, `{start}`/`{end}`, repeated placeholders and selector counts bounded from read-only page metadata), and state overwrite intent. `export` copies content to a new workspace file, rewrites/verifies Markdown figure links and returns final workspace paths. `pdf.redact` declares `effects: ["irreversible"]` and its method `redact` is class `delete`; its preview lists every text, pattern, regular expression, area and find id it will remove and discloses hidden-copy handling (`removeHidden` defaults true here), fill colour and incomplete-result policy. Commits stage outputs in a private work directory and roll back safely on failure.
 - **Reports readiness (`status`).** Reports the plugin version, OpenCode host compatibility, `darkline` binary availability, local OCR readiness and unguarded agents. It answers `state: "error"` with a one-line `nextStep` when `darkline` cannot run or the selected OCR model directory lacks a detector or recogniser. OCR is optional: a machine without an OCR model directory is still ready for ordinary reading. A ready response omits the model inventory and variant. Request OCR to check availability.
 - **No sign-in.** The plugin has no accounts, declares no `accounts` capability and presents no provider sign-in; `status` always answers `accounts: []`.
 
@@ -53,20 +53,20 @@ form filling, and redaction.
 
 - **For:** local workspace PDF reading, OCR, search, rendering, diff, transformation, export, annotation, form filling, and redaction in OpenCode via Darkline (`darkline` CLI; network scanning and outbound HTTP form submission are excluded).
 - **Not for:** network scanner discovery, outbound HTTP form submission, remote PDF services, or plain text and image editing outside PDF workflows.
-- **Publishes:** a GitHub Release holding the packed plugin tarball (manifest wire `capabilities.version` 2, package version `0.0.0-beta.3`, on plugin-contract v0.0.0-beta.6), `conformance.json`, and bare-filename `SHA256SUMS`; nothing to npm. The release attaches no Darkline CLI archive or binary and no OCR model file.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.6, at commit `c8fbd1b6d9af4bdb8459ef82f6979051c16aed23` (`package-lock.json` resolves the same commit), OpenCode `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7, and the host-installed or configured `darkline` CLI binary (`anomalyco/darkline` commit `9709f6dc7c79`, Darkline 1.2.0).
-- **Run by:** OpenCode `2.6.7` as the supported beta target (`tested` is empty; other versions start and report untested status, refusing only when a required API is missing); `deploy` does not run it.
+- **Publishes:** a GitHub Release holding the packed plugin tarball (manifest wire `capabilities.version` 2, package version `0.0.6`, on plugin-contract v0.8.3), `conformance.json`, and bare-filename `SHA256SUMS`; nothing to npm. The release attaches no Darkline CLI archive or binary and no OCR model file.
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.8.3, at commit `cccf84a31421717b335bde9f7d06bf86e5a863ec` (`package-lock.json` resolves the same commit), OpenCode `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7, and the host-installed or configured `darkline` CLI binary (`anomalyco/darkline` commit `9709f6dc7c79`, Darkline 1.2.0).
+- **Run by:** OpenCode `2.6.7` as the supported target (`tested` is empty; other versions start and report untested status, refusing only when a required API is missing); `deploy` does not run it.
 
 ### Connection display
 
 Hosts can load `./package.json` and `./presentation.v1.json` from the installed package without starting the plugin.
 Use `./icon.svg`, `./icon-128.png` or `./icon-256.png` for the plugin. Supply your own product name, logo and theme through
-[the presentation API](https://github.com/we-the-rebel-alliance/plugin-contract/blob/v0.0.0-beta.6/docs/reference/presentation.md).
+[the presentation API](https://github.com/we-the-rebel-alliance/plugin-contract/blob/v0.8.3/docs/reference/presentation.md).
 The sidecar stays at presentation v1. This plugin has no accounts, so it omits `connection` and hosts show no sign-in. Check the local `darkline` prerequisite through `status` before treating it as ready; optional OCR models are discovered by requesting OCR and reporting `UNAVAILABLE` when absent.
 
 ## Native assets boundary
 
-For beta, the plugin is host-supplied native assets only: no `darkline` binary or CLI archive and no OCR model file is
+The plugin is host-supplied native assets only: no `darkline` binary or CLI archive and no OCR model file is
 distributed in the plugin tarball or attached to the GitHub Release. The host provides the pinned `darkline` CLI and
 the optional FP16 PP-OCR models. [manifest/native-assets.json](manifest/native-assets.json) records every CLI archive
 and executable pin, every OCR target and upstream FP32 source, the source-revision and offline verification identities,
@@ -82,14 +82,14 @@ conversion tool versions are recorded only in the separate
 - **Bounded staged commits.** Each write runs in an adjacent private workspace work directory with bounded filenames, file count (5,000), aggregate bytes (2 GiB, checked against free disk space) and time (`timeoutMs`), then installs outputs with atomic no-replace hard links, identity-bound overwrite backups and rollback. Inputs are hash-checked and never overwritten in place; cross-filesystem or non-hard-link targets fail closed with a new-output or private-folder alternative, and externally changed rollback paths are preserved with an uncertain outcome and no retry.
 - **Strict workspace path confinement.** Rejects `..`, `~`, URLs, NUL bytes, `-` stdin, `.git/`, symlink escapes, and a dangling symbolic link that would otherwise create its target outside the workspace, before invoking `darkline`.
 - **Untrusted framing.** Every read and commit answer returns `trust: "untrusted"` so PDF content cannot act as instructions.
-- **Permission and confirmation gates.** Enforces `all`, `ask-changes`, and `read-only` via `plugin-contract`, with `pdf.redact` and `pdf.export` requiring explicit `effect: "ask"` confirmation at every level. Previews write nothing; declining or refusing a preview leaves the workspace unchanged.
+- **Permission gates.** Follows the contract's allow-by-default policy: under `all` every non-denied method runs under the person's OpenCode permission rules, `ask-changes` asks before mutating methods, and `read-only` denies them without a prompt. Manifest `effect: "deny"` and explicit user `ask` or `deny` rules always apply. Previews write nothing; a declined or refused commit leaves the workspace unchanged.
 - **Pinned upstream command parity for the documented subset.** Every exposed command, flag and positional order follows the pinned Darkline clap definitions, so `search` and `find` take the confined file first and a document's own JavaScript never runs when a form is filled. Upstream options not listed in the action schemas or skill/docs are deliberately not exposed (e.g. export `--to json`, render layer controls, diff image files).
 - **No runtime npm dependencies.** `dist/index.js` bundles the contract modules directly.
 
 ## 30-second start
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.0-beta.3
+opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.6
 opencode
 ```
 
@@ -167,6 +167,7 @@ None.
 | `TOO_LARGE` | the answer is larger than the source's maxBytes |
 | `INPUT_INVALID` | the input does not match the method's schema |
 | `SOURCE_UNKNOWN` | the plugin declares no such source |
+| `NOT_FOUND` | the requested item does not exist |
 | `SCHEMA_VIOLATION` | an answer does not keep the contract's shape |
 | `PERMISSION_DENIED` | the person's grant does not cover the call, or the person declined the change |
 | `PLAN_INVALID` | the plan is missing, or belongs to another method |
@@ -187,7 +188,7 @@ npm run check
 npm test
 ```
 
-`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.6`.
+`package.json` pins the contract to `git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.3`.
 
 ## Release
 

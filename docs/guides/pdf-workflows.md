@@ -85,7 +85,8 @@ preview a new output path or a private folder on the workspace filesystem.
    `imagesDir`, `pageMarkers`, `frontMatter`, `textMode`, `pageBreaks`, `keepFurniture`, `tables`, `sheets`, `ocr`,
    `lang`, `fast` and `dpi`. Markdown figure links are rewritten to the final workspace-relative folder and verified,
    and commit results use final workspace paths rather than private staging paths. The preview states that this creates
-   a workspace copy and requires confirmation; `export` asks for confirmation at every access level.
+   a workspace copy; `export` is mutating, so it asks under `ask-changes`, is denied under `read-only`, and follows your
+   permission rules under `all`.
 4. `tools.pdf.plan_annotate` then `tools.pdf.annotate`: add annotations, stamps, page/Bates numbers, six-slot headers
    and footers (`header_footer`), links or metadata. The preview lists every metadata value and header/footer text.
    Header/footer slots equal to the exact empty string are skipped; whitespace-only slots are accepted as upstream does
@@ -94,17 +95,18 @@ preview a new output path or a private folder on the workspace filesystem.
    flattening). The preview lists every field name and value exactly (at most 16 fields). A filled document's own
    JavaScript never runs.
 6. `tools.pdf.plan_redact` then `tools.pdf.redact`: permanently redact text, checked pattern kinds, regular expressions,
-   areas and find match ids. It declares `effects: ["irreversible"]` and its method requires explicit approval. This
+   areas and find match ids. It declares `effects: ["irreversible"]` and is class `delete`, so it asks under
+   `ask-changes`, is denied under `read-only`, and follows your permission rules under `all`. This
    plugin defaults `removeHidden: true`, so hidden copies in bookmarks, properties, XMP, annotations, layers and
    pieceinfo are removed (upstream's default leaves them and warns; set `removeHidden: false` for that warning behaviour).
    `fill` selects the box colour (`black` default or `none`), `allowIncomplete: true` writes despite leftover content,
    and areas require positive width and height. Redaction regexes use Rust syntax and are not validated with
    JavaScript; upstream reports invalid syntax as `invalid_argument` at commit. The preview lists every target and
-   warnings, and a declined or unapproved commit leaves the workspace unchanged.
+   warnings, and a declined or refused commit leaves the workspace unchanged.
 
 The local `render`, `transform`, `export`, `annotate` and `form` actions declare `effects: ["local"]` and
 `reversible: false`, because no tested undo action is exposed. Invalid variants such as a stamp without text, a link
-without a box or a malformed redaction area are refused at preview before confirmation.
+without a box or a malformed redaction area are refused at preview before any commit.
 
 ## Examples
 
@@ -123,16 +125,16 @@ Find a checked pattern:
 { "mode": "find", "files": ["reports/quarterly.pdf"], "pattern": "email" }
 ```
 
-Render pages after approval:
+Render pages after reviewing the preview:
 
 ```json
 { "file": "reports/quarterly.pdf", "output": "outputs/pdf/page-{page}.png", "pages": "1-2" }
 ```
 
 Call `tools.pdf.plan_render` with that object, show the preview, then call `tools.pdf.render` with only the returned
-`planId` after the person approves.
+`planId` after the person reviews it.
 
-Fill a form after approval:
+Fill a form after reviewing the preview:
 
 ```json
 {
@@ -146,11 +148,11 @@ Fill a form after approval:
 Call `tools.pdf.plan_form` with that object, show the preview (it lists both exact field values), then commit with only
 the returned `planId`.
 
-Preview a redaction and wait for explicit approval:
+Preview a redaction and wait for review:
 
 ```json
 { "file": "reports/quarterly.pdf", "outPath": "outputs/redacted.pdf", "text": ["SECRET-42"] }
 ```
 
 Call `tools.pdf.plan_redact` with that object, show every target in the preview, and commit only after the person
-explicitly approves. If they decline, stop and leave both the source and workspace unchanged.
+reviews it. If they decline or the host refuses the commit, stop and leave both the source and workspace unchanged.

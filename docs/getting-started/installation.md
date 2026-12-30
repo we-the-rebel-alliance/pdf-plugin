@@ -3,14 +3,14 @@
 `pdf-plugin` installs from a release tag with no runtime npm dependencies (`dist/index.js` is bundled).
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.0-beta.3
+opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.6
 ```
 
-`v0.0.0-beta.3` is a beta release for OpenCode 2.6.7. It targets OpenCode `2.6.7` only. The manifest's `tested` list is empty; an
+`v0.0.6` targets OpenCode 2.6.7 only. The manifest's `tested` list is empty; an
 outside host starts and reports its untested status, and a missing required host API refuses with `UNAVAILABLE` naming
 the API. No account or sign-in is needed.
 
-The beta uses host-supplied native assets only. The plugin tarball contains no `darkline` binary or CLI archive and no
+The plugin uses host-supplied native assets only. The plugin tarball contains no `darkline` binary or CLI archive and no
 OCR model file, and the release attaches none. The host provides the static `darkline` CLI binary: on `PATH`, or at
 `options.binaryPath`, or named by `PDF_DARKLINE_BIN` or `DARKLINE_BIN`, or in the user's `~/.local/bin` or a standard
 system location. For optional OCR, install the pinned FP16 PP-OCR ONNX models at `options.ocrModelsDir`, or at

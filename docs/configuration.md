@@ -3,7 +3,7 @@
 <!-- generated:configuration -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `access` | `all` \| `ask-changes` \| `read-only` | `"all"` | How much the plugin methods may do: reads always run; writes run under all, ask under ask-changes, and are off under read-only. |
+| `access` | `all` \| `ask-changes` \| `read-only` | `"all"` | How much the plugin methods may do: under all every non-denied method runs under your rules, ask-changes asks before changes, and read-only allows reads only. |
 | `allowUntestedHost` | boolean | `false` | Accepted and has no effect. The plugin starts on other OpenCode versions, and status reports them as untested. |
 | `binaryPath` | string | none | Path to the darkline CLI binary (defaults to PDF_DARKLINE_BIN, DARKLINE_BIN, the user's ~/.local/bin, the system locations or PATH). |
 | `ocrModelsDir` | string | none | Directory holding the pinned PP-OCR ONNX models (defaults to READER_OCR_MODELS, a folder beside the binary, the system location, or the XDG cache). |

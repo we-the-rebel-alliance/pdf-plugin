@@ -5,7 +5,7 @@ import { manifest } from "../../src/manifest.ts"
 
 const context = (version: string, options: Readonly<Record<string, unknown>> = {}) => ({ app: { version }, options })
 
-test("the exact 2.6.7 beta host starts and reports its untested status", () => {
+test("the exact 2.6.7 host starts and reports its untested status", () => {
   assert.deepEqual(manifest.plugin.host, { opencode: "2.6.7", tested: [] })
   const status = assertHost(context("2.6.7"), manifest)
   assert.deepEqual({ version: status.version, range: status.range, testedOn: status.testedOn, tested: status.tested }, {

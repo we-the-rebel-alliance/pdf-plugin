@@ -6,7 +6,7 @@ Configure `pdf-plugin` in `opencode.jsonc`:
 {
   "plugins": [
     {
-      "package": "github:we-the-rebel-alliance/pdf-plugin#<beta-tag>",
+      "package": "github:we-the-rebel-alliance/pdf-plugin#v0.0.6",
       "options": {
         "access": "all"
       }
@@ -22,7 +22,7 @@ recogniser, `status` answers `state: "error"` and its `nextStep` names what is m
 ordinary reading works without an OCR directory. A ready response omits the model inventory and variant, so if OCR
 is requested without models, report that local OCR models are needed instead of claiming OCR ran.
 
-Preview a write before asking for approval:
+Preview a write before committing:
 
 ```json
 { "file": "reports/quarterly.pdf", "output": "outputs/pdf/page-{page}.png", "pages": "1-2" }

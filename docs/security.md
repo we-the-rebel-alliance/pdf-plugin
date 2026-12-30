@@ -3,7 +3,7 @@
 `pdf-plugin` runs Darkline locally against untrusted PDF documents inside the workspace:
 
 - **No accounts or sign-in:** the plugin requests no credentials, has no `accounts` capability and shows no sign-in.
-- **Host-supplied native assets:** the beta plugin tarball and release contain no `darkline` binary or CLI archive and no
+- **Host-supplied native assets:** the plugin tarball and release contain no `darkline` binary or CLI archive and no
   OCR model file. The host provides the pinned binary and optional models, and the plugin downloads neither. Pins,
   notices and limitations are recorded in `manifest/native-assets.json` and `THIRD-PARTY-NOTICES.md`.
 - **Path confinement:** `src/confine.ts` resolves every read and write path inside `workspace.directory` (or
@@ -42,9 +42,10 @@
   filesystem locking; uncertain outcomes retain a `.pdf-plugin-work-*` directory and name it in the refusal, so inspect
   that directory for preserved old bytes and restore manually before retrying.
 - **Untrusted data:** every read and commit answer carries `trust: "untrusted"`.
-- **Preview and approval:** every write is previewed without side effects. Previews list exact form values, metadata and
-  header/footer text within plan limits, and show overwrite intent. `pdf.redact` and `pdf.export` require explicit
-  confirmation (`effect: "ask"`); a declined or unapproved commit leaves no output.
+- **Preview and permission gates:** every write is previewed without side effects. Previews list exact form values,
+  metadata and header/footer text within plan limits, and show overwrite intent. Under `all` every non-denied method
+  runs under the person's OpenCode permission rules; `ask-changes` asks before mutating methods, `read-only` denies
+  them, and a declined or refused commit leaves no output. A manifest `effect: "deny"` is always off.
 - **Plan storage:** `register` keeps each preview and its result in `opencode/plugin-data/pdf/execution.sqlite` in the
   person's data folder (`$XDG_DATA_HOME`, otherwise `~/.local/share`), readable only by that person's account. It holds
   the whole preview, with form values, metadata and names and whatever the question shortens, and no sign-in token or

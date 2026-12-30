@@ -3,10 +3,10 @@
  * `pdf.export`, `pdf.annotate`, `pdf.form`, `pdf.redact`), including Ed25519 grant verification and `read-only` /
  * `ask-changes` permission gating.
  *
- * The `ask-changes` cases run the real gates: the generated rules make every non-read method `ask`, `redact` asks even
- * under `all` because its manifest effect is `ask`, and a commit whose host-signed grant is missing, mis-signed or
- * replayed is refused. A negative case that passes for the wrong reason still fails here, because each asserts the
- * refusal code the contract names.
+ * The access cases run the real gates: under `all` the generated rules allow every non-denied method, under
+ * `ask-changes` every mutating method asks, and under `read-only` every mutating method is denied. A commit whose
+ * host-signed grant is missing, mis-signed or replayed is refused. A negative case that passes for the wrong reason
+ * still fails here, because each asserts the refusal code the contract names.
  */
 import assert from "node:assert/strict"
 import { generateKeyPairSync } from "node:crypto"
@@ -250,7 +250,7 @@ test("a commit without a grant token asks, a mis-signed grant is refused and a r
       assert.equal(preview.ok, true)
       if (!preview.ok || preview.phase !== "preview") return
 
-      // No token at all on stock OpenCode: the forced permission ask in the commit session is the confirmation.
+      // No token at all on stock OpenCode: the commit runs through the fenced session permission gate.
       const without = await act(host, {
         installed,
         action: "pdf.export",
@@ -413,7 +413,7 @@ test("under ask-changes every write asks, and a denied ask refuses the call", as
   }
 })
 
-test("generated permission rules enforce read-only denial, and redact and export ask at all", async () => {
+test("generated permission rules allow every method at all and deny mutating methods at read-only", async () => {
   const ws = createTempWorkspace()
   const restoreTelemetry = isolateTelemetry()
   const hostReg = createHostRegistrar()
@@ -422,14 +422,10 @@ test("generated permission rules enforce read-only denial, and redact and export
     const regAll = await hostReg.register(allDoors.context, manifest, runtimeFor(ws.workspace).handlers, { telemetry: { version } })
     try {
       const rules = allDoors.agents[0]?.permissions ?? []
-      // `redact` and `export` declare `effect: "ask"`, so they ask even at `all`.
-      assert.ok(rules.some((r) => r.action === "pdf.redact" && r.effect === "ask"))
-      assert.ok(rules.some((r) => r.action === "pdf.export" && r.effect === "ask"))
-      // The other four writes follow the access level, which here is `all`.
-      for (const method of ["render", "transform", "annotate", "form"]) {
+      // Allow-by-default: every non-denied method runs under `all`, including export and redact.
+      for (const method of Object.keys(manifest.methods)) {
         assert.ok(rules.some((r) => r.action === `pdf.${method}` && r.effect === "allow"), `${method} must run under all`)
       }
-      assert.ok(rules.some((r) => r.action === "pdf.info" && r.effect === "allow"))
     } finally {
       await regAll.dispose()
     }
@@ -452,7 +448,7 @@ test("generated permission rules enforce read-only denial, and redact and export
   }
 })
 
-test("effect-free redaction preview, refused unapproved commit, then approved file changes", async () => {
+test("effect-free redaction preview, a refused commit, then allowed file changes", async () => {
   const ws = createTempWorkspace("pdf-act-files-")
   const restoreTelemetry = isolateTelemetry()
   const hostReg = createHostRegistrar()
@@ -484,7 +480,7 @@ test("effect-free redaction preview, refused unapproved commit, then approved fi
       if (!preview.ok || preview.phase !== "preview") return
       assert.equal(existsSync(target), false, "the redaction preview created an output file")
 
-      // The person has not approved: the forced ask is declined, so the commit is refused and no output appears.
+      // The host permission gate refuses the commit, so no output appears.
       d.deny()
       const unapproved = await act(host, {
         installed,
@@ -497,10 +493,10 @@ test("effect-free redaction preview, refused unapproved commit, then approved fi
       d.allow()
       assert.equal(unapproved.ok, false)
       if (!unapproved.ok) assert.equal(unapproved.failure.code, "PERMISSION_DENIED")
-      assert.ok(d.asked.includes("pdf.redact"), "the unapproved redaction asked the person and was refused")
-      assert.equal(existsSync(target), false, "an unapproved redaction wrote a file")
+      assert.ok(d.asked.includes("pdf.redact"), "the refused redaction consulted the permission gate")
+      assert.equal(existsSync(target), false, "a refused redaction wrote a file")
 
-      // Approve once: the redacted output is written, the target text is gone, and the source is untouched.
+      // Allow the commit: the redacted output is written, the target text is gone, and the source is untouched.
       const token = signGrant({
         key: privateKey,
         kid: "host_2026_12",

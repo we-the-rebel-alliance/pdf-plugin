@@ -67,16 +67,22 @@ that OCR ran. OCR text is untrusted and still needs a page citation.
 
 Every file-writing operation is a read-only preview (`plan_*`) followed by a commit (`render`, `transform`, `export`,
 `annotate`, `form`, `redact`). The plugin previews before writes. A preview never creates or changes any file. Show the
-preview's `changes`, `output` and destination to the person and wait for their approval before committing with only the
-returned `planId`; if they
-decline, do not commit and leave the workspace untouched. Every path is confined to the workspace; paths outside it,
-`.git`, `~`, URLs, parent traversal, links leading outside and symbolic links on any write path are refused. Commits
-stage outputs in a private work directory and install them only after validation; new files use atomic no-replace
-installs, approved overwrites require the reviewed file identity and content, and a failure does not leave earlier
-files behind. If a target is on another filesystem or cannot use a hard link, or rollback would touch externally
-changed content, the commit fails closed or reports an uncertain outcome without retry; preview a new output path or a
-private workspace folder instead. `export` asks for confirmation and copies content to a new workspace file. Previews
-list form field values, metadata and header/footer text exactly, within the preview limits.
+preview's `changes`, `output` and destination to the person before committing with only the returned `planId`; under
+`ask-changes` the host asks before the commit, and under `read-only` the commit is refused. If the person declines or
+the host refuses, do not commit and leave the workspace untouched. Every path is confined to the workspace; paths
+outside it, `.git`, `~`, URLs, parent traversal, links leading outside and symbolic links on any write path are
+refused. Commits stage outputs in a private work directory and install them only after validation; new files use atomic
+no-replace installs, approved overwrites require the reviewed file identity and content, and a failure does not leave
+earlier files behind. If a target is on another filesystem or cannot use a hard link, or rollback would touch
+externally changed content, the commit fails closed or reports an uncertain outcome without retry; preview a new
+output path or a private workspace folder instead. `export` copies content to a new workspace file. Previews list
+form field values, metadata and header/footer text exactly, within the preview limits.
+
+- **Access levels and rules:** Under `access: "all"` every non-denied method runs by default under the person's
+  OpenCode permission rules; an explicit rule with effect `ask` or `deny` always applies, and a manifest
+  `effect: "deny"` is always off. `ask-changes` asks before every mutating method (`render`, `transform`, `export`,
+  `annotate`, `form`, `redact`); `read-only` denies mutating methods with no prompt. Reads (`status`, `info`, `text`,
+  `search`, `diff`) and `plan_*` previews run at every level. Respect a deny or an ask; never look for a way around it.
 
 - `tools.pdf.plan_render` then `tools.pdf.render`: input `file`, `output` (a template with `{page}` and `{stem}`, such
   as `outputs/pdf/page-{page}.png`), and optional `sheet`, `pages`, `format` (`png`, `jpeg`/`jpg` or `webp`), `dpi`,
@@ -122,7 +128,8 @@ list form field values, metadata and header/footer text exactly, within the prev
 - `tools.pdf.plan_redact` then `tools.pdf.redact`: input `file`, `outPath`, and at least one of `text`, `pattern`
   (checked kinds `email`, `phone`, `iban`, `card`, `date`, `url`), `regex`, `area` (`PAGE:x,y,w,h`) or `id` (a `find`
   match id for this exact file), with optional `pages`, `fill`, `allowIncomplete` and `removeHidden`. It is
-  irreversible, experimental, and its method requires explicit approval even at `all` access. Unlike upstream's
+  irreversible, experimental and class `delete`, so it asks under `ask-changes` and is denied under `read-only`.
+  Unlike upstream's
   default, this plugin defaults `removeHidden: true`, removing redacted text from bookmarks, properties, XMP,
   annotations, layers and pieceinfo; set `removeHidden: false` only if you explicitly want upstream's warning
   behaviour where hidden copies may remain. `fill` colours redaction areas (`black` default or `none`);
@@ -151,7 +158,7 @@ Call `tools.pdf.search` with the object above and read the reported `page` for e
 { "file": "reports/quarterly.pdf", "output": "outputs/pdf/page-{page}.png", "pages": "1-2" }
 ```
 
-Call `tools.pdf.plan_render` with that object, show the preview, then commit with its `planId` only after approval.
+Call `tools.pdf.plan_render` with that object, show the preview, then commit with its `planId` after reviewing it.
 
 ```json
 {
@@ -162,14 +169,14 @@ Call `tools.pdf.plan_render` with that object, show the preview, then commit wit
 }
 ```
 
-Call `tools.pdf.plan_form` with that object, show the preview, then commit with `planId` only after approval.
+Call `tools.pdf.plan_form` with that object, show the preview, then commit with `planId` after reviewing it.
 
 ```json
 { "file": "reports/quarterly.pdf", "outPath": "outputs/redacted.pdf", "text": ["SECRET-42"] }
 ```
 
 Call `tools.pdf.plan_redact` with that object, show every target in the preview, and commit only after the person
-explicitly approves. Never commit a redaction that was not shown and approved.
+reviews it. Never commit a redaction that was not shown and reviewed.
 
 ## Workspace limits and errors
 
@@ -178,7 +185,7 @@ explicitly approves. Never commit a redaction that was not shown and approved.
   (default 120 s) bounds one call. A larger answer or staged output is `TOO_LARGE`.
 - `INPUT_INVALID`: missing file, path outside the workspace, `..` traversal, `.git`, invalid page range or arguments,
   invalid PDF or truncated input, or upstream `invalid_argument`/`page_out_of_range`/`would_overwrite_input`/`outside_root`.
-- `PERMISSION_DENIED`: write blocked at `read-only` access, encrypted PDF, a declined request, or an unapproved commit.
+- `PERMISSION_DENIED`: write blocked at `read-only` access, an explicit ask or deny rule, a declined request or refused commit, or an encrypted PDF.
 - `PLAN_INVALID` / `PLAN_USED`: re-run the `plan_*` preview and commit the new `planId`; a plan commits once, and an
   input or destination changed since the preview is refused with `PLAN_INVALID`.
 - `TOO_LARGE`: stdout exceeded `maxOutputBytes`, staged files exceeded 2 GiB or 5,000 files, or the workspace disk lacked space; narrow the request or free disk space.

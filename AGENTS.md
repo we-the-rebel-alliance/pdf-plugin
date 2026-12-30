@@ -35,7 +35,7 @@ excluded).
 
 1. **The manifest is the source of truth.** Declare every method and action in `package.json` `capabilities` first.
 2. **Strict confinement.** Every path goes through `confinePath` in `src/confine.ts`; `scan` is never allowed.
-3. **Preview then commit.** Every file write pairs a read-only `plan_*` preview with its commit handler through central validation and staged outputs; `pdf.redact` and `pdf.export` enforce `effect: "ask"`.
+3. **Preview then commit.** Every file write pairs a read-only `plan_*` preview with its commit handler through central validation and staged outputs; mutating methods follow the contract permission policy (`ask-changes` asks, `read-only` denies, manifest `effect: "deny"` is always off).
 4. **Untrusted data.** All PDF text, OCR output, and metadata carry `trust: "untrusted"`.
 
 ## Tests

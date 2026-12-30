@@ -257,7 +257,7 @@ test("a transform preview names an existing destination, and repair checkOnly wr
   }
 })
 
-test("a redaction preview names every active target, so the person confirms all of it", async () => {
+test("a redaction preview names every active target, so the plan shows all of it", async () => {
   const ws = createTempWorkspace()
   try {
     const { handlers } = runtimeFor(ws.workspace)

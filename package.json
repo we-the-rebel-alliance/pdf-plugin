@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/pdf-plugin",
-  "version": "0.0.0-beta.3",
+  "version": "0.0.6",
   "private": true,
   "description": "Read, search, OCR, render, compare, annotate, fill forms, redact and edit PDF files locally with Darkline",
   "license": "MIT",
@@ -77,7 +77,7 @@
             "read-only"
           ],
           "default": "all",
-          "description": "How much the plugin methods may do: reads always run; writes run under all, ask under ask-changes, and are off under read-only."
+          "description": "How much the plugin methods may do: under all every non-denied method runs under your rules, ask-changes asks before changes, and read-only allows reads only."
         },
         "allowUntestedHost": {
           "type": "boolean",
@@ -200,7 +200,6 @@
       },
       "export": {
         "class": "export",
-        "effect": "ask",
         "commits": "plan_export",
         "accounts": "none",
         "operations": [
@@ -259,7 +258,6 @@
       "redact": {
         "class": "delete",
         "commits": "plan_redact",
-        "effect": "ask",
         "accounts": "none",
         "operations": [
           "pdf.redact",
@@ -1453,7 +1451,7 @@
     "@opencode/plugin": "2.6.7",
     "@opencode/sdk": "2.6.7",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.6",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.3",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "yaml": "2.9.1"

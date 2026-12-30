@@ -39,7 +39,7 @@ Builds static musl `darkline` binaries for the two Linux musl targets and fetche
 from `manifest/darkline.json`, then uploads workflow artifacts including `darkline-native-bundle`. The Darwin targets
 declared in the manifest are not built by `native.yml`; its model archive omits the upstream OCR notice and the CLI
 archives contain only `darkline`. These are workflow artifacts only and are not attached to the plugin GitHub Release.
-The beta release remains host-supplied native assets only: the plugin package and release carry no binary or model file.
+The release remains host-supplied native assets only: the plugin package and release carry no binary or model file.
 Pins, provenance and limitations are recorded in `manifest/native-assets.json` and `THIRD-PARTY-NOTICES.md`. The
 workflow runs on a push to `master` that touches the manifest or the workflow itself, and on `workflow_dispatch`.
 Every action is pinned to a full commit SHA with the release it names in a trailing comment, so a tag moved upstream
@@ -57,7 +57,7 @@ dependency.
 A release tag on a `master` commit whose CI passed creates the GitHub Release through the repository release workflow.
 The workflow checks the tag against the package version, runs the gate, writes the conformance report, packs the
 package, writes bare-filename `SHA256SUMS`, checks the files against it and creates the non-draft Release. Nothing is
-published to npm. The beta tag and workflow caller pins are finalised by the release integration; no tag is created by
+published to npm. The release tag and workflow caller pins are finalised by the release integration; no tag is created by
 an engineering branch.
 
 ## What the bundle proves
