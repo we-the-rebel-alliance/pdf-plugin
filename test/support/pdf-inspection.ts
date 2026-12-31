@@ -1,10 +1,15 @@
 /**
- * Tiny synthetic PDF fixture plus independent readers for real-binary tests.
+ * Synthetic PDF fixtures plus independent readers for real-binary tests.
  *
- * The fixture generator and the PDF text/form/stream reader use only Node built-ins, so they do not share code with
- * Darkline or the plugin. The PNG decoder does the same for rendered redaction checks.
+ * The fixture is built from the upstream `makeMinimalPdf` helper and the pinned Darkline CLI, then outputs are read
+ * back with this module's own PDF text, form, stream and PNG readers.
  */
-import { deflateSync, inflateSync } from "node:zlib"
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { inflateSync } from "node:zlib"
+import { makeMinimalPdf } from "./handlers.ts"
 
 export const SYNTHETIC = {
   keep: "KEEP-CONTROL-PAGE-ONE",
@@ -14,119 +19,45 @@ export const SYNTHETIC = {
   fieldValue: "example-value",
   scanLine1: "SCAN CONTROL",
   scanLine2: "2468",
-  pageWidth: 600,
-  pageHeight: 400,
 } as const
 
-const GLYPHS: Readonly<Record<string, readonly string[]>> = {
-  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
-  C: ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
-  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
-  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
-  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
-  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
-  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
-  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
-  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
-  "2": ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
-  "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
-  "6": ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
-  "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
-  "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
-  " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
-}
-
-function drawScanText(lines: readonly string[], width: number, height: number): Buffer {
-  const pixels = new Uint8Array(width * height).fill(255)
-  const scale = 8
-  for (let line = 0; line < lines.length; line += 1) {
-    const text = lines[line] ?? ""
-    const x0 = 12
-    const y0 = 80 + line * 130
-    let x = x0
-    for (const char of text) {
-      const glyph = GLYPHS[char] ?? GLYPHS[" "]
-      if (glyph === undefined) continue
-      for (let row = 0; row < 7; row += 1) {
-        const bitmap = glyph[row] ?? "00000"
-        for (let col = 0; col < 5; col += 1) {
-          if (bitmap[col] !== "1") continue
-          for (let dy = 0; dy < scale; dy += 1) {
-            for (let dx = 0; dx < scale; dx += 1) {
-              const px = x + col * scale + dx
-              const py = y0 + row * scale + dy
-              if (px >= 0 && px < width && py >= 0 && py < height) pixels[py * width + px] = 0
-            }
-          }
-        }
-      }
-      x += 6 * scale
-    }
-  }
-  return Buffer.from(pixels)
-}
-
-function pdfStream(dictionary: string, data: Buffer): Buffer {
-  return Buffer.concat([
-    Buffer.from(`<< ${dictionary} /Length ${data.length} >>\nstream\n`),
-    data,
-    Buffer.from("\nendstream"),
-  ])
-}
-
-/** Build the two-page synthetic PDF: page 1 has text and one fillable field, page 2 is an image-only scan. */
-export function makeSyntheticPdf(options: { readonly detachedFieldValue?: string } = {}): Buffer {
-  const width = SYNTHETIC.pageWidth
-  const height = SYNTHETIC.pageHeight
-  const page1Content = Buffer.from(
-    `BT /F1 16 Tf 50 340 Td (${SYNTHETIC.keep}) Tj 0 -26 Td (${SYNTHETIC.phrase}) Tj 0 -26 Td (${SYNTHETIC.email}) Tj ET\n`,
-  )
-  const scan = deflateSync(drawScanText([SYNTHETIC.scanLine1, SYNTHETIC.scanLine2], width, height))
-  const page2Content = Buffer.from(`q ${width} 0 0 ${height} 0 0 cm /Im1 Do Q\n`)
-  const objects: Buffer[] = [
-    Buffer.from(
-      `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] /DR << /Font << /F1 4 0 R >> >> /DA (/F1 12 Tf 0 g) >> >>`,
-    ),
-    Buffer.from("<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>"),
-    Buffer.from(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R /Annots [6 0 R] >>`,
-    ),
-    Buffer.from("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"),
-    pdfStream("", page1Content),
-    Buffer.from(
-      `<< /Type /Annot /Subtype /Widget /FT /Tx /T (${SYNTHETIC.fieldName}) /V () /Rect [50 90 250 110] /P 3 0 R /F 4 /DA (/F1 12 Tf 0 0 0 rg) /MK << /BG [1 1 1] /BC [0.4 0.4 0.4] >> /BS << /W 1 /S /S >> >>`,
-    ),
-    Buffer.from(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /Im1 8 0 R >> >> /Contents 9 0 R >>`,
-    ),
-    pdfStream(
-      `/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode`,
-      scan,
-    ),
-    pdfStream("", page2Content),
-  ]
-  if (options.detachedFieldValue !== undefined) {
-    objects.push(
-      Buffer.from(
-        `<< /Type /Annot /Subtype /Widget /FT /Tx /T (detached) /V (${options.detachedFieldValue}) /Rect [50 50 150 70] /P 3 0 R >>`,
-      ),
+/** Build the two-page fixture with the upstream minimal PDF helper and the pinned Darkline CLI. */
+export function buildSyntheticPdf(binaryPath: string): Buffer {
+  const dir = mkdtempSync(join(tmpdir(), "pdf-synthetic-fixture-"))
+  try {
+    writeFileSync(join(dir, "page1-base.pdf"), makeMinimalPdf([SYNTHETIC.keep, SYNTHETIC.phrase, SYNTHETIC.email]))
+    execFileSync(
+      binaryPath,
+      ["form", "add", "page1-base.pdf", "--type=text", `--name=${SYNTHETIC.fieldName}`, "--page=1", "--box=72,150,200,20", "-o=page1.pdf"],
+      { cwd: dir, stdio: "pipe" },
     )
+    writeFileSync(join(dir, "scan-base.pdf"), makeMinimalPdf([SYNTHETIC.scanLine1, SYNTHETIC.scanLine2]))
+    execFileSync(binaryPath, ["render", "--dpi=144", "-o=scan.png", "scan-base.pdf"], { cwd: dir, stdio: "pipe" })
+    execFileSync(binaryPath, ["images-to-pdf", "-o=scan.pdf", "scan.png"], { cwd: dir, stdio: "pipe" })
+    execFileSync(binaryPath, ["merge", "-o=synthetic.pdf", "page1.pdf", "scan.pdf"], { cwd: dir, stdio: "pipe" })
+    return readFileSync(join(dir, "synthetic.pdf"))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
-  const chunks: Buffer[] = [Buffer.from("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")]
-  const offsets: number[] = [0]
-  let offset = chunks[0]?.length ?? 0
-  for (let index = 0; index < objects.length; index += 1) {
-    offsets.push(offset)
-    const body = Buffer.concat([Buffer.from(`${index + 1} 0 obj\n`), objects[index] ?? Buffer.alloc(0), Buffer.from("\nendobj\n")])
-    chunks.push(body)
-    offset += body.length
-  }
+}
+
+/** Build a negative-control PDF with one reachable AcroForm field and one detached widget dictionary. */
+export function makeDetachedFieldPdf(): Buffer {
+  const base = makeMinimalPdf(["Detached negative control"]).toString("latin1")
+  const withForm = base.replace(
+    "/Type /Catalog /Pages 2 0 R",
+    "/Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] /DR << /Font << /F1 4 0 R >> >> >>",
+  )
+  const xrefAt = withForm.indexOf("xref\n")
+  if (xrefAt === -1) throw new Error("the minimal PDF has no xref")
+  const body = `${withForm.slice(0, xrefAt)}6 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (${SYNTHETIC.fieldName}) /V () /Rect [72 150 272 170] /P 3 0 R >>\nendobj\n7 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (detached) /V (detached-value) /Rect [72 50 172 70] /P 3 0 R >>\nendobj\n`
+  const offsets = new Map<number, number>()
+  for (const match of body.matchAll(/^(\d+) 0 obj$/gmu)) offsets.set(Number(match[1]), match.index ?? 0)
   const xref = [
-    `xref\n0 ${offsets.length}\n0000000000 65535 f \n`,
-    ...offsets.slice(1).map((position) => `${String(position).padStart(10, "0")} 00000 n \n`),
+    `xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n`,
+    ...[...offsets.keys()].sort((left, right) => left - right).map((id) => `${String(offsets.get(id) ?? 0).padStart(10, "0")} 00000 n \n`),
   ].join("")
-  chunks.push(Buffer.from(`${xref}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`))
-  return Buffer.concat(chunks)
+  return Buffer.from(`${body}${xref}trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`)
 }
 
 interface ParsedObject {

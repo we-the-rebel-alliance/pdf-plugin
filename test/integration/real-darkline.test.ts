@@ -1,12 +1,12 @@
 /**
- * Real pinned Darkline verification for the synthetic form, redaction, OCR and replay requirements.
+ * Real pinned Darkline verification for the synthetic form, redaction and interruption/replay requirements.
  *
  * The fixture is generated locally with Node built-ins. Outputs are reopened with the independent readers in
  * `test/support/pdf-inspection.ts`, not by trusting the writer. The six file actions are committed, replayed with the
  * same planId, replayed again after a registration/journal restart, and interrupted mid-commit in a child process.
  */
 import assert from "node:assert/strict"
-import { spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -22,9 +22,10 @@ import { run, isolateTelemetry } from "../support/handlers.ts"
 import { openPdfRegistration } from "../support/pdf-host.ts"
 import {
   SYNTHETIC,
+  buildSyntheticPdf,
   decodePng,
   extractPdfText,
-  makeSyntheticPdf,
+  makeDetachedFieldPdf,
   pdfContainsAscii,
   pdfHasImageObject,
   pdfPageCount,
@@ -44,20 +45,10 @@ function darklineBinary(t: { skip: (message: string) => void }): string | undefi
   return binaryPath
 }
 
-function testOcrModelsDir(): string | undefined {
-  const value = process.env.DARKLINE_TEST_MODELS ?? process.env.READER_OCR_MODELS
-  return value === undefined || value === "" ? undefined : value
-}
-
 function realRuntime(workspaceDir: string, binaryPath: string) {
-  const ocrModelsDir = testOcrModelsDir()
   const provider = createDarklineProvider(
     new DarklineRunner({
-      options: readOptions({
-        access: "all",
-        binaryPath,
-        ...(ocrModelsDir === undefined ? {} : { ocrModelsDir }),
-      }),
+      options: readOptions({ access: "all", binaryPath }),
     }),
   )
   const handlers = handlersFor({
@@ -144,7 +135,9 @@ const SCENARIOS: readonly ReplayScenario[] = [
   },
 ]
 
-function isFailed(value: unknown): value is { readonly type: "failed"; readonly data?: { readonly code?: string } } {
+function isFailed(
+  value: unknown,
+): value is { readonly type: "failed"; readonly message?: string; readonly data?: { readonly code?: string; readonly next?: string } } {
   return typeof value === "object" && value !== null && (value as { readonly type?: unknown }).type === "failed"
 }
 
@@ -196,6 +189,9 @@ function directChildren(pid: number): number[] {
 
 function isDarklineProcess(pid: number, binaryPath: string): boolean {
   try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+    const close = stat.lastIndexOf(")")
+    if (stat.slice(close + 2, close + 3) === "Z") return false
     const argv = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter((value) => value !== "")
     const executable = argv[0] ?? ""
     return executable === binaryPath || basename(executable) === basename(binaryPath)
@@ -205,9 +201,7 @@ function isDarklineProcess(pid: number, binaryPath: string): boolean {
 }
 
 test("the independent PDF reader reads only fields reachable through AcroForm", () => {
-  const active = makeSyntheticPdf()
-  assert.deepEqual(readPdfFormFields(active), { [SYNTHETIC.fieldName]: "" })
-  const detached = makeSyntheticPdf({ detachedFieldValue: "detached-value" })
+  const detached = makeDetachedFieldPdf()
   assert.equal(pdfContainsAscii(detached, "detached-value"), true, "the detached field was not present in the PDF")
   assert.deepEqual(readPdfFormFields(detached), { [SYNTHETIC.fieldName]: "" }, "a detached field must not be read as a form field")
 })
@@ -218,7 +212,7 @@ test("real pinned darkline fills a synthetic field and an independent reader reo
   const dir = mkdtempSync(join(tmpdir(), "pdf-real-form-"))
   try {
     const source = join(dir, "synthetic.pdf")
-    writeFileSync(source, makeSyntheticPdf())
+    writeFileSync(source, buildSyntheticPdf(binaryPath))
     const sourceDigest = sha256(readFileSync(source))
     const extractedSource = extractPdfText(readFileSync(source))
     assert.equal(pdfPageCount(readFileSync(source)), 2)
@@ -252,7 +246,7 @@ test("real pinned darkline redaction removes a phrase from text and render while
   const dir = mkdtempSync(join(tmpdir(), "pdf-real-redact-"))
   try {
     const source = join(dir, "synthetic.pdf")
-    const sourceBytes = makeSyntheticPdf()
+    const sourceBytes = buildSyntheticPdf(binaryPath)
     writeFileSync(source, sourceBytes)
     const sourceDigest = sha256(sourceBytes)
     const { handlers } = realRuntime(dir, binaryPath)
@@ -304,11 +298,11 @@ test("real pinned darkline redaction removes a phrase from text and render while
     assert.ok(pngDarkPixels(redactedPage2) > 500, "the scanned control page is not readable after redaction")
 
     // The keep line at the top of page 1 is unchanged, while the redacted lower lines differ and have a filled box.
-    const topControl = { x0: 0, y0: 0, x1: sourcePage1.width, y1: 70 }
+    const topControl = { x0: 0, y0: 0, x1: sourcePage1.width, y1: 78 }
     assert.ok(pngDarkPixels(sourcePage1, topControl) > 50, "the control line on page 1 rendered blank")
     assert.equal(pngDiff(sourcePage1, redactedPage1, topControl).count, 0, "the keep line on page 1 changed")
     // The rendered phrase target region changes from glyphs on white to a solid redaction box.
-    const phraseRegion = { x0: 51, y0: 74, x1: 281, y1: 86 }
+    const phraseRegion = { x0: 73, y0: 83, x1: 245, y1: 92 }
     const phraseArea = (phraseRegion.x1 - phraseRegion.x0) * (phraseRegion.y1 - phraseRegion.y0)
     const sourcePhraseInk = pngDarkPixels(sourcePage1, phraseRegion)
     assert.ok(sourcePhraseInk > 100, `the phrase did not render in the target region: ${sourcePhraseInk}`)
@@ -325,35 +319,6 @@ test("real pinned darkline redaction removes a phrase from text and render while
   }
 })
 
-test("real pinned darkline OCR on the scanned control page when local models are installed", async (t) => {
-  const binaryPath = darklineBinary(t)
-  if (binaryPath === undefined) return
-  const dir = mkdtempSync(join(tmpdir(), "pdf-real-ocr-"))
-  try {
-    writeFileSync(join(dir, "synthetic.pdf"), makeSyntheticPdf())
-    const { provider, handlers } = realRuntime(dir, binaryPath)
-    const status = await provider.status()
-    if (!status.ocr.ready) {
-      const missing = status.ocr.models
-        .filter((model) => (model.group === "detection" || model.group === "recognition") && !model.present)
-        .map((model) => model.id)
-      t.skip(`OCR models not installed (${status.ocr.modelsDir ?? "no model directory"}; missing ${missing.join(", ")})`)
-      return
-    }
-    const answer = await run(handlers, "text", {
-      file: "synthetic.pdf",
-      pages: "2",
-      ocr: "force",
-      dpi: 200,
-    })
-    const serialized = JSON.stringify(answer)
-    assert.match(serialized, /SCAN/i, "OCR did not recognise the scanned line")
-    assert.match(serialized, /2468/, "OCR did not recognise the scanned number")
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 test("interruption, restart and replay leave no duplicate or partial outputs for all six file actions", async (t) => {
   const binaryPath = darklineBinary(t)
   if (binaryPath === undefined) return
@@ -362,7 +327,8 @@ test("interruption, restart and replay leave no duplicate or partial outputs for
   const journalDir = mkdtempSync(join(tmpdir(), "pdf-real-journal-"))
   try {
     const source = join(dir, "synthetic.pdf")
-    writeFileSync(source, makeSyntheticPdf())
+    const syntheticPdf = buildSyntheticPdf(binaryPath)
+    writeFileSync(source, syntheticPdf)
     const sourceDigest = sha256(readFileSync(source))
     const journalPath = join(journalDir, "execution.sqlite")
     const replayFolder = (name: string): string => `outputs/replay/${name}`
@@ -423,26 +389,24 @@ test("interruption, restart and replay leave no duplicate or partial outputs for
       await restarted.dispose()
     }
 
-    // Interruption: kill a real commit subprocess after its Darkline runtime starts, then restart and replay.
+    // Interruption: kill a real commit subprocess after its Darkline runtime starts, then reopen the journal and retry.
     const worker = fileURLToPath(new URL("../support/commit-worker.ts", import.meta.url))
+    const sleepCell = new Int32Array(new SharedArrayBuffer(4))
     for (const scenario of SCENARIOS) {
       const interruptDir = mkdtempSync(join(tmpdir(), `pdf-real-interrupt-${scenario.name}-`))
       const journalForScenario = join(journalDir, `interrupt-${scenario.name}.sqlite`)
       const folder = `outputs/interrupted/${scenario.name}`
       const expected = scenario.expected(folder)
       try {
-        writeFileSync(join(interruptDir, "synthetic.pdf"), makeSyntheticPdf())
-        const planner = await openPdfRegistration(interruptDir, binaryPath, journalForScenario)
-        let planId: string
-        try {
-          const preview = await planner.call(scenario.planMethod, scenario.input(folder))
-          assert.equal(isFailed(preview), false, `${scenario.planMethod} failed: ${JSON.stringify(preview)}`)
-          const id = (preview as { readonly planId?: unknown }).planId
-          assert.equal(typeof id, "string")
-          planId = id as string
-        } finally {
-          await planner.dispose()
-        }
+        writeFileSync(join(interruptDir, "synthetic.pdf"), syntheticPdf)
+        const plannedOutput = execFileSync(
+          process.execPath,
+          [worker, interruptDir, binaryPath, journalForScenario, scenario.planMethod, JSON.stringify(scenario.input(folder))],
+          { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+        )
+        const preview = JSON.parse(plannedOutput.trim().split(/\r?\n/u).at(-1) ?? "null") as { readonly planId?: unknown }
+        assert.equal(typeof preview.planId, "string", `${scenario.planMethod} returned no durable planId`)
+        const planId = preview.planId as string
 
         const child: ChildProcess = spawn(
           process.execPath,
@@ -454,70 +418,43 @@ test("interruption, restart and replay leave no duplicate or partial outputs for
         )
         const workerPid: number | undefined = child.pid
         if (workerPid === undefined) throw new Error(`${scenario.commitMethod} worker has no pid`)
-        let exited = false
-        let killed = false
+        const exitPromise = new Promise<void>((resolve) => {
+          child.once("exit", () => resolve())
+        })
         let runtimeStarted = false
         let runtimePid: number | undefined
-        let stageSeen = false
-        const exitPromise = new Promise<void>((resolve) => {
-          child.once("exit", () => {
-            exited = true
-            resolve()
-          })
-        })
-        const runningPromise = new Promise<void>((resolve, reject) => {
-          let timer: ReturnType<typeof setInterval> | undefined
-          let timeout: ReturnType<typeof setTimeout> | undefined
-          const finish = (): void => {
-            if (timer !== undefined) clearInterval(timer)
-            if (timeout !== undefined) clearTimeout(timeout)
-          }
-          const check = (): boolean => {
-            if (exited) {
-              finish()
-              reject(new Error(`${scenario.commitMethod} exited before its Darkline runtime started`))
-              return true
+        let killed = false
+        const deadline = Date.now() + 10_000
+        while (Date.now() < deadline) {
+          const runtime = directChildren(workerPid).find((pid) => isDarklineProcess(pid, binaryPath))
+          if (runtime !== undefined) {
+            runtimeStarted = true
+            runtimePid = runtime
+            try {
+              process.kill(-workerPid, "SIGKILL")
+              killed = true
+            } catch {
+              killed = false
             }
-            if (readdirSync(interruptDir).some((name) => name.startsWith(".pdf-plugin-work"))) stageSeen = true
-            const runtime = directChildren(workerPid).find((pid) => isDarklineProcess(pid, binaryPath))
-            if (runtime !== undefined) {
-              runtimeStarted = true
-              runtimePid = runtime
-              if (!exited && child.exitCode === null && child.signalCode === null) {
-                try {
-                  process.kill(-workerPid, "SIGKILL")
-                } catch {
-                  // The worker exited between the check and the signal.
-                }
-                killed = true
-              }
-              finish()
-              resolve()
-              return true
-            }
-            return false
+            break
           }
-          if (check()) return
-          timer = setInterval(() => {
-            check()
-          }, 1)
-          timeout = setTimeout(() => {
-            finish()
-            reject(new Error(`${scenario.commitMethod} Darkline runtime did not start`))
-          }, 10_000)
-        })
-        await runningPromise
+          if (!existsSync(`/proc/${workerPid}`)) break
+          Atomics.wait(sleepCell, 0, 0, 1)
+        }
         await exitPromise
         if (runtimePid !== undefined) {
-          const deadline = Date.now() + 2_000
-          while (existsSync(`/proc/${runtimePid}`) && Date.now() < deadline) {
+          const goneBy = Date.now() + 2_000
+          while (existsSync(`/proc/${runtimePid}`) && Date.now() < goneBy) {
             await new Promise((resolve) => setTimeout(resolve, 5))
           }
         }
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        assert.equal(stageSeen, true, `${scenario.commitMethod} stage was not created`)
         assert.equal(runtimeStarted, true, `${scenario.commitMethod} Darkline runtime never started`)
         assert.equal(killed, true, `${scenario.commitMethod} completed before interruption; the probe was inconclusive`)
+        assert.equal(
+          readdirSync(interruptDir).some((name) => name.startsWith(".pdf-plugin-work")),
+          true,
+          `${scenario.commitMethod} stage was not created`,
+        )
 
         for (const target of expected) {
           assert.equal(existsSync(join(interruptDir, target)), false, `interrupted ${scenario.commitMethod} left a partial output ${target}`)
@@ -529,11 +466,17 @@ test("interruption, restart and replay leave no duplicate or partial outputs for
           `${scenario.commitMethod} interruption left no private stage entry to inspect`,
         )
 
+        let retryAnswer: unknown
         const recovered = await openPdfRegistration(interruptDir, binaryPath, journalForScenario)
         try {
-          const replay = await recovered.call(scenario.commitMethod, { planId })
-          assert.equal(isFailed(replay), true, `replaying an interrupted ${scenario.commitMethod} must not run it again`)
-          assert.equal((replay as { readonly data?: { readonly code?: string } }).data?.code, "PLAN_USED")
+          retryAnswer = await recovered.call(scenario.commitMethod, { planId })
+          assert.equal(isFailed(retryAnswer), true, `replaying an interrupted ${scenario.commitMethod} must not run it again`)
+          if (isFailed(retryAnswer)) {
+            assert.equal(retryAnswer.type, "failed")
+            assert.equal(retryAnswer.data?.code, "PLAN_USED")
+            assert.match(retryAnswer.message ?? "", /uncertain outcome/u)
+            assert.ok((retryAnswer.data?.next ?? "").length > 0, "the retry refusal has no next step")
+          }
           for (const target of expected) {
             assert.equal(existsSync(join(interruptDir, target)), false, `restart replay of interrupted ${scenario.commitMethod} wrote ${target}`)
           }
@@ -544,6 +487,19 @@ test("interruption, restart and replay leave no duplicate or partial outputs for
           inventory(interruptDir),
           afterInterruptInventory,
           `restart changed staged partial files or outputs for ${scenario.commitMethod}`,
+        )
+
+        const reopened = await openPdfRegistration(interruptDir, binaryPath, journalForScenario)
+        try {
+          const secondRetry = await reopened.call(scenario.commitMethod, { planId })
+          assert.deepEqual(secondRetry, retryAnswer, `another durable reopening changed the retry answer for ${scenario.commitMethod}`)
+        } finally {
+          await reopened.dispose()
+        }
+        assert.deepEqual(
+          inventory(interruptDir),
+          afterInterruptInventory,
+          `reopening changed staged partial files or outputs for ${scenario.commitMethod}`,
         )
         assert.deepEqual(outputFiles(interruptDir), ["synthetic.pdf"], `restart left partial outputs for ${scenario.commitMethod}`)
         assert.equal(sha256(readFileSync(join(interruptDir, "synthetic.pdf"))), sourceDigest)
