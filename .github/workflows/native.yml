@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git build-essential binutils python3 \
-            xz-utils
+            time xz-utils
           cat /tmp/ci-host-ca.crt >> /etc/ssl/certs/ca-certificates.crt
           curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
             https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
@@ -97,8 +97,9 @@ jobs:
         env:
           TARGET_LABEL: ${{ matrix.target }}
           RUST_TARGET: ${{ matrix.rust_target }}
+          # Keep Zig's input file count low, but let Darkline's dist profile use ThinLTO
+          # so rustc need not optimise the entire CLI in a single LLVM module.
           CARGO_PROFILE_DIST_CODEGEN_UNITS: "1"
-          CARGO_PROFILE_DIST_LTO: "fat"
         run: |
           set -euo pipefail
           ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
@@ -109,7 +110,8 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/anomalyco/darkline.git /tmp/darkline
           git -C /tmp/darkline fetch --depth 1 origin "$COMMIT"
           git -C /tmp/darkline checkout "$COMMIT"
-          cargo zigbuild --manifest-path /tmp/darkline/Cargo.toml --locked --profile dist -p reader-cli \
+          /usr/bin/time -f 'Build time %E; maximum process RSS %M KiB' \
+            cargo zigbuild --manifest-path /tmp/darkline/Cargo.toml --locked --profile dist -p reader-cli \
             --target "$RUST_TARGET" -j 4
           bin="/tmp/darkline/target/$RUST_TARGET/dist/darkline"
           test -x "$bin"
