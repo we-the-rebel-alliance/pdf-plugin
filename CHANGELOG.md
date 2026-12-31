@@ -2,6 +2,17 @@
 
 All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this file.
 
+## [0.0.8] - 2026-12-31
+
+- Update the host-supplied Darkline pin to 1.9.14 and the plugin contract to v0.8.4. Verify the signed sums,
+  four platform archives, executable digests and 12 unchanged PP-OCR model files.
+- Inspect hidden text, signed revisions, links, scripts, images, embedded models, text blocks, page scales and
+  measurement takeoffs through `info`. Signature inspection makes no signer trust decision.
+- Preview and commit revision overlays, page replacement with markups, table cell edits and length measurements.
+  Keep both inputs bound to the preview and stage each output in the workspace.
+- Exercise the new workflows and image-only OCR in CI with the real Linux binary. Confirm that replaying a
+  completed plan for each of the six actions returns the same result without writing again.
+
 ## [0.0.7] - 2026-12-30
 
 - **Documentation unification:** aligns `README.md` to the canonical ten-section layout, moves the native assets

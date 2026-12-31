@@ -7,7 +7,7 @@ fork waits for approval before it runs there.
 
 | Job | Does |
 |---|---|
-| `check` | `npm ci --ignore-scripts`, then lint, typecheck, the bundle diff, the tests, the pack check, `plugin-kit check` and `plugin-kit docs --check` |
+| `check` | `npm ci --ignore-scripts`, lint, typecheck, bundle diff, tests including the verified Linux CLI and PP-OCR models, pack check, `plugin-kit check` and `plugin-kit docs --check` |
 | `install` | installs OpenCode 2.6.7 in an isolated `HOME` and the pushed commit as a plugin, then proves the package carries `dist/index.js` |
 | `docs` | calls `reusable-docs.yml@master` to build the site with `mkdocs build --strict` |
 | `actionlint` | calls `reusable-actionlint.yml@master` to check every workflow |

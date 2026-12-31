@@ -28,6 +28,15 @@ const COMMANDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   fonts: [],
   standards: [],
   watermarks: ["--remove", "-o"],
+  hidden: [],
+  signatures: [],
+  links: [],
+  scripts: [],
+  images: [],
+  models: [],
+  blocks: [],
+  "scale show": ["--pages"],
+  takeoff: [],
   text: ["--pages", "--format", "--layout", "--ocr", "--lang", "--fast", "--dpi"],
   words: ["--pages", "--ocr", "--lang", "--fast", "--dpi"],
   search: ["--pages", "--regex", "--ocr"],
@@ -38,6 +47,10 @@ const COMMANDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   render: ["-o", "--sheet", "--pages", "--format", "--dpi", "--scale", "--width", "--height", "--thumbnail", "--region", "--quality", "--dark-pages", "--background", "--columns", "--no-annotations"],
   split: ["--every", "--at", "--ranges", "-o", "--outline"],
   merge: ["-o", "--outline"],
+  overlay: ["-o"],
+  "replace-pages": ["-o", "--match"],
+  "edit-table": ["-o", "--page", "--table", "--cell", "--text"],
+  "measure add": ["-o", "--kind", "--page", "--points", "--unit"],
   pages: ["--pages", "--delete", "--reverse", "--rotate", "--outline", "-o"],
   rotate: ["--degrees", "--absolute", "--pages", "-o"],
   crop: ["--box", "--pages", "-o"],
@@ -447,7 +460,7 @@ export function parseDarklineJson(
   return object
 }
 
-const STREAM_COMMANDS = new Set(["text", "words", "grep"])
+const STREAM_COMMANDS = new Set(["text", "words", "grep", "hidden"])
 
 const SCHEMA_BY_COMMAND: Readonly<Record<string, string>> = Object.freeze({
   info: "reader.info/1",
@@ -459,6 +472,15 @@ const SCHEMA_BY_COMMAND: Readonly<Record<string, string>> = Object.freeze({
   fonts: "reader.fonts/1",
   standards: "reader.standards/1",
   watermarks: "reader.watermarks/1",
+  hidden: "reader.hidden/1",
+  signatures: "reader.signatures/1",
+  links: "reader.links/1",
+  scripts: "reader.scripts/1",
+  images: "reader.images/1",
+  models: "reader.models/1",
+  blocks: "reader.blocks/1",
+  "scale show": "reader.scale/1",
+  takeoff: "reader.takeoff/1",
   text: "reader.text/1",
   words: "reader.words/1",
   search: "reader.search/1",
@@ -469,6 +491,10 @@ const SCHEMA_BY_COMMAND: Readonly<Record<string, string>> = Object.freeze({
   render: "reader.render/1",
   split: "reader.write/1",
   merge: "reader.write/1",
+  overlay: "reader.overlay/1",
+  "replace-pages": "reader.replace-pages/1",
+  "edit-table": "reader.write/1",
+  "measure add": "reader.write/1",
   pages: "reader.write/1",
   rotate: "reader.write/1",
   crop: "reader.write/1",
@@ -639,6 +665,9 @@ export class DarklineRunner {
         }
         if (first === "words" && (typeof record.page !== "number" || !Array.isArray(record.words))) {
           throw malformedResponse(`darkline returned malformed word records for ${key}`)
+        }
+        if (first === "hidden" && (!Number.isSafeInteger(record.page) || Number(record.page) < 1 || !Array.isArray(record.lines))) {
+          throw malformedResponse("darkline returned malformed hidden text records")
         }
         if (first === "grep" && (typeof record.file !== "string" || (record.page === undefined && typeof record.count !== "number"))) {
           throw malformedResponse(`darkline returned malformed grep records for ${key}`)

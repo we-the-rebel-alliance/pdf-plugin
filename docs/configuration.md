@@ -56,7 +56,8 @@ Readiness does not prove that inference works. Request OCR to check it and repor
   within the contract's 20 change lines and 500-character line limit; a preview requiring more is refused explicitly
   rather than hiding an overwrite (using fewer parts or fresh output paths resolves it). Header/footer slots equal to the exact empty string
   are skipped, whitespace-only slots are accepted, and used slots keep the 300-character/control limit. Transform
-  supports single input files except `merge` and `images_to_pdf`; export supports `md`, `txt`, `docx` and `xlsx` (not
+  takes `[original, revised]` for `overlay` and `replace_pages`, several files for `merge` and `images_to_pdf` and one
+  file otherwise. Export supports `md`, `txt`, `docx` and `xlsx` (not
   upstream `--to json`); render omits upstream layer/raster-thread options; diff returns regions in `mode: "visual"`
   without writing diff images; redaction defaults `removeHidden: true` (unlike upstream's warning-only default).
   Redaction regex validation is left to upstream Rust regex syntax, so invalid patterns surface as `invalid_argument` at

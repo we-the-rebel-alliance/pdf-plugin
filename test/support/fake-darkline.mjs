@@ -22,6 +22,18 @@ const COMMANDS = {
   "fonts": { flags: ["--pages"], min: 1, max: 1 },
   "standards": { flags: [], min: 1, max: 1 },
   "watermarks": { flags: ["--remove", "-o", "--output"], min: 1, max: 1 },
+  "hidden": { flags: [], min: 1, max: 1 },
+  "signatures": { flags: [], min: 1, max: 1 },
+  "scripts": { flags: [], min: 1, max: 1 },
+  "images": { flags: [], min: 1, max: 1 },
+  "models": { flags: [], min: 1, max: 1 },
+  "blocks": { flags: [], min: 1, max: 1 },
+  "scale show": { flags: ["--pages"], min: 1, max: 1 },
+  "takeoff": { flags: [], min: 1, max: 1 },
+  "overlay": { flags: ["-o"], min: 2, max: 2, files: 2, requires: [["-o"]] },
+  "replace-pages": { flags: ["-o", "--match"], min: 2, max: 2, files: 2, requires: [["-o"]] },
+  "edit-table": { flags: ["-o", "--page", "--table", "--cell", "--text"], min: 1, max: 1, requires: [["-o"], ["--page"], ["--cell"], ["--text"]] },
+  "measure add": { flags: ["-o", "--kind", "--page", "--points", "--unit"], min: 1, max: 1, requires: [["-o"], ["--kind"], ["--page"], ["--points"]] },
   "text": { flags: ["--pages", "--format", "-f", "--layout", "--detail", "--ocr", "--lang", "--fast", "--dpi"], min: 1, max: 1 },
   "words": { flags: ["--pages", "--ocr", "--lang", "--fast", "--dpi"], min: 1, max: 1 },
   "ocr": { flags: ["--pages", "--force", "--lang", "--fast", "--dpi"], min: 1, max: 1 },
@@ -286,7 +298,19 @@ if (key === "watermarks" && !flags.includes("--remove")) {
   process.stdout.write(`${JSON.stringify({ schema: "reader.watermarks/1", file: first, watermarks: [], ...extra })}\n`);
   process.exit(0);
 }
-if (key === "info" || ["outline", "links", "annotations", "forms", "layers", "attachments", "fonts", "standards"].includes(sub)) {
+if (key === "hidden") {
+  for (let page = 1; page <= pageCountOf(first); page++) {
+    process.stdout.write(`${JSON.stringify({ schema: "reader.hidden/1", file: first, page, lines: [], ...extra })}\n`);
+  }
+  process.exit(0);
+}
+if (key === "scale show") {
+  const pages = Array.from({ length: pageCountOf(first) }, (_, i) => ({ page: i + 1, calibrated: false }));
+  const selected = flagValue("--pages");
+  process.stdout.write(`${JSON.stringify({ schema: "reader.scale/1", file: first, pages: selected ? pages.filter(p => p.page === Number(selected)) : pages, ...extra })}\n`);
+  process.exit(0);
+}
+if (key === "info" || ["outline", "links", "annotations", "forms", "layers", "attachments", "fonts", "standards", "signatures", "scripts", "images", "models", "blocks", "takeoff"].includes(sub)) {
   const schema = `reader.${sub}/1`;
   const payload = sub === "info"
     ? { schema, file: first, engine: "fake", page_count: pageCountOf(first), pages: [], ...extra }
@@ -297,7 +321,7 @@ if (key === "info" || ["outline", "links", "annotations", "forms", "layers", "at
 if (WRITE_OUTPUTS) {
   const out = outputOf(["-o", "--output"]);
   const writeCommands = new Set([
-    "render", "split", "merge", "pages", "rotate", "crop", "resize", "compress", "repair", "images-to-pdf",
+    "render", "split", "merge", "overlay", "replace-pages", "edit-table", "measure", "pages", "rotate", "crop", "resize", "compress", "repair", "images-to-pdf",
     "nup", "booklet", "margins", "greyscale", "pdfa", "watermarks", "accessibility-repair", "export",
     "annotate", "stamp", "number", "link", "metadata", "header-footer", "form", "redact",
   ]);
@@ -413,6 +437,10 @@ if (WRITE_OUTPUTS) {
       }
       if (out === undefined) process.exit(0);
       writeFile(out, body);
+      if (sub === "overlay" || sub === "replace-pages") {
+        process.stdout.write(`${JSON.stringify({ schema: `reader.${sub}/1`, output: out, ...extra })}\n`);
+        process.exit(0);
+      }
       const hasRemoveHidden = flags.includes("--remove-hidden");
       const isRedact = sub === "redact";
       const warnings = isRedact

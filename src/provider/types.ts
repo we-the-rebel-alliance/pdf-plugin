@@ -2,7 +2,7 @@
  * Provider boundary for Darkline's headless CLI (`darkline`).
  *
  * Every field names a flag or a positional the pinned upstream clap definitions actually take
- * (`anomalyco/darkline@9709f6dc7c790b9cce61b83821996efe228cff5f`, `apps/cli/src/cmd/`), so the provider
+ * (`anomalyco/darkline@f6120199e37b985e54ac7d2f604cccb632c9f616`, `apps/cli/src/cmd/`), so the provider
  * never invents an option: `render` writes with `-o` and `--sheet`, `text` selects Markdown with
  * `--format markdown`, `export` takes `--to md`, `redact` takes `--text`, `--pattern`, `--regex` and `--area`.
  *
@@ -73,17 +73,12 @@ export interface PlanReview {
 
 /** `--ocr`: `off`, `auto` or `force`, as `cmd/ocr.rs` defines `OcrMode`. */
 export type OcrMode = "off" | "auto" | "force"
-/** The inspecting subcommands `info` fans out to; each takes the PDF as its only positional. */
-export type InfoSection =
-  | "info"
-  | "outline"
-  | "forms"
-  | "annotations"
-  | "layers"
-  | "attachments"
-  | "fonts"
-  | "standards"
-  | "watermarks"
+/** Each section takes a single PDF. Only the read-only `show` operation is exposed for drawing scales. */
+export const INFO_SECTIONS = [
+  "info", "outline", "forms", "annotations", "layers", "attachments", "fonts", "standards", "watermarks",
+  "hidden", "signatures", "links", "scripts", "images", "models", "blocks", "scale", "takeoff",
+] as const
+export type InfoSection = (typeof INFO_SECTIONS)[number]
 /** `text` writes plain text or Markdown; `words` is its own subcommand, so it is a format here. */
 export type TextFormat = "plain" | "markdown" | "words"
 /** `search` and `find` read one PDF; `grep` reads many. */
@@ -100,6 +95,10 @@ export type ImagesMode = "none" | "dir"
 export type TransformOp =
   | "split"
   | "merge"
+  | "overlay"
+  | "replace_pages"
+  | "edit_cell"
+  | "measure_length"
   | "pages"
   | "rotate"
   | "crop"
@@ -245,6 +244,8 @@ export interface TransformRequest {
   readonly files: readonly string[]
   /** The output path, or the `{n}` template `split` writes. Absent only for `repair` or `pdfa` with `checkOnly`. */
   readonly outPath?: string | undefined
+  readonly cell?: { readonly page: number; readonly table: number; readonly row: number; readonly column: number; readonly text: string }
+  readonly length?: { readonly page: number; readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number; readonly unit: string }
   readonly pages?: string | undefined
   readonly degrees?: number | undefined
   readonly absolute?: boolean | undefined

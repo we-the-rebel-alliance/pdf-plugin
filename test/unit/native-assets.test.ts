@@ -310,10 +310,10 @@ const native = JSON.parse(read("manifest/native-assets.json")) as NativeAssetsPi
 test("the runtime pin manifest stays byte-identical to the offline-verified input", () => {
   const raw = bytes("manifest/darkline.json")
   assert.equal(raw.length, 3695)
-  assert.equal(sha256(raw), "8bdaa3b6a49812bad0d8d245dfc3a6aebcc27dbf706b9cb4958aef6b46fc6e20")
+  assert.equal(sha256(raw), "3de89de891679e94803ff8bb7da7bc6bbc7494acb0181d0d5c16fa53a20cb060")
   const pin = JSON.parse(raw.toString("utf8")) as PinManifest
   assert.equal(pin.schemaVersion, 1)
-  assert.equal(pin.upstream.commit, "9709f6dc7c790b9cce61b83821996efe228cff5f")
+  assert.equal(pin.upstream.commit, "f6120199e37b985e54ac7d2f604cccb632c9f616")
   assert.equal(Object.keys(pin.targets).length, 4)
   assert.equal(pin.ocrModels.files.length, 12)
   assert.equal(native.schemaVersion, 1)
@@ -347,11 +347,11 @@ test("native asset identities, pins and conversion metadata match verified offli
   assert.equal(native.distribution.nativeWorkflow.includesUpstreamOcrNotice, false)
 
   assert.equal(native.upstream.repository, "anomalyco/darkline")
-  assert.equal(native.upstream.version, "1.2.0")
-  assert.equal(native.upstream.tag, "v1.2.0")
-  assert.equal(native.upstream.commit, "9709f6dc7c790b9cce61b83821996efe228cff5f")
-  assert.equal(native.upstream.tree, "336ddc4682a37a5e5c741080d34ee0874fa79763")
-  assert.equal(native.upstream.releaseId, 489568801)
+  assert.equal(native.upstream.version, "1.9.14")
+  assert.equal(native.upstream.tag, "v1.9.14")
+  assert.equal(native.upstream.commit, "f6120199e37b985e54ac7d2f604cccb632c9f616")
+  assert.equal(native.upstream.tree, "29e81c2ee09eba1387a9bbf740f0fff1f1d1b868")
+  assert.equal(native.upstream.releaseId, 504661055)
   assert.equal(native.upstream.releaseImmutable, false)
   assert.equal(native.upstream.tagType, "lightweight")
   assert.equal(native.upstream.license, "MIT OR Apache-2.0")
@@ -382,14 +382,14 @@ test("native asset identities, pins and conversion metadata match verified offli
   assert.equal(native.identity.manifests.upstreamOcr.gitBlobSha1, "fdcf5ca6e6b6881762e48f1c2e401e09ac5f5ab7")
   assert.equal(native.identity.manifests.upstreamOcr.rows, 19)
   assert.deepEqual(native.identity.manifests.upstreamOcr.kinds, { upstream: 12, fp16: 6, repo: 1 })
-  assert.equal(native.identity.manifests.upstreamCliRelease.bytes, 3967)
-  assert.equal(native.identity.manifests.upstreamCliRelease.sha256, "9a2c5030e38120c7c3f8236e46035ef3b2e573ba6b369d443fd46abc05a6f7ae")
-  assert.equal(native.identity.manifests.upstreamCliRelease.sequence, 6)
+  assert.equal(native.identity.manifests.upstreamCliRelease.bytes, 4006)
+  assert.equal(native.identity.manifests.upstreamCliRelease.sha256, "589b308c5d5466b86a43356901e6c8d9dde4aeb6ab12edb55d916c38e20e05c2")
+  assert.equal(native.identity.manifests.upstreamCliRelease.sequence, 68)
   assert.equal(native.identity.manifests.upstreamCliRelease.targetCount, 13)
   assert.deepEqual(native.identity.manifests.upstreamCliRelease.requiredTargetKeys, ["darwin-arm64", "darwin-x64", "linux-arm64-musl", "linux-x64-musl"])
 
-  assert.equal(native.identity.offlineVerification.darkline.bytes, 39278)
-  assert.equal(native.identity.offlineVerification.darkline.sha256, "461ed5d69020617aad349fc4abb4bf5fdc42e6d8c42c2619c096973beceabfc3")
+  assert.equal(native.identity.offlineVerification.darkline.bytes, 8680)
+  assert.equal(native.identity.offlineVerification.darkline.sha256, "d63726781f24a95b0b2bf624a5676eac94f9784409626e8add4dee463b9158f1")
   assert.equal(native.identity.offlineVerification.darkline.result, "pass")
   assert.equal(native.identity.offlineVerification.ocr.bytes, 47161)
   assert.equal(native.identity.offlineVerification.ocr.sha256, "ad23e2283a94d4fd89c9a9b790d274055880a49ba38b54d64f05109066d1c1e1")
@@ -400,55 +400,55 @@ test("native asset identities, pins and conversion metadata match verified offli
   assert.equal(native.identity.offlineVerification.ocr.acquireScriptSha256, "7b0ebce1c52b74e962e6191b3cda6df1e9a352d825d6ad55ffdb6b4f092e9fca")
 
   assert.equal(native.cli.packaging.path, "scripts/package-cli.sh")
-  assert.equal(native.cli.packaging.gitBlobSha1, "af9f3cc3e651793a9ab0cb43e5622bf205fa584e")
-  assert.equal(native.cli.packaging.bytes, 2075)
-  assert.equal(native.cli.packaging.sha256, "5d847acc03b9d15ee66d3bd785748bb9290d5aa73335073b8f6d273a04ab8a29")
+  assert.equal(native.cli.packaging.gitBlobSha1, "47e258c3efb918be992f8588c667fb692a8937f3")
+  assert.equal(native.cli.packaging.bytes, 2040)
+  assert.equal(native.cli.packaging.sha256, "ffcf8061cbcc2b5ba21ac8783f49109f947ab08866272afbfa612e324418560b")
   assert.equal(native.cli.packaging.archiveMemberCount, 1)
   assert.deepEqual(native.cli.packaging.archiveLicenseOrNoticeFiles, [])
-  assert.equal(native.cli.signedSums.bytes, 2167)
-  assert.equal(native.cli.signedSums.sha256, "eb7588466ae77c483e9d789b26734a5d9741619b747913443d90bfbd64aac2f4")
+  assert.equal(native.cli.signedSums.bytes, 2187)
+  assert.equal(native.cli.signedSums.sha256, "bd53d9842dc988553a201324031cb537e1ffbdc158c33822b76ddf39131f8fc4")
   assert.equal(native.cli.signedSums.rawSignature.bytes, 64)
-  assert.equal(native.cli.signedSums.rawSignature.sha256, "255e97e565ad5338440768c714b1ca97a9a1103d336c591d614b63d01502082b")
+  assert.equal(native.cli.signedSums.rawSignature.sha256, "67058ff147f4eab74a63e8f98a371882e706fb25fba1949b1b41c46b37d018ff")
   assert.equal(native.cli.signedSums.sshSignature.bytes, 310)
-  assert.equal(native.cli.signedSums.sshSignature.sha256, "96227fe657565115b6b3a73fa040d25c314cf9f9d74f6dafe08fd90fa54efd8e")
+  assert.equal(native.cli.signedSums.sshSignature.sha256, "a236a113bd4fcc1593ed3c97642c18620f8c034f7ba11d790174bee64de12ae3")
   assert.equal(native.cli.signedSums.sshSignature.namespace, "anomaly.darkline")
 
   const expectedCli = {
     "linux-x64-musl": {
-      archiveBytes: 23561110,
-      archiveSha: "e7f681818c94a7b03d9783c211452e1718d290c5eacc29527a793d2f34cf019e",
-      executableBytes: 61552592,
-      executableSha: "a385a34fef4bcb9b3c2ebc6375a4e57579617ac4e0ee3de0c6199c3e51291806",
+      archiveBytes: 32840635,
+      archiveSha: "6717e210654e20b2afa94e0b584c802fc28212c37b91e5fb93ce77246717517e",
+      executableBytes: 85528248,
+      executableSha: "8681a046da1de3dbfd5d2f0093bd78fa3850f0621ae74967e1f868d2ab98f073",
       format: "ELF",
       arch: "x86_64",
       static: true,
       built: true,
     },
     "linux-arm64-musl": {
-      archiveBytes: 21914615,
-      archiveSha: "79d1adb206acbabd45ece10065a422ac9fbbfec55be16e53324721ccb79d0b90",
-      executableBytes: 55444104,
-      executableSha: "723de978536a168b36e297611a56ea134398a2d2e3ea10f351791571354573aa",
+      archiveBytes: 30345236,
+      archiveSha: "9b3c8012c5a1e322dfc77da079cfee934ec70860c991e7f50f86f278c501ec99",
+      executableBytes: 75591568,
+      executableSha: "c7c0f0d4500b94e48b20b838491b0660619d01a586f562d32f2cf6864a26e0f6",
       format: "ELF",
       arch: "arm64",
       static: true,
       built: true,
     },
     "darwin-arm64": {
-      archiveBytes: 19710517,
-      archiveSha: "292e0e37ca522dbcc299547cb9dadc2c6b00840aaab381c137d29d82e2514503",
-      executableBytes: 50419536,
-      executableSha: "d1bf38e4ed5e38d90ce4d55b4262abb7ece6f940f04023a24cd2e216c589f189",
+      archiveBytes: 27493589,
+      archiveSha: "efd683e5f8f800ec13fcee78535186297a24a0ab37b04df00e4b6a3730a753ad",
+      executableBytes: 69497168,
+      executableSha: "a309b3c10428f558791cf3874282e9c7f8351c62b1b93bf24a85f29cf78d65a4",
       format: "Mach-O",
       arch: "arm64",
       static: false,
       built: false,
     },
     "darwin-x64": {
-      archiveBytes: 21983433,
-      archiveSha: "e7e6b659a444468aa6559955e4b7f5d1a52d5d00e232465ffea2af8b983fb132",
-      executableBytes: 55769840,
-      executableSha: "2919d05e968a300ae27baf2ea76a0a9e26f5fd0fd1f32b4de731376a104b823b",
+      archiveBytes: 30959576,
+      archiveSha: "1367dde5941bce74ded0436c122572c849b7fd311572f197df064ddb749583e4",
+      executableBytes: 78765696,
+      executableSha: "7c5033cc00f1481b87914eeb7a84aea3c434e292eee6ab8178d1afe3e11661c8",
       format: "Mach-O",
       arch: "x86_64",
       static: false,
@@ -460,7 +460,7 @@ test("native asset identities, pins and conversion metadata match verified offli
   for (const [target, expected] of Object.entries(expectedCli)) {
     const value = native.cli.targets[target]
     assert.ok(value !== undefined, `missing CLI target ${target}`)
-    assert.equal(value.archive.name, `darkline-1.2.0-${target}.tar.gz`)
+    assert.equal(value.archive.name, `darkline-1.9.14-${target}.tar.gz`)
     assert.equal(value.archive.bytes, expected.archiveBytes)
     assert.equal(value.archive.sha256, expected.archiveSha)
     assert.equal(value.archive.pinKind, "upstream-release-asset-and-signed-sha256sums")
@@ -479,7 +479,7 @@ test("native asset identities, pins and conversion metadata match verified offli
     assert.equal(value.releaseAttached, false)
     archiveBytes += value.archive.bytes
   }
-  assert.equal(archiveBytes, 87169675)
+  assert.equal(archiveBytes, 121639036)
 
   assert.equal(native.ocr.variant, "fp16")
   assert.equal(native.ocr.license, "Apache-2.0")
@@ -561,13 +561,22 @@ test("native asset identities, pins and conversion metadata match verified offli
 })
 
 test("the offline conversion and CLI smoke evidence cover the exact targets", () => {
+  const release = bytes("test/evidence/darkline.json")
+  assert.equal(sha256(release), native.identity.offlineVerification.darkline.sha256)
+  assert.deepEqual(JSON.parse(release.toString("utf8")).cli, native.cli)
   const smoke = native.identity.offlineVerification.cliSmoke
+  const run = bytes("test/evidence/cli-smoke.json")
+  assert.equal(sha256(run), smoke.sha256)
+  const recorded = JSON.parse(run.toString("utf8"))
+  assert.equal(recorded.checks.length, smoke.syntheticPdfInvocations)
+  assert.equal(recorded.executable, smoke.executableSha256)
+  assert.equal(recorded.result, "pass")
   assert.equal(smoke.target, "linux-x64-musl")
   assert.equal(smoke.executableSha256, native.cli.targets[smoke.target]?.executable.sha256)
-  assert.equal(smoke.syntheticPdfInvocations, 46)
-  assert.equal(smoke.ocr, false)
-  assert.equal(smoke.bytes, 200777)
-  assert.equal(smoke.sha256, "6cba7762e771de198d9ab9b4ee77124bb6fc572efffc01f7985bf8108c162833")
+  assert.equal(smoke.syntheticPdfInvocations, 55)
+  assert.equal(smoke.ocr, true)
+  assert.equal(smoke.bytes, 9182)
+  assert.equal(smoke.sha256, "8e55a5959c886c8e3d08aa82eb3f2197474af19759f6b90ac741f49540e1b7cd")
   const evidence = native.ocr.conversion.evidence
   assert.equal(evidence.bytes, 88148)
   assert.equal(evidence.sha256, "21fde22e31ef336371de2f1b6f462b210d2fe9fa4b67197331309ccf27801a1c")

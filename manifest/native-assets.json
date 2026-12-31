@@ -29,11 +29,11 @@
   },
   "upstream": {
     "repository": "anomalyco/darkline",
-    "version": "1.2.0",
-    "tag": "v1.2.0",
-    "commit": "9709f6dc7c790b9cce61b83821996efe228cff5f",
-    "tree": "336ddc4682a37a5e5c741080d34ee0874fa79763",
-    "releaseId": 489568801,
+    "version": "1.9.14",
+    "tag": "v1.9.14",
+    "commit": "f6120199e37b985e54ac7d2f604cccb632c9f616",
+    "tree": "29e81c2ee09eba1387a9bbf740f0fff1f1d1b868",
+    "releaseId": 504661055,
     "releaseImmutable": false,
     "tagType": "lightweight",
     "license": "MIT OR Apache-2.0",
@@ -50,9 +50,9 @@
   "identity": {
     "sourceRevision": {
       "repository": "anomalyco/darkline",
-      "tag": "v1.2.0",
-      "commit": "9709f6dc7c790b9cce61b83821996efe228cff5f",
-      "tree": "336ddc4682a37a5e5c741080d34ee0874fa79763",
+      "tag": "v1.9.14",
+      "commit": "f6120199e37b985e54ac7d2f604cccb632c9f616",
+      "tree": "29e81c2ee09eba1387a9bbf740f0fff1f1d1b868",
       "ocrSourceRelease": {
         "tag": "ocr-models-source-1.0.0",
         "id": 474530345,
@@ -77,7 +77,7 @@
         "path": "manifest/darkline.json",
         "schemaVersion": 1,
         "bytes": 3695,
-        "sha256": "8bdaa3b6a49812bad0d8d245dfc3a6aebcc27dbf706b9cb4958aef6b46fc6e20"
+        "sha256": "3de89de891679e94803ff8bb7da7bc6bbc7494acb0181d0d5c16fa53a20cb060"
       },
       "upstreamOcr": {
         "path": "models/ocr/manifest.tsv",
@@ -95,12 +95,12 @@
       "upstreamCliRelease": {
         "file": "manifest-cli.json",
         "schema": 1,
-        "sequence": 6,
-        "publishedAt": "2026-12-20T00:14:07Z",
-        "version": "1.2.0",
+        "sequence": 68,
+        "publishedAt": "2026-12-30T23:42:30Z",
+        "version": "1.9.14",
         "rolloutPercent": 100,
-        "bytes": 3967,
-        "sha256": "9a2c5030e38120c7c3f8236e46035ef3b2e573ba6b369d443fd46abc05a6f7ae",
+        "bytes": 4006,
+        "sha256": "589b308c5d5466b86a43356901e6c8d9dde4aeb6ab12edb55d916c38e20e05c2",
         "targetCount": 13,
         "requiredTargetKeys": [
           "darwin-arm64",
@@ -115,16 +115,16 @@
         "kind": "darkline-cli-release-verification-evidence",
         "reportVersion": 1,
         "result": "pass",
-        "bytes": 39278,
-        "sha256": "461ed5d69020617aad349fc4abb4bf5fdc42e6d8c42c2619c096973beceabfc3"
+        "bytes": 8680,
+        "sha256": "d63726781f24a95b0b2bf624a5676eac94f9784409626e8add4dee463b9158f1"
       },
       "cliSmoke": {
         "target": "linux-x64-musl",
-        "executableSha256": "a385a34fef4bcb9b3c2ebc6375a4e57579617ac4e0ee3de0c6199c3e51291806",
-        "syntheticPdfInvocations": 46,
-        "ocr": false,
-        "bytes": 200777,
-        "sha256": "6cba7762e771de198d9ab9b4ee77124bb6fc572efffc01f7985bf8108c162833"
+        "executableSha256": "8681a046da1de3dbfd5d2f0093bd78fa3850f0621ae74967e1f868d2ab98f073",
+        "syntheticPdfInvocations": 55,
+        "ocr": true,
+        "bytes": 9182,
+        "sha256": "8e55a5959c886c8e3d08aa82eb3f2197474af19759f6b90ac741f49540e1b7cd"
       },
       "ocr": {
         "kind": "restricted-ocr-provenance-verification-proof",
@@ -142,9 +142,9 @@
   "cli": {
     "packaging": {
       "path": "scripts/package-cli.sh",
-      "gitBlobSha1": "af9f3cc3e651793a9ab0cb43e5622bf205fa584e",
-      "bytes": 2075,
-      "sha256": "5d847acc03b9d15ee66d3bd785748bb9290d5aa73335073b8f6d273a04ab8a29",
+      "gitBlobSha1": "47e258c3efb918be992f8588c667fb692a8937f3",
+      "bytes": 2040,
+      "sha256": "ffcf8061cbcc2b5ba21ac8783f49109f947ab08866272afbfa612e324418560b",
       "archiveMemberPath": "darkline",
       "archiveMemberMode": "0755",
       "archiveMemberCount": 1,
@@ -152,20 +152,20 @@
     },
     "signedSums": {
       "file": "SHA256SUMS",
-      "bytes": 2167,
-      "sha256": "eb7588466ae77c483e9d789b26734a5d9741619b747913443d90bfbd64aac2f4",
+      "bytes": 2187,
+      "sha256": "bd53d9842dc988553a201324031cb537e1ffbdc158c33822b76ddf39131f8fc4",
       "payloadEntries": 22,
       "rawSignature": {
         "file": "SHA256SUMS.sig",
         "bytes": 64,
-        "sha256": "255e97e565ad5338440768c714b1ca97a9a1103d336c591d614b63d01502082b",
+        "sha256": "67058ff147f4eab74a63e8f98a371882e706fb25fba1949b1b41c46b37d018ff",
         "algorithm": "Ed25519 over SHA256SUMS bytes",
         "verified": true
       },
       "sshSignature": {
         "file": "SHA256SUMS.sshsig",
         "bytes": 310,
-        "sha256": "96227fe657565115b6b3a73fa040d25c314cf9f9d74f6dafe08fd90fa54efd8e",
+        "sha256": "a236a113bd4fcc1593ed3c97642c18620f8c034f7ba11d790174bee64de12ae3",
         "namespace": "anomaly.darkline",
         "hashAlgorithm": "sha512",
         "verified": true
@@ -178,21 +178,21 @@
         "static": true,
         "manifestKey": "linux-x64-musl",
         "archive": {
-          "name": "darkline-1.2.0-linux-x64-musl.tar.gz",
-          "assetId": 908302913,
-          "bytes": 23561110,
-          "sha256": "e7f681818c94a7b03d9783c211452e1718d290c5eacc29527a793d2f34cf019e",
+          "name": "darkline-1.9.14-linux-x64-musl.tar.gz",
+          "assetId": 974750571,
+          "bytes": 32840635,
+          "sha256": "6717e210654e20b2afa94e0b584c802fc28212c37b91e5fb93ce77246717517e",
           "pinKind": "upstream-release-asset-and-signed-sha256sums",
           "format": "gzip-tar",
-          "tarUncompressedBytes": 61562880,
+          "tarUncompressedBytes": 85534720,
           "memberCount": 1,
           "licenseOrNoticeFiles": []
         },
         "executable": {
           "path": "darkline",
           "mode": "0755",
-          "bytes": 61552592,
-          "sha256": "a385a34fef4bcb9b3c2ebc6375a4e57579617ac4e0ee3de0c6199c3e51291806",
+          "bytes": 85528248,
+          "sha256": "8681a046da1de3dbfd5d2f0093bd78fa3850f0621ae74967e1f868d2ab98f073",
           "pinKind": "observation-not-separately-published-upstream",
           "format": "ELF",
           "arch": "x86_64",
@@ -212,21 +212,21 @@
         "static": true,
         "manifestKey": "linux-arm64-musl",
         "archive": {
-          "name": "darkline-1.2.0-linux-arm64-musl.tar.gz",
-          "assetId": 908301574,
-          "bytes": 21914615,
-          "sha256": "79d1adb206acbabd45ece10065a422ac9fbbfec55be16e53324721ccb79d0b90",
+          "name": "darkline-1.9.14-linux-arm64-musl.tar.gz",
+          "assetId": 974750574,
+          "bytes": 30345236,
+          "sha256": "9b3c8012c5a1e322dfc77da079cfee934ec70860c991e7f50f86f278c501ec99",
           "pinKind": "upstream-release-asset-and-signed-sha256sums",
           "format": "gzip-tar",
-          "tarUncompressedBytes": 55449600,
+          "tarUncompressedBytes": 75601920,
           "memberCount": 1,
           "licenseOrNoticeFiles": []
         },
         "executable": {
           "path": "darkline",
           "mode": "0755",
-          "bytes": 55444104,
-          "sha256": "723de978536a168b36e297611a56ea134398a2d2e3ea10f351791571354573aa",
+          "bytes": 75591568,
+          "sha256": "c7c0f0d4500b94e48b20b838491b0660619d01a586f562d32f2cf6864a26e0f6",
           "pinKind": "observation-not-separately-published-upstream",
           "format": "ELF",
           "arch": "arm64",
@@ -246,21 +246,21 @@
         "static": false,
         "manifestKey": "macos-arm64",
         "archive": {
-          "name": "darkline-1.2.0-darwin-arm64.tar.gz",
-          "assetId": 908301285,
-          "bytes": 19710517,
-          "sha256": "292e0e37ca522dbcc299547cb9dadc2c6b00840aaab381c137d29d82e2514503",
+          "name": "darkline-1.9.14-darwin-arm64.tar.gz",
+          "assetId": 974748707,
+          "bytes": 27493589,
+          "sha256": "efd683e5f8f800ec13fcee78535186297a24a0ab37b04df00e4b6a3730a753ad",
           "pinKind": "upstream-release-asset-and-signed-sha256sums",
           "format": "gzip-tar",
-          "tarUncompressedBytes": 50421248,
+          "tarUncompressedBytes": 69498880,
           "memberCount": 1,
           "licenseOrNoticeFiles": []
         },
         "executable": {
           "path": "darkline",
           "mode": "0755",
-          "bytes": 50419536,
-          "sha256": "d1bf38e4ed5e38d90ce4d55b4262abb7ece6f940f04023a24cd2e216c589f189",
+          "bytes": 69497168,
+          "sha256": "a309b3c10428f558791cf3874282e9c7f8351c62b1b93bf24a85f29cf78d65a4",
           "pinKind": "observation-not-separately-published-upstream",
           "format": "Mach-O",
           "arch": "arm64",
@@ -271,6 +271,7 @@
           "dynamicInterpreter": "/usr/lib/dyld",
           "neededLibraries": [
             "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "/System/Library/Frameworks/Security.framework/Versions/A/Security",
             "/System/Library/Frameworks/Vision.framework/Versions/A/Vision",
             "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
             "/usr/lib/libSystem.B.dylib",
@@ -289,21 +290,21 @@
         "static": false,
         "manifestKey": "macos-x64",
         "archive": {
-          "name": "darkline-1.2.0-darwin-x64.tar.gz",
-          "assetId": 908301432,
-          "bytes": 21983433,
-          "sha256": "e7e6b659a444468aa6559955e4b7f5d1a52d5d00e232465ffea2af8b983fb132",
+          "name": "darkline-1.9.14-darwin-x64.tar.gz",
+          "assetId": 974748704,
+          "bytes": 30959576,
+          "sha256": "1367dde5941bce74ded0436c122572c849b7fd311572f197df064ddb749583e4",
           "pinKind": "upstream-release-asset-and-signed-sha256sums",
           "format": "gzip-tar",
-          "tarUncompressedBytes": 55771648,
+          "tarUncompressedBytes": 78767616,
           "memberCount": 1,
           "licenseOrNoticeFiles": []
         },
         "executable": {
           "path": "darkline",
           "mode": "0755",
-          "bytes": 55769840,
-          "sha256": "2919d05e968a300ae27baf2ea76a0a9e26f5fd0fd1f32b4de731376a104b823b",
+          "bytes": 78765696,
+          "sha256": "7c5033cc00f1481b87914eeb7a84aea3c434e292eee6ab8178d1afe3e11661c8",
           "pinKind": "observation-not-separately-published-upstream",
           "format": "Mach-O",
           "arch": "x86_64",
@@ -314,6 +315,7 @@
           "dynamicInterpreter": "/usr/lib/dyld",
           "neededLibraries": [
             "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "/System/Library/Frameworks/Security.framework/Versions/A/Security",
             "/System/Library/Frameworks/Vision.framework/Versions/A/Vision",
             "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
             "/usr/lib/libSystem.B.dylib",
@@ -623,7 +625,7 @@
       "immutable": true,
       "addendumPath": "licenses/paddleocr-NOTICE-ADDENDUM.md",
       "addendumBytes": 2958,
-      "addendumSha256": "e3e974b3ee1814bd1ac307f942d7c7f807bfaf5d22cc2de9ec0d7e85a9824b9f",
+      "addendumSha256": "bc97b3179eeb8f6ecb72d2e17efa9c2b7af6f2cb19cbdc962c0c1b4b59972e7a",
       "noticeConversionCall": "convert_float_to_float16(keep_io_types=True)",
       "pinnedScriptConversionCall": "float16.convert_float_to_float16(model, keep_io_types=True, disable_shape_infer=True)",
       "omitsDisableShapeInfer": true
@@ -725,8 +727,8 @@
       {
         "path": "licenses/darkline-NOTICE.txt",
         "role": "plugin-authored Darkline crate and font summary",
-        "bytes": 1021,
-        "sha256": "d39745c88190d760411c4adb8fb945eb85c3925954ca49e7602d7a4fbc3ec6da"
+        "bytes": 1052,
+        "sha256": "691e3cbb482454ba456d3c0bc46cb92e42622afc8e5448bb7bf023e246890aa5"
       },
       {
         "path": "licenses/paddleocr-NOTICE.txt",
@@ -738,16 +740,16 @@
         "path": "licenses/paddleocr-NOTICE-ADDENDUM.md",
         "role": "addendum correcting the omitted disable_shape_infer=True flag and recording toolchain pins",
         "bytes": 2958,
-        "sha256": "e3e974b3ee1814bd1ac307f942d7c7f807bfaf5d22cc2de9ec0d7e85a9824b9f"
+        "sha256": "bc97b3179eeb8f6ecb72d2e17efa9c2b7af6f2cb19cbdc962c0c1b4b59972e7a"
       }
     ]
   },
   "limitations": [
-    "Beta distribution is host-supplied native assets only: the plugin tarball and GitHub Release carry no darkline binary, CLI archive or OCR model file, and no release workflow was changed.",
+    "The host supplies native assets. The plugin tarball and GitHub Release carry no darkline binary, CLI archive or OCR model file.",
     "The native workflow uploads workflow artifacts for the two Linux musl CLI targets and the 12 FP16 OCR target files only; the Darwin targets declared in manifest/darkline.json are not built there, the workflow artifact is not attached to a GitHub Release, and its model archive omits models/ocr/NOTICE.txt.",
-    "The v1.2.0 release is immutable=false with a lightweight tag and the ocr-models-source-1.0.0 release is a mutable prerelease whose tag commit 850a34c2ca0e7e6ec298aa4c52d5a40943d551c3 differs from pinned commit 9709f6dc7c790b9cce61b83821996efe228cff5f; these pins bind the captured bytes and metadata only.",
-    "CLI archive sizes and SHA-256 values are covered by Ed25519-signed SHA256SUMS anchored in the pinned signing key. Inner executable sizes and SHA-256 values are local measurements.",
-    "Only the linux-x64-musl CLI ran in the synthetic smoke test. Other target runtimes, OCR inference and quality, Mach-O code-signature validity and notarisation remain untested.",
+    "The v1.9.14 release is immutable=false with a lightweight tag and the ocr-models-source-1.0.0 release is a mutable prerelease whose tag commit 850a34c2ca0e7e6ec298aa4c52d5a40943d551c3 differs from pinned commit f6120199e37b985e54ac7d2f604cccb632c9f616; these pins bind the captured bytes and metadata only.",
+    "Ed25519 signatures cover SHA256SUMS. Archive sizes agree with the release assets and stable manifest. Inner executable sizes and SHA-256 values are local measurements.",
+    "Only the linux-x64-musl CLI ran the synthetic smoke test, including one English scan. Other runtimes, broader OCR quality, Mach-O code-signature validity and notarisation remain untested.",
     "OCR target byte lengths are measured observations: YAML lengths also match GitHub release metadata, while FP16 ONNX target lengths have no authoritative upstream length pin; upstream FP32 source lengths come from recorded release metadata and observations.",
     "FP16 conversion was reproduced for the retained prerelease inputs and pinned toolchain only. The six FP32 files and six YAML files are held outside the package. Hugging Face originals were not contacted. The offline implementation used the inspected recipe without executing the upstream script.",
     "Exact licence texts are included only where the retained verified offline sources provide them: pinned root LICENSE-MIT and LICENSE-APACHE are included verbatim, and licenses/paddleocr-NOTICE.txt is preserved verbatim with a separate addendum; fallback-font OFL/Liberation texts and a complete Cargo dependency licence inventory are absent from the verified sources and were not invented.",

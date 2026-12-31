@@ -1,6 +1,6 @@
 # Architecture
 
-`pdf-plugin` wraps Darkline's headless CLI (`darkline`) behind `plugin-contract` v0.8.3 with manifest wire version
+`pdf-plugin` wraps Darkline's headless CLI (`darkline`) behind `plugin-contract` v0.8.4 with manifest wire version
 2 and exact host support for OpenCode `2.6.7`:
 
 1. **`src/index.ts`:** Validates the host (`assertHost`), parses options (`readOptions`), wires `DarklineRunner` and
@@ -11,7 +11,7 @@
    bytes, `-` stdin, `.git/`, and symlink escapes. A dangling symbolic link is refused in every mode, because opening
    one for writing would create its target wherever it points.
 3. **`src/provider/darkline.ts`:** Translates one typed request into the exact command line the pinned upstream clap
-   definitions accept (`anomalyco/darkline@9709f6dc7c790b9cce61b83821996efe228cff5f`, `apps/cli/src/cmd/`). The confined
+   definitions accept (`anomalyco/darkline@f6120199e37b985e54ac7d2f604cccb632c9f616`, `apps/cli/src/cmd/`). The confined
    absolute file is always the first positional, so `search FILE QUERY` and `find FILE [QUERY]` can never read a query
    as a path. Every handler confines a path exactly once and passes the absolute path on, so a relative `..` is never
    reinterpreted against a second base.
@@ -20,7 +20,7 @@
    `--`, scrubs child environment variables, bounds stdout (`maxOutputBytes`) and runtime (`timeoutMs`), and maps
    upstream exit statuses to contract
    `SourceError` codes while preserving structured `reader.error/1` code, message, confined file and hint without raw
-   argv. Stream commands (`text`, `words`, `grep`) parse strict NDJSON into one uniform `{schema, records}` envelope;
+   argv. Stream commands (`text`, `words`, `grep`, `hidden`) parse strict NDJSON into one uniform `{schema, records}` envelope;
    other JSON commands require one object with the command's expected schema. A command that answers with exit status 1
    as a normal answer, such as `grep` finding nothing, is told apart from a failure and returns an empty records array.
 5. **`src/validation.ts` and `src/handlers/`:** Validate every request in one place for previews and provider commits,
@@ -59,7 +59,7 @@ person's OpenCode permission rules. No method declares `effect: "ask"`.
 
 | Method | Upstream command | Positional order |
 |---|---|---|
-| `info` | `info`, `outline`, `forms`, `annotations`, `layers`, `attachments`, `fonts`, `standards`, `watermarks` | `FILE` |
+| `info` | `info`, `outline`, `forms`, `annotations`, `layers`, `attachments`, `fonts`, `standards`, `watermarks`, `hidden`, `signatures`, `links`, `scripts`, `images`, `models`, `blocks`, `scale show`, `takeoff` | `FILE` |
 | `text` | `text` (`--format plain\|markdown`) or `words` | `FILE` |
 | `search` | `search` / `find` / `grep` | `search FILE QUERY`, `find FILE [QUERY]`, `grep PATTERN FILE...` |
 | `diff` | `diff` / `textdiff` | `A B` |
@@ -69,6 +69,8 @@ person's OpenCode permission rules. No method declares `effect: "ask"`.
 | `form` | `form fill` (always with `--no-scripts`) or `form flatten` | `FILE` |
 | `redact` | `redact` | `FILE` with `--text`, `--pattern`, `--regex`, `--area`, `--id` |
 | `transform` | `split`, `merge`, `pages`, `rotate`, `crop`, `resize`, `compress`, `repair`, `images-to-pdf`, `nup`, `booklet`, `margins`, `greyscale`, `pdfa`, `watermarks --remove`, `accessibility-repair` | the inputs, with `-o` for the result |
+| `transform` | `overlay`, `replace-pages --match=label` | `ORIGINAL REVISED` with `-o` for the result |
+| `transform` | `edit-table --cell`, `measure add --kind=length` | `FILE` with `-o` for the result |
 
 ## Host neutrality
 
