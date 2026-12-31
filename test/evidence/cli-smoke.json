@@ -1,0 +1,517 @@
+{
+  "version": "1.9.14",
+  "executable": "8681a046da1de3dbfd5d2f0093bd78fa3850f0621ae74967e1f868d2ab98f073",
+  "inputs": {
+    "scan.pdf": "46798ecee4f14eca8ec4d6815b2504c37fd65de9576c750604767ccb162b8c86",
+    "revised.pdf": "c48a09290520a346fc8ed5203146dde2cdb0dd8b1f0b8bc050c2d9e9ae62255a",
+    "original.pdf": "627cda591990261e1eed0b543c1ef36400d2fadc870a587f9e8b46cf2c969e15"
+  },
+  "checks": [
+    {
+      "command": "info",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.info/1",
+      "records": 1
+    },
+    {
+      "command": "outline",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.outline/1",
+      "records": 1
+    },
+    {
+      "command": "forms",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.forms/1",
+      "records": 1
+    },
+    {
+      "command": "annotations",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.annotations/1",
+      "records": 1
+    },
+    {
+      "command": "layers",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.layers/1",
+      "records": 1
+    },
+    {
+      "command": "attachments",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.attachments/1",
+      "records": 1
+    },
+    {
+      "command": "fonts",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.fonts/1",
+      "records": 1
+    },
+    {
+      "command": "standards",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.standards/1",
+      "records": 1
+    },
+    {
+      "command": "watermarks",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.watermarks/1",
+      "records": 1
+    },
+    {
+      "command": "signatures",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.signatures/1",
+      "records": 1
+    },
+    {
+      "command": "links",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.links/1",
+      "records": 1
+    },
+    {
+      "command": "scripts",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.scripts/1",
+      "records": 1
+    },
+    {
+      "command": "images",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.images/1",
+      "records": 1
+    },
+    {
+      "command": "models",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.models/1",
+      "records": 1
+    },
+    {
+      "command": "blocks",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.blocks/1",
+      "records": 1
+    },
+    {
+      "command": "scale show",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.scale/1",
+      "records": 1
+    },
+    {
+      "command": "takeoff",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.takeoff/1",
+      "records": 1
+    },
+    {
+      "command": "text",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.text/1",
+      "records": 2
+    },
+    {
+      "command": "words",
+      "options": [
+        "--"
+      ],
+      "exit": 0,
+      "schema": "reader.words/1",
+      "records": 2
+    },
+    {
+      "command": "hidden",
+      "options": [],
+      "exit": 0,
+      "schema": "reader.hidden/1",
+      "records": 2
+    },
+    {
+      "command": "text",
+      "options": [
+        "--ocr"
+      ],
+      "exit": 0,
+      "schema": "reader.text/1",
+      "records": 1
+    },
+    {
+      "command": "text",
+      "options": [
+        "--ocr",
+        "--no-cache"
+      ],
+      "exit": 0,
+      "schema": "reader.text/1",
+      "records": 1
+    },
+    {
+      "command": "search",
+      "options": [],
+      "exit": 0,
+      "schema": "reader.search/1",
+      "records": 1
+    },
+    {
+      "command": "find",
+      "options": [
+        "--pattern"
+      ],
+      "exit": 0,
+      "schema": "reader.find/1",
+      "records": 1
+    },
+    {
+      "command": "grep",
+      "options": [
+        "--fixed-strings"
+      ],
+      "exit": 0,
+      "schema": "reader.grep/1",
+      "records": 2
+    },
+    {
+      "command": "diff",
+      "options": [],
+      "exit": 1,
+      "schema": "reader.diff/2",
+      "records": 1
+    },
+    {
+      "command": "textdiff",
+      "options": [],
+      "exit": 1,
+      "schema": "reader.textdiff/1",
+      "records": 1
+    },
+    {
+      "command": "diff",
+      "options": [
+        "--schema"
+      ],
+      "exit": 1,
+      "schema": "reader.diff/1",
+      "records": 1
+    },
+    {
+      "command": "render",
+      "options": [
+        "--width",
+        "--pages",
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.render/1",
+      "records": 1
+    },
+    {
+      "command": "export",
+      "options": [
+        "--to",
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.export/1",
+      "records": 1
+    },
+    {
+      "command": "export",
+      "options": [
+        "--to",
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.export/1",
+      "records": 1
+    },
+    {
+      "command": "export",
+      "options": [
+        "--to",
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.export/1",
+      "records": 1
+    },
+    {
+      "command": "export",
+      "options": [
+        "--to",
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.export/1",
+      "records": 1
+    },
+    {
+      "command": "overlay",
+      "options": [
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.overlay/1",
+      "records": 1
+    },
+    {
+      "command": "replace-pages",
+      "options": [
+        "-o",
+        "--match"
+      ],
+      "exit": 0,
+      "schema": "reader.replace-pages/1",
+      "records": 1
+    },
+    {
+      "command": "edit-table",
+      "options": [
+        "-o",
+        "--page",
+        "--table",
+        "--cell",
+        "--text"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "measure add",
+      "options": [
+        "-o",
+        "--kind",
+        "--page",
+        "--points",
+        "--unit"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "merge",
+      "options": [
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "pages",
+      "options": [
+        "-o",
+        "--pages"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "rotate",
+      "options": [
+        "-o",
+        "--degrees"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "compress",
+      "options": [
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "greyscale",
+      "options": [
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "nup",
+      "options": [
+        "-o",
+        "--per-sheet"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "booklet",
+      "options": [
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "margins",
+      "options": [
+        "-o",
+        "--all"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "metadata set",
+      "options": [
+        "-o",
+        "--title"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "stamp",
+      "options": [
+        "-o",
+        "--text"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "number",
+      "options": [
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "form fill",
+      "options": [
+        "-o",
+        "--no-scripts",
+        "--set"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "form flatten",
+      "options": [
+        "-o"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "redact",
+      "options": [
+        "-o",
+        "--remove-hidden",
+        "--text"
+      ],
+      "exit": 0,
+      "schema": "reader.write/1",
+      "records": 1
+    },
+    {
+      "command": "text",
+      "options": [],
+      "exit": 0,
+      "schema": "reader.text/1",
+      "records": 2
+    },
+    {
+      "command": "forms",
+      "options": [],
+      "exit": 0,
+      "schema": "reader.forms/1",
+      "records": 1
+    },
+    {
+      "command": "takeoff",
+      "options": [],
+      "exit": 0,
+      "schema": "reader.takeoff/1",
+      "records": 1
+    },
+    {
+      "command": "text",
+      "options": [],
+      "exit": 0,
+      "schema": "reader.text/1",
+      "records": 2
+    }
+  ],
+  "result": "pass"
+}

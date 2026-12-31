@@ -25,9 +25,13 @@ XLSX, but it does not edit those formats and does not connect to Notion or GWS.
   A ready response does not return an OCR model inventory or variant. If the selected directory lacks a detector or
   recogniser, `state` is `error` and `nextStep` names what to fix.
 - `tools.pdf.info` takes `file` and optional `sections` (`info`, `outline`, `forms`, `annotations`, `layers`,
-  `attachments`, `fonts`, `standards`, `watermarks`), `sizes`, `colors` and `standards`. It reads metadata, page count,
+  `attachments`, `fonts`, `standards`, `watermarks`, `hidden`, `signatures`, `links`, `scripts`, `images`, `models`,
+  `blocks`, `scale`, `takeoff`), `sizes`, `colors` and `standards`. It reads metadata, page count,
   dimensions, security, size breakdowns (`sizes`), colour inventories (`colors`), standards checks (`standards`), and
-  the requested sections.
+  the requested sections. Include `info` explicitly when requesting metadata with other sections. Darkline 1.9.14
+  reports hidden lines in `hidden.records` with page numbers, reasons and boxes. `signatures` inspects revisions
+  without establishing signer trust. `scripts` lists script metadata only. `models` lists embedded 3D models.
+  For technical drawings, inspect `scale` first and read `takeoff.rows` for quantities and units.
 - `tools.pdf.text` takes `file` and optional `pages`, `format` (`plain` default, `markdown` or `words`), `layout`,
   `ocr` (`off`, `auto` or `force`), `lang`, `fast` and `dpi`. It extracts plain text, Markdown, layout-preserved text,
   or word coordinates. Structured `text`/`words` calls stream `reader.text/1`/`reader.words/1` records in one envelope
@@ -96,8 +100,15 @@ form field values, metadata and header/footer text exactly, within the preview l
   `rotate`, `crop`, `resize` (`size`), `compress` (`quality` with `images`, optional `linearize`), `repair` (`checkOnly`
   reports without writing),
   `images_to_pdf`, `nup`, `booklet`, `margins`, `greyscale`, `pdfa` (`checkOnly` checks preflight without writing),
-  remove_watermarks, and `accessibility_repair`. Only `merge` and `images_to_pdf` accept more than one input file;
-  every other transform takes exactly one. `split` mirrors upstream: `{n}` is zero-padded to the part count
+  `op: "remove_watermarks"`, `accessibility_repair`, `overlay`, `replace_pages`, `op: "edit_cell"` and `measure_length`.
+  `overlay` and `replace_pages` require exactly `[original, revised]`. An overlay is a raster comparison with old
+  ink red and new ink blue. Replacement matches labels and preserves original markups. Check unmatched pages and
+  size differences. `merge` and `images_to_pdf` accept several inputs. Other operations take one.
+  For `op: "edit_cell"`, supply `cell: {page: 2, table: 1, row: 5, column: 2, text: "48 units"}`. Use 1-based indices
+  and one non-empty line up to 300 characters. Verify the table layout and read the result back. Use `redact`
+  for sensitive text. For `measure_length`, pass `length: {page: 1, x1: 60, y1: 72, x2: 132, y2: 72, unit: "in"}`.
+  Coordinates are page points from the top left. The unit applies on uncalibrated pages. Check `takeoff` afterwards.
+  `split` mirrors upstream: `{n}` is zero-padded to the part count
   (`part-01.pdf`..`part-12.pdf`), `{start}`/`{end}` are real source page numbers, placeholders may repeat, and the
   default template is `{stem}-{n}.pdf`. `every`, `at` and `ranges` are mutually exclusive (`every: 0` behaves as 1);
   more than one part needs `{n}` or `{start}`, single-part templates may omit them, and the preview lists every

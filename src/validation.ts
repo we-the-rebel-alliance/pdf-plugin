@@ -1152,9 +1152,20 @@ export function resolveTransformRequest(workspace: Workspace, raw: TransformRequ
   const files = raw.files.map((item) => confinePath(workspace, item, "read"))
   const op = raw.op
   if (typeof op !== "string") throw inputInvalid("A transform operation is required", "Use a listed transform operation.")
-  const multiInput = op === "merge" || op === "images_to_pdf"
-  if (!multiInput && files.length !== 1) {
-    throw inputInvalid(`"${op}" takes exactly one input file`, "Pass one workspace input file; only merge and images_to_pdf accept several.")
+  const pair = op === "overlay" || op === "replace_pages"
+  if (pair && files.length !== 2) {
+    throw inputInvalid(`"${op}" takes exactly two input files`, "Pass the original PDF first and the revised PDF second.")
+  }
+  if (!pair && op !== "merge" && op !== "images_to_pdf" && files.length !== 1) {
+    throw inputInvalid(`"${op}" takes exactly one input file`, "Pass one workspace input file.")
+  }
+  if ((raw.cell !== undefined && op !== "edit_cell") || (raw.length !== undefined && op !== "measure_length")) {
+    throw inputInvalid("The cell or length option does not match the transform", "Use cell only with edit_cell and length only with measure_length.")
+  }
+  if (pair || op === "edit_cell" || op === "measure_length") {
+    const fields = ["op", "files", "outPath", "review", "cell", "length"]
+    const extra = Object.keys(raw).find((key) => !fields.includes(key))
+    if (extra !== undefined) throw inputInvalid(`"${extra}" does not apply to "${op}"`, "Omit unrelated transform options.")
   }
   pageFlags(raw.pages)
   if (raw.deletePages !== undefined) {
@@ -1208,6 +1219,26 @@ export function resolveTransformRequest(workspace: Workspace, raw: TransformRequ
         output: resolved.output,
         overwrites: resolved.split.overwrites,
       }
+    }
+    case "overlay":
+    case "replace_pages":
+      break
+    case "edit_cell": {
+      const cell = raw.cell
+      if (!cell || ![cell.page, cell.table, cell.row, cell.column].every((n) => Number.isSafeInteger(n) && n >= 1 && n <= 2147483647)) {
+        throw inputInvalid("edit_cell needs a valid cell location", "Pass 1-based page, table, row and column numbers in cell.")
+      }
+      boundedText(cell.text, "replacement cell value")
+      break
+    }
+    case "measure_length": {
+      const length = raw.length
+      if (!length || !Number.isSafeInteger(length.page) || length.page < 1 || length.page > 2147483647 ||
+        ![length.x1, length.y1, length.x2, length.y2].every((n) => Number.isFinite(n) && n >= 0 && n <= 1000000) ||
+        (length.x1 === length.x2 && length.y1 === length.y2) || !["pt", "in", "ft", "mm", "cm", "m", "yd"].includes(length.unit)) {
+        throw inputInvalid("measure_length needs a valid dimension", "Pass a 1-based page, two distinct points in page space and a supported unit in length.")
+      }
+      break
     }
     case "merge": {
       if (raw.outline !== undefined && !["keep", "files", "none"].includes(raw.outline)) throw inputInvalid("outline must be keep, files or none", "Use keep, files or none.")

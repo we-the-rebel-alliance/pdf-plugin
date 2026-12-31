@@ -1,5 +1,17 @@
 # Testing
 
+CI checks the archive and executable digests for Darkline 1.9.14, then downloads and verifies the 12 model files.
+To repeat the native tests locally, set `DARKLINE_BIN` to the verified executable and `DARKLINE_TEST_MODELS`
+to the directory containing the model folders, then run `npm test`. The native tests read back the form, redaction,
+hidden text, table cell, carried markup and measurement, validate the PDF overlay and check the input bytes.
+The OCR test renders a synthetic label, builds an image-only PDF, checks that plain extraction returns no text
+and requires OCR to recover the label. The release measurements and CLI smoke summary are in `test/evidence/`.
+
+The generic conformance worker has no local Darkline executable, so it reports six `T1.replay-safe` warnings.
+CI tests these cases in `test/host/act.test.ts` with the pinned executable. Each registered action runs once
+and then receives the same `planId` again. The test compares the answers, output inode and change time, and
+the original PDF bytes. The drawing tests cover both calibrated and uncalibrated measurements.
+
 The tests prove path confinement, subprocess hygiene, schema validation, grant verification, optional OCR handling,
 effect-free previews, synthetic file changes and real OpenCode 2.6.7 host loading. They use synthetic files, a strict
 fake `darkline` CLI whose command table mirrors the pinned upstream clap definitions, and disposable temporary stores.
@@ -23,7 +35,7 @@ npm test
 | `test/unit/provider-parity.test.ts` | the upstream clap parity of the exposed subset: `search`/`find` placing the confined file first, streamed `text`/`words`/`grep` schemas and uniform grep no-match envelopes, `render` format inference and sizing conflicts, `export` options and unsupported `json` refusal, `form fill --no-scripts`, `redact` options and hidden-copy warnings, `annotate add`/`link add`/`metadata set`, `diff` change/visual/text modes, `resize --size`, `compress --quality`, `repair --check`, and `split` templates |
 | `test/unit/manifest.test.ts` | manifest wire version 2 validity, 17 methods, 6 actions, action effects, reversibility declarations, titled inputs, inner output schemas, tool description and namespace budgets, no sign-in and exact 2.6.7 pins |
 | `test/unit/notice.test.ts` | every package inlined into the bundle has its licence in `NOTICE` |
-| `test/unit/native-assets.test.ts` | host-supplied native asset boundary, unchanged `manifest/darkline.json`, pinned CLI archives and executables, OCR targets and upstream FP32 sources, source-revision/run/manifest identities, conversion toolchain and recipe, immutable verbatim notices, licence texts, addendum correction, package file list and documentation pins |
+| `test/unit/native-assets.test.ts` | host-supplied native asset boundary, `manifest/darkline.json`, pinned CLI archives and executables, OCR targets and upstream FP32 sources, source-revision/run/manifest identities, conversion toolchain and recipe, immutable verbatim notices, licence texts, addendum correction, package file list and documentation pins |
 | `test/unit/lockfile.test.ts` | no installed `cross-spawn` below 7.1.0, and zero `git+ssh:` resolutions |
 | `test/unit/telemetry.test.ts` | `register()` telemetry wiring on tools-only `status` calls with a disposable data root |
 | `test/unit/skills.test.ts` | `skills/pdf/SKILL.md` frontmatter parsing, registration, citation guidance, optional OCR, permission guidance and workspace limits |

@@ -1,18 +1,18 @@
 # Third-Party Notices
 
-For the beta, `pdf-plugin` uses host-supplied native assets only. The plugin tarball does not contain and the
+`pdf-plugin` uses host-supplied native assets only. The plugin tarball does not contain and the
 GitHub Release does not attach any `darkline` CLI archive or binary, or any PP-OCR model file. The host installs
 `darkline` and, when OCR is wanted, the pinned FP16 PP-OCR models. [manifest/native-assets.json](manifest/native-assets.json)
 records the pinned identity of every CLI archive and inner executable, every OCR target and upstream FP32 source, the
 source revision and offline verification identities, the conversion toolchain and recipe, and the immutable upstream
-notice and licence texts. [manifest/darkline.json](manifest/darkline.json) remains the unchanged runtime and model pin.
+notice and licence texts. [manifest/darkline.json](manifest/darkline.json) is the runtime and model pin.
 
 ## Darkline (`anomalyco/darkline`)
 
 - Repository: https://github.com/anomalyco/darkline
-- Release: `v1.2.0` (version `1.2.0`), release ID `489568801`, lightweight tag, `immutable=false`
-- Pinned commit: `9709f6dc7c790b9cce61b83821996efe228cff5f`
-- Pinned tree: `336ddc4682a37a5e5c741080d34ee0874fa79763`
+- Release: `v1.9.14` (version `1.9.14`), release ID `504661055`, lightweight tag, `immutable=false`
+- Pinned commit: `f6120199e37b985e54ac7d2f604cccb632c9f616`
+- Pinned tree: `29e81c2ee09eba1387a9bbf740f0fff1f1d1b868`
 - Workspace licence: `MIT OR Apache-2.0` (`Cargo.toml`, rust-version `1.99.1`)
 - Exact upstream licence texts, copied verbatim from the pinned root:
   - [licenses/darkline-LICENSE-MIT.txt](licenses/darkline-LICENSE-MIT.txt): 1,064 bytes, SHA-256
@@ -24,26 +24,26 @@ notice and licence texts. [manifest/darkline.json](manifest/darkline.json) remai
 - [licenses/darkline-NOTICE.txt](licenses/darkline-NOTICE.txt): plugin-authored summary naming key crates and bounded
   fallback fonts. The exact fallback-font OFL 1.1 and Liberation Font License texts and a complete Cargo dependency
   licence inventory are not present in the retained verified offline sources; they are not invented or included here.
-- Offline verification evidence: 39,278 bytes, SHA-256
-  `461ed5d69020617aad349fc4abb4bf5fdc42e6d8c42c2619c096973beceabfc3`, result `pass`.
+- Offline verification evidence: 8,680 bytes, SHA-256
+  `d63726781f24a95b0b2bf624a5676eac94f9784409626e8add4dee463b9158f1`, result `pass`.
 
 ### CLI archives and executables
 
-Each v1.2.0 archive contains exactly one regular root member `darkline` at mode `0755` and no licence or notice file.
-Archive sizes and digests are covered by the Ed25519-signed `SHA256SUMS` (2,167 bytes, SHA-256
-`eb7588466ae77c483e9d789b26734a5d9741619b747913443d90bfbd64aac2f4`) anchored by `.github/release/signing.pub`
+Each v1.9.14 archive contains exactly one regular root member `darkline` at mode `0755` and no licence or notice file.
+Archive digests are covered by the Ed25519-signed `SHA256SUMS` (2,187 bytes, SHA-256
+`bd53d9842dc988553a201324031cb537e1ffbdc158c33822b76ddf39131f8fc4`) anchored by `.github/release/signing.pub`
 (SHA-256 `72a7f6f1fc75173fad538d96799c0cc788f9b020c9f3ab6d0fb5b55eda9347e9`, OpenSSH fingerprint
 `SHA256:SF7/UhdEieZA4cy8qN537TI2H9LbORIloa5xK89sRkM`). Inner executable sizes and digests are recorded
-observations. A separate offline smoke test ran only the `linux-x64-musl` executable. It made 46 confined CLI
-invocations with synthetic fixtures and no OCR models. Evidence SHA-256:
-`6cba7762e771de198d9ab9b4ee77124bb6fc572efffc01f7985bf8108c162833`.
+observations. A separate offline smoke test ran only the `linux-x64-musl` executable. It made 55 confined CLI
+invocations with synthetic fixtures, including an English scan with PP-OCR. Evidence SHA-256:
+`8e55a5959c886c8e3d08aa82eb3f2197474af19759f6b90ac741f49540e1b7cd`.
 
 | Target | Triple | Archive | Archive bytes | Archive SHA-256 | `darkline` bytes | `darkline` SHA-256 |
 |---|---|---|---:|---|---:|---|
-| `linux-x64-musl` | `x86_64-unknown-linux-musl` | `darkline-1.2.0-linux-x64-musl.tar.gz` | 23561110 | `e7f681818c94a7b03d9783c211452e1718d290c5eacc29527a793d2f34cf019e` | 61552592 | `a385a34fef4bcb9b3c2ebc6375a4e57579617ac4e0ee3de0c6199c3e51291806` |
-| `linux-arm64-musl` | `aarch64-unknown-linux-musl` | `darkline-1.2.0-linux-arm64-musl.tar.gz` | 21914615 | `79d1adb206acbabd45ece10065a422ac9fbbfec55be16e53324721ccb79d0b90` | 55444104 | `723de978536a168b36e297611a56ea134398a2d2e3ea10f351791571354573aa` |
-| `darwin-arm64` | `aarch64-apple-darwin` | `darkline-1.2.0-darwin-arm64.tar.gz` | 19710517 | `292e0e37ca522dbcc299547cb9dadc2c6b00840aaab381c137d29d82e2514503` | 50419536 | `d1bf38e4ed5e38d90ce4d55b4262abb7ece6f940f04023a24cd2e216c589f189` |
-| `darwin-x64` | `x86_64-apple-darwin` | `darkline-1.2.0-darwin-x64.tar.gz` | 21983433 | `e7e6b659a444468aa6559955e4b7f5d1a52d5d00e232465ffea2af8b983fb132` | 55769840 | `2919d05e968a300ae27baf2ea76a0a9e26f5fd0fd1f32b4de731376a104b823b` |
+| `linux-x64-musl` | `x86_64-unknown-linux-musl` | `darkline-1.9.14-linux-x64-musl.tar.gz` | 32840635 | `6717e210654e20b2afa94e0b584c802fc28212c37b91e5fb93ce77246717517e` | 85528248 | `8681a046da1de3dbfd5d2f0093bd78fa3850f0621ae74967e1f868d2ab98f073` |
+| `linux-arm64-musl` | `aarch64-unknown-linux-musl` | `darkline-1.9.14-linux-arm64-musl.tar.gz` | 30345236 | `9b3c8012c5a1e322dfc77da079cfee934ec70860c991e7f50f86f278c501ec99` | 75591568 | `c7c0f0d4500b94e48b20b838491b0660619d01a586f562d32f2cf6864a26e0f6` |
+| `darwin-arm64` | `aarch64-apple-darwin` | `darkline-1.9.14-darwin-arm64.tar.gz` | 27493589 | `efd683e5f8f800ec13fcee78535186297a24a0ab37b04df00e4b6a3730a753ad` | 69497168 | `a309b3c10428f558791cf3874282e9c7f8351c62b1b93bf24a85f29cf78d65a4` |
+| `darwin-x64` | `x86_64-apple-darwin` | `darkline-1.9.14-darwin-x64.tar.gz` | 30959576 | `1367dde5941bce74ded0436c122572c849b7fd311572f197df064ddb749583e4` | 78765696 | `7c5033cc00f1481b87914eeb7a84aea3c434e292eee6ab8178d1afe3e11661c8` |
 
 The Linux musl targets are static with no program interpreter or shared library dependency; the Darwin targets are
 Mach-O dynamic executables with a code-signature load command present. The checks did not cover Darwin code-signature
@@ -65,7 +65,7 @@ not attached to the plugin GitHub Release.
   `e7d7665077d905f73aedbf7ef268e06a445056a70d74f1613023dc370cb1d94e`, git blob
   `5fc887ec518bcdabd945c5339fedaa9a40ccc296`.
 - Addendum [licenses/paddleocr-NOTICE-ADDENDUM.md](licenses/paddleocr-NOTICE-ADDENDUM.md): 2,958 bytes, SHA-256
-  `e3e974b3ee1814bd1ac307f942d7c7f807bfaf5d22cc2de9ec0d7e85a9824b9f`. It corrects the upstream notice's conversion
+  `bc97b3179eeb8f6ecb72d2e17efa9c2b7af6f2cb19cbdc962c0c1b4b59972e7a`. It corrects the upstream notice's conversion
   description, which omits `disable_shape_infer=True`, and records the pinned toolchain without editing the verbatim
   notice.
 - The upstream `models/ocr` tree contains the notice and no full Apache-2.0 licence file. The exact Apache-2.0 text

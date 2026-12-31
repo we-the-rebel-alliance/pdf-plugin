@@ -110,6 +110,14 @@ test("the runner's allowlist refuses a flag the pinned command does not take", a
       [["annotate", "add"], "--kind=note"],
       [["link", "add"], "--url=https://x"],
       [["metadata", "set"], "--action=set"],
+      [["signatures"], "--eutl-refresh"],
+      [["signatures"], "--trust-root=roots.pem"],
+      [["images"], "--extract=images"],
+      [["takeoff"], "--output=rows.csv"],
+      [["edit-table"], "--in-place"],
+      [["edit-table"], "--delete"],
+      [["replace-pages"], "--append-unmatched"],
+      [["overlay"], "--password-old-file=secret"],
     ]
     for (const [command, flag] of rejected) {
       await assert.rejects(
@@ -256,6 +264,13 @@ test("runJson validates command schemas and stream shapes while grep keeps a uni
         isSourceError("UNAVAILABLE"),
         stdout,
       )
+    }
+    for (const stdout of [
+      '{"schema":"reader.hidden/1","page":0,"lines":[]}',
+      '{"schema":"reader.hidden/1","page":1,"lines":null}',
+      '{"schema":"reader.hidden/1","page":1,"lines":[]}\n{"schema":"reader.text/1","page":2,"text":"wrong"}',
+    ]) {
+      await assert.rejects(() => withOutput(stdout).runJson({ command: ["hidden"], positionals: [doc], cwd: dir }), isSourceError("UNAVAILABLE"))
     }
     const text = await withOutput('{"schema":"reader.text/1","page":1,"text":"hello"}\n').runJson({
       command: ["text"],

@@ -1,6 +1,6 @@
 /**
  * CLI parity and argument-position tests against the pinned upstream clap definitions
- * (`anomalyco/darkline@9709f6dc7c790b9cce61b83821996efe228cff5f`, `apps/cli/src/cmd/`).
+ * (`anomalyco/darkline@f6120199e37b985e54ac7d2f604cccb632c9f616`, `apps/cli/src/cmd/`).
  *
  * Every test drives the real provider through the real `execFile` runner into the strict fake binary, so the assertions
  * are about the command line the upstream CLI would actually accept, not about a string the plugin happens to build.
@@ -986,7 +986,7 @@ test("export passes documented upstream options and rejects the unsupported json
   }
 })
 
-test("Darkline 1.2 info flags, standards/watermarks sections, webp/dark-pages render, linearize compress, and layout/standards transforms match upstream CLI", async () => {
+test("Darkline info flags, standards/watermarks sections, webp/dark-pages render, linearize compress, and layout/standards transforms match upstream CLI", async () => {
   const h = harness()
   try {
     const info = (await h.provider.info(h.workspace, {

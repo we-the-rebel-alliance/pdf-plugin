@@ -2,7 +2,7 @@
  * Darkline CLI provider: translates typed `PdfProvider` requests into confined, validated `darkline` invocations.
  *
  * The positional order and every flag are the pinned upstream clap definitions' own
- * (`anomalyco/darkline@9709f6dc7c790b9cce61b83821996efe228cff5f`, `apps/cli/src/cmd/`):
+ * (`anomalyco/darkline@f6120199e37b985e54ac7d2f604cccb632c9f616`, `apps/cli/src/cmd/`):
  *
  * - `search FILE QUERY` (`cmd/search.rs`) and `find FILE [QUERY]` (`cmd/find.rs`) take the PDF first and the query
  *   second. The confined file path is always the first positional, so a query can never be read as a file.
@@ -40,6 +40,7 @@ import {
 } from "../validation.ts"
 import type { DarklineRunner } from "./runner.ts"
 import { beginCommitStage, type CommitStage, type FinalMapping } from "./staging.ts"
+import { INFO_SECTIONS } from "./types.ts"
 import type {
   AnnotateRequest,
   BinaryStatus,
@@ -209,7 +210,8 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
         throw invalid("sizes, colors and standards belong to the info section", 'Include "info" in sections or omit sections.')
       }
       const out: Record<string, unknown> = { file }
-      for (const section of sections) {
+      for (const section of new Set(sections)) {
+        if (!INFO_SECTIONS.includes(section)) throw invalid("Unknown inspection section", "Use a listed PDF inspection section.")
         const flags: string[] = []
         if (section === "info") {
           if (req.sizes === true) flags.push("--sizes")
@@ -217,7 +219,7 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
           if (req.standards === true) flags.push("--standards")
         }
         out[section] = await runner.runJson({
-          command: [section],
+          command: section === "scale" ? ["scale", "show"] : [section],
           flags,
           positionals: [file],
           cwd: workspace.directory,
@@ -532,6 +534,36 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
         const positionals = resolved.files.map((file) => file.absolute)
         let command: string[]
         switch (req.op) {
+          case "overlay":
+            command = ["overlay"]
+            break
+          case "replace_pages":
+            command = ["replace-pages"]
+            flags.push("--match=label")
+            break
+          case "edit_cell": {
+            const cell = req.cell
+            if (!cell) throw invalid("Missing table cell", "Pass cell with the location and new text.")
+            command = ["edit-table"]
+            flags.push(`--page=${cell.page}`, `--table=${cell.table}`, `--cell=${cell.row},${cell.column}`, `--text=${cell.text}`)
+            break
+          }
+          case "measure_length": {
+            const length = req.length
+            if (!length) throw invalid("Missing dimension", "Pass length with the page, points and unit.")
+            // Darkline rejects --unit on a calibrated page. Read the actual page from the reviewed input.
+            const scale = await runner.runJson({
+              command: ["scale", "show"], flags: [`--pages=${length.page}`], positionals, cwd: workspace.directory, signal,
+            })
+            const page = Array.isArray(scale.pages) && scale.pages.length === 1 ? scale.pages[0] : undefined
+            if (page?.page !== length.page || typeof page.calibrated !== "boolean") {
+              throw unavailable("Darkline did not report the requested page scale", "Check the page and inspect its scale before measuring.")
+            }
+            command = ["measure", "add"]
+            flags.push("--kind=length", `--page=${length.page}`, `--points=${length.x1},${length.y1};${length.x2},${length.y2}`)
+            if (!page.calibrated) flags.push(`--unit=${length.unit}`)
+            break
+          }
           case "merge": {
             if (req.outline !== undefined) flags.push(`--outline=${req.outline}`)
             command = ["merge"]

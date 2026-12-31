@@ -2,7 +2,7 @@
 
 This addendum accompanies the verbatim upstream notice in `licenses/paddleocr-NOTICE.txt`. That notice is
 byte-identical to `models/ocr/NOTICE.txt` at pinned `anomalyco/darkline` commit
-`9709f6dc7c790b9cce61b83821996efe228cff5f` (1,729 bytes, SHA-256
+`f6120199e37b985e54ac7d2f604cccb632c9f616` (1,729 bytes, SHA-256
 `e7d7665077d905f73aedbf7ef268e06a445056a70d74f1613023dc370cb1d94e`, git blob
 `5fc887ec518bcdabd945c5339fedaa9a40ccc296`). It is preserved verbatim and must not be edited. This addendum records
 a correction and additional provenance without changing the upstream notice.

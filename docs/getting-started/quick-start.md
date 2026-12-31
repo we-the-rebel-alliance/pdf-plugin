@@ -6,7 +6,7 @@ Configure `pdf-plugin` in `opencode.jsonc`:
 {
   "plugins": [
     {
-      "package": "github:we-the-rebel-alliance/pdf-plugin#v0.0.7",
+      "package": "github:we-the-rebel-alliance/pdf-plugin#v0.0.8",
       "options": {
         "access": "all"
       }

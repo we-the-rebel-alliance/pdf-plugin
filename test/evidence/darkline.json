@@ -1,0 +1,234 @@
+{
+  "kind": "darkline-cli-release-verification-evidence",
+  "reportVersion": 1,
+  "result": "pass",
+  "upstream": {
+    "repository": "anomalyco/darkline",
+    "version": "1.9.14",
+    "tag": "v1.9.14",
+    "commit": "f6120199e37b985e54ac7d2f604cccb632c9f616",
+    "tree": "29e81c2ee09eba1387a9bbf740f0fff1f1d1b868",
+    "releaseId": 504661055,
+    "releaseImmutable": false,
+    "tagType": "lightweight",
+    "license": "MIT OR Apache-2.0",
+    "rustToolchain": "1.99.1",
+    "signingKey": {
+      "path": ".github/release/signing.pub",
+      "gitBlobSha1": "fb3f87f2c89b2afc95f169535edd6a1a7807811b",
+      "bytes": 113,
+      "sha256": "72a7f6f1fc75173fad538d96799c0cc788f9b020c9f3ab6d0fb5b55eda9347e9",
+      "type": "Ed25519",
+      "opensshFingerprint": "SHA256:SF7/UhdEieZA4cy8qN537TI2H9LbORIloa5xK89sRkM"
+    }
+  },
+  "stableManifest": {
+    "file": "manifest-cli.json",
+    "schema": 1,
+    "sequence": 68,
+    "publishedAt": "2026-12-30T23:42:30Z",
+    "version": "1.9.14",
+    "rolloutPercent": 100,
+    "bytes": 4006,
+    "sha256": "589b308c5d5466b86a43356901e6c8d9dde4aeb6ab12edb55d916c38e20e05c2",
+    "targetCount": 13,
+    "requiredTargetKeys": [
+      "darwin-arm64",
+      "darwin-x64",
+      "linux-arm64-musl",
+      "linux-x64-musl"
+    ]
+  },
+  "cli": {
+    "packaging": {
+      "path": "scripts/package-cli.sh",
+      "gitBlobSha1": "47e258c3efb918be992f8588c667fb692a8937f3",
+      "bytes": 2040,
+      "sha256": "ffcf8061cbcc2b5ba21ac8783f49109f947ab08866272afbfa612e324418560b",
+      "archiveMemberPath": "darkline",
+      "archiveMemberMode": "0755",
+      "archiveMemberCount": 1,
+      "archiveLicenseOrNoticeFiles": []
+    },
+    "signedSums": {
+      "file": "SHA256SUMS",
+      "bytes": 2187,
+      "sha256": "bd53d9842dc988553a201324031cb537e1ffbdc158c33822b76ddf39131f8fc4",
+      "payloadEntries": 22,
+      "rawSignature": {
+        "file": "SHA256SUMS.sig",
+        "bytes": 64,
+        "sha256": "67058ff147f4eab74a63e8f98a371882e706fb25fba1949b1b41c46b37d018ff",
+        "algorithm": "Ed25519 over SHA256SUMS bytes",
+        "verified": true
+      },
+      "sshSignature": {
+        "file": "SHA256SUMS.sshsig",
+        "bytes": 310,
+        "sha256": "a236a113bd4fcc1593ed3c97642c18620f8c034f7ba11d790174bee64de12ae3",
+        "namespace": "anomaly.darkline",
+        "hashAlgorithm": "sha512",
+        "verified": true
+      },
+      "signingKeyPath": ".github/release/signing.pub"
+    },
+    "targets": {
+      "linux-x64-musl": {
+        "triple": "x86_64-unknown-linux-musl",
+        "static": true,
+        "manifestKey": "linux-x64-musl",
+        "archive": {
+          "name": "darkline-1.9.14-linux-x64-musl.tar.gz",
+          "assetId": 974750571,
+          "bytes": 32840635,
+          "sha256": "6717e210654e20b2afa94e0b584c802fc28212c37b91e5fb93ce77246717517e",
+          "pinKind": "upstream-release-asset-and-signed-sha256sums",
+          "format": "gzip-tar",
+          "tarUncompressedBytes": 85534720,
+          "memberCount": 1,
+          "licenseOrNoticeFiles": []
+        },
+        "executable": {
+          "path": "darkline",
+          "mode": "0755",
+          "bytes": 85528248,
+          "sha256": "8681a046da1de3dbfd5d2f0093bd78fa3850f0621ae74967e1f868d2ab98f073",
+          "pinKind": "observation-not-separately-published-upstream",
+          "format": "ELF",
+          "arch": "x86_64",
+          "bits": 64,
+          "endian": "little",
+          "fileType": "ET_DYN",
+          "staticObserved": true,
+          "dynamicInterpreter": null,
+          "neededLibraries": [],
+          "hasCodeSignature": false
+        },
+        "pluginNativeWorkflowBuilds": true,
+        "releaseAttached": false
+      },
+      "linux-arm64-musl": {
+        "triple": "aarch64-unknown-linux-musl",
+        "static": true,
+        "manifestKey": "linux-arm64-musl",
+        "archive": {
+          "name": "darkline-1.9.14-linux-arm64-musl.tar.gz",
+          "assetId": 974750574,
+          "bytes": 30345236,
+          "sha256": "9b3c8012c5a1e322dfc77da079cfee934ec70860c991e7f50f86f278c501ec99",
+          "pinKind": "upstream-release-asset-and-signed-sha256sums",
+          "format": "gzip-tar",
+          "tarUncompressedBytes": 75601920,
+          "memberCount": 1,
+          "licenseOrNoticeFiles": []
+        },
+        "executable": {
+          "path": "darkline",
+          "mode": "0755",
+          "bytes": 75591568,
+          "sha256": "c7c0f0d4500b94e48b20b838491b0660619d01a586f562d32f2cf6864a26e0f6",
+          "pinKind": "observation-not-separately-published-upstream",
+          "format": "ELF",
+          "arch": "arm64",
+          "bits": 64,
+          "endian": "little",
+          "fileType": "ET_EXEC",
+          "staticObserved": true,
+          "dynamicInterpreter": null,
+          "neededLibraries": [],
+          "hasCodeSignature": false
+        },
+        "pluginNativeWorkflowBuilds": true,
+        "releaseAttached": false
+      },
+      "darwin-arm64": {
+        "triple": "aarch64-apple-darwin",
+        "static": false,
+        "manifestKey": "macos-arm64",
+        "archive": {
+          "name": "darkline-1.9.14-darwin-arm64.tar.gz",
+          "assetId": 974748707,
+          "bytes": 27493589,
+          "sha256": "efd683e5f8f800ec13fcee78535186297a24a0ab37b04df00e4b6a3730a753ad",
+          "pinKind": "upstream-release-asset-and-signed-sha256sums",
+          "format": "gzip-tar",
+          "tarUncompressedBytes": 69498880,
+          "memberCount": 1,
+          "licenseOrNoticeFiles": []
+        },
+        "executable": {
+          "path": "darkline",
+          "mode": "0755",
+          "bytes": 69497168,
+          "sha256": "a309b3c10428f558791cf3874282e9c7f8351c62b1b93bf24a85f29cf78d65a4",
+          "pinKind": "observation-not-separately-published-upstream",
+          "format": "Mach-O",
+          "arch": "arm64",
+          "bits": 64,
+          "endian": "little",
+          "fileType": "MH_EXECUTE",
+          "staticObserved": false,
+          "dynamicInterpreter": "/usr/lib/dyld",
+          "neededLibraries": [
+            "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+            "/System/Library/Frameworks/Vision.framework/Versions/A/Vision",
+            "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libiconv.2.dylib",
+            "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+            "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+            "/usr/lib/libobjc.A.dylib"
+          ],
+          "hasCodeSignature": true
+        },
+        "pluginNativeWorkflowBuilds": false,
+        "releaseAttached": false
+      },
+      "darwin-x64": {
+        "triple": "x86_64-apple-darwin",
+        "static": false,
+        "manifestKey": "macos-x64",
+        "archive": {
+          "name": "darkline-1.9.14-darwin-x64.tar.gz",
+          "assetId": 974748704,
+          "bytes": 30959576,
+          "sha256": "1367dde5941bce74ded0436c122572c849b7fd311572f197df064ddb749583e4",
+          "pinKind": "upstream-release-asset-and-signed-sha256sums",
+          "format": "gzip-tar",
+          "tarUncompressedBytes": 78767616,
+          "memberCount": 1,
+          "licenseOrNoticeFiles": []
+        },
+        "executable": {
+          "path": "darkline",
+          "mode": "0755",
+          "bytes": 78765696,
+          "sha256": "7c5033cc00f1481b87914eeb7a84aea3c434e292eee6ab8178d1afe3e11661c8",
+          "pinKind": "observation-not-separately-published-upstream",
+          "format": "Mach-O",
+          "arch": "x86_64",
+          "bits": 64,
+          "endian": "little",
+          "fileType": "MH_EXECUTE",
+          "staticObserved": false,
+          "dynamicInterpreter": "/usr/lib/dyld",
+          "neededLibraries": [
+            "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+            "/System/Library/Frameworks/Vision.framework/Versions/A/Vision",
+            "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libiconv.2.dylib",
+            "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+            "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+            "/usr/lib/libobjc.A.dylib"
+          ],
+          "hasCodeSignature": true
+        },
+        "pluginNativeWorkflowBuilds": false,
+        "releaseAttached": false
+      }
+    }
+  }
+}

@@ -2,8 +2,8 @@
  * Deterministic test helpers: a fake `PdfProvider`, a fake `darkline` executable that validates its own command line
  * against the pinned upstream clap definitions, and `MethodCall` wiring.
  *
- * The fake binary is deliberately strict. It knows every command path and every flag
- * `anomalyco/darkline@9709f6dc7c790b9cce61b83821996efe228cff5f` accepts (`apps/cli/src/cmd/`), the positional arity
+ * The fake binary is deliberately strict. It models the plugin's subset of commands and flags from
+ * `anomalyco/darkline@f6120199e37b985e54ac7d2f604cccb632c9f616` (`apps/cli/src/cmd/`), the positional arity
  * of each, and the positional order, so a wrong flag, a wrong flag spelling, or a query passed before the file makes it
  * exit with clap's own `invalid_argument` status 2 rather than answering. A test that only checks the arguments the
  * plugin produced could pass while the real CLI rejected them; this one cannot.
@@ -36,6 +36,30 @@ export const READY_OCR: OcrStatus = {
   ],
   ready: true,
   complete: true,
+}
+
+/** Build a valid single-page PDF 1.4 containing literal text lines for real-binary tests. */
+export function makeMinimalPdf(lines: readonly string[], extraContent = ""): Buffer {
+  const stream = ["BT", "/F1 12 Tf", "72 720 Td", ...lines.flatMap((line, i) => (i === 0 ? [`(${line}) Tj`] : ["0 -20 Td", `(${line}) Tj`])), "ET", extraContent].join("\n")
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    `5 0 obj\n<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream\nendobj\n`,
+  ]
+  const chunks: Buffer[] = [Buffer.from("%PDF-1.4\n")]
+  const offsets: number[] = [0]
+  let offset = chunks[0]?.length ?? 0
+  for (const obj of objects) {
+    offsets.push(offset)
+    const buf = Buffer.from(obj)
+    chunks.push(buf)
+    offset += buf.length
+  }
+  const xref = [`xref\n0 ${offsets.length}\n0000000000 65535 f \n`, ...offsets.slice(1).map((pos) => `${String(pos).padStart(10, "0")} 00000 n \n`)].join("")
+  chunks.push(Buffer.from(`${xref}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`))
+  return Buffer.concat(chunks)
 }
 
 export function createTempWorkspace(prefix = "pdf-plugin-ws-"): {

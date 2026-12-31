@@ -6,6 +6,7 @@
 import { TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
+import { INFO_SECTIONS } from "../provider/types.ts"
 
 export const EMPTY_INPUT = {
   type: "object",
@@ -31,13 +32,13 @@ export const PDF_INFO_INPUT = {
     sections: {
       type: "array",
       title: "Sections",
-      description: "Optional inspection sections to read alongside info.",
+      description: "Select sections. Include info explicitly for metadata. Hidden text is reported by page; signatures do not establish signer trust. Scale and takeoff inspect drawing measurements.",
       items: {
         type: "string",
-        enum: ["info", "outline", "forms", "annotations", "layers", "attachments", "fonts", "standards", "watermarks"],
+        enum: INFO_SECTIONS,
       },
       minItems: 1,
-      maxItems: 9,
+      maxItems: INFO_SECTIONS.length,
     },
     sizes: { type: "boolean", title: "Size breakdown", description: "Include object size breakdown by category (info section)." },
     colors: { type: "boolean", title: "Colour inventory", description: "Include colour space inventory and annotation counts (info section)." },
@@ -167,6 +168,9 @@ export const RENDER_INPUT = {
   additionalProperties: false,
 } as const satisfies JsonSchema
 
+const index = (title: string) => ({ type: "integer", minimum: 1, maximum: 2147483647, title, description: `1-based ${title.toLowerCase()} number.` }) as const
+const coordinate = (title: string) => ({ type: "number", minimum: 0, maximum: 1000000, title, description: `${title} in page points from the top left.` }) as const
+
 export const TRANSFORM_INPUT = {
   type: "object",
   properties: {
@@ -175,6 +179,10 @@ export const TRANSFORM_INPUT = {
       enum: [
         "split",
         "merge",
+        "overlay",
+        "replace_pages",
+        "edit_cell",
+        "measure_length",
         "pages",
         "rotate",
         "crop",
@@ -196,7 +204,7 @@ export const TRANSFORM_INPUT = {
     files: {
       type: "array",
       title: "Input files",
-      description: "Workspace input files. Only merge and images_to_pdf accept several; every other transform takes exactly one file.",
+      description: "For overlay and replace_pages pass exactly [original, revised]. Merge and images_to_pdf accept several files. Other operations take one.",
       items: { type: "string", minLength: 1 },
       minItems: 1,
       maxItems: 100,
@@ -206,6 +214,28 @@ export const TRANSFORM_INPUT = {
       minLength: 1,
       title: "Output path",
       description: "The result path; for split a final-filename template with {n}, {start}, {end}, {stem} (default {stem}-{n}.pdf; placeholders may repeat); omitted for repair or pdfa with checkOnly.",
+    },
+    cell: {
+      type: "object",
+      title: "Table cell",
+      description: "For edit_cell, replace the text of one detected cell. Check the table layout before committing.",
+      properties: {
+        page: index("Page"), table: index("Table"), row: index("Row"), column: index("Column"),
+        text: { type: "string", minLength: 1, maxLength: 300, title: "Replacement text", description: "The new cell value on one line." },
+      },
+      required: ["page", "table", "row", "column", "text"],
+      additionalProperties: false,
+    },
+    length: {
+      type: "object",
+      title: "Length measurement",
+      description: "For measure_length, add a dimension between two distinct points. The drawing scale takes precedence over unit.",
+      properties: {
+        page: index("Page"), x1: coordinate("Start X"), y1: coordinate("Start Y"), x2: coordinate("End X"), y2: coordinate("End Y"),
+        unit: { type: "string", enum: ["pt", "in", "ft", "mm", "cm", "m", "yd"], title: "Unit", description: "Unit for a page without a drawing scale." },
+      },
+      required: ["page", "x1", "y1", "x2", "y2", "unit"],
+      additionalProperties: false,
     },
     pages: { type: "string", minLength: 1, title: "Pages", description: "1-based pages to act on." },
     degrees: { type: "integer", title: "Rotation degrees", description: "Degrees, a multiple of 90; negative turns counter-clockwise." },
