@@ -1,9 +1,8 @@
 name: Native Darkline Assets
 
 # Builds the headless static musl `darkline` CLI binary (`linux-x64-musl` and `linux-arm64-musl`) from the pinned
-# `anomalyco/darkline` commit in `manifest/darkline.json`, verifies zero dynamic shared-library dependencies and zero GPU
-# symbols (`wgpu`), fetches and SHA-256 verifies the pinned FP16 PP-OCR models, and uploads `native-bundle` for release
-# packaging. Triggered manually or on master changes to `manifest/darkline.json`.
+# `anomalyco/darkline` commit in `manifest/darkline.json`, checks static linkage and GPU runtime dependencies,
+# verifies the pinned FP16 PP-OCR models and uploads `darkline-native-bundle` as a workflow artifact.
 #
 # Both musl targets are compiled by cargo-zigbuild against the pinned Zig, the same toolchain the other Rust repositories
 # in this organisation release with. Zig supplies the C compiler, the linker and the musl C library for the target
@@ -16,6 +15,7 @@ on:
     branches: [master]
     paths:
       - "manifest/darkline.json"
+      - "scripts/check_native_cli.py"
       - "scripts/fetch-ocr-models.py"
       - ".github/workflows/native.yml"
   workflow_dispatch:
@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git build-essential binutils python3 \
-            xz-utils
+            time xz-utils
           cat /tmp/ci-host-ca.crt >> /etc/ssl/certs/ca-certificates.crt
           curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
             https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
@@ -97,8 +97,9 @@ jobs:
         env:
           TARGET_LABEL: ${{ matrix.target }}
           RUST_TARGET: ${{ matrix.rust_target }}
+          # Keep Zig's input file count low, but let Darkline's dist profile use ThinLTO
+          # so rustc need not optimise the entire CLI in a single LLVM module.
           CARGO_PROFILE_DIST_CODEGEN_UNITS: "1"
-          CARGO_PROFILE_DIST_LTO: "fat"
         run: |
           set -euo pipefail
           ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
@@ -109,20 +110,14 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/anomalyco/darkline.git /tmp/darkline
           git -C /tmp/darkline fetch --depth 1 origin "$COMMIT"
           git -C /tmp/darkline checkout "$COMMIT"
-          cargo zigbuild --manifest-path /tmp/darkline/Cargo.toml --locked --profile dist -p reader-cli \
+          /usr/bin/time -f 'Build time %E; maximum process RSS %M KiB' \
+            cargo zigbuild --manifest-path /tmp/darkline/Cargo.toml --locked --profile dist -p reader-cli \
             --target "$RUST_TARGET" -j 4
           bin="/tmp/darkline/target/$RUST_TARGET/dist/darkline"
           test -x "$bin"
-          if readelf -lW "$bin" | grep -q 'INTERP' || readelf -dW "$bin" | grep -q '(NEEDED)'; then
-            echo "darkline musl binary is not static: it carries a program interpreter or a shared library dependency" >&2
-            readelf -lW "$bin" || true
-            readelf -dW "$bin" || true
-            exit 1
-          fi
-          if strings "$bin" | grep -q wgpu; then
-            echo "darkline CLI binary unexpectedly references wgpu" >&2
-            exit 1
-          fi
+          cargo tree --locked --manifest-path /tmp/darkline/Cargo.toml -p reader-cli \
+            --target "$RUST_TARGET" --edges normal --prefix none --color never > "$RUNNER_TEMP/cli-tree.txt"
+          python3 scripts/check_native_cli.py "$bin" "$RUST_TARGET" "$RUNNER_TEMP/cli-tree.txt"
           mkdir -p "$RUNNER_TEMP/out"
           tar -czf "$RUNNER_TEMP/out/darkline-${TARGET_LABEL}.tar.gz" -C "$(dirname "$bin")" darkline
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
