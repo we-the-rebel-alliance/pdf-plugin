@@ -7,7 +7,7 @@ fork waits for approval before it runs there.
 
 | Job | Does |
 |---|---|
-| `check` | `npm ci --ignore-scripts`, then lint, typecheck, the bundle diff, the tests, the pack check, `plugin-kit check` and `plugin-kit docs --check` |
+| `check` | `npm ci --ignore-scripts`, then lint, typecheck, the bundle diff, the tests, the pack check, `plugin-kit check` and `plugin-kit docs --check`; it downloads the pinned `darkline` 1.2.0 Linux x64 binary and sets `DARKLINE_BIN`, so the real-binary integration suite runs non-skipped while its optional OCR case reports missing local models as a skip |
 | `install` | installs OpenCode 2.6.7 in an isolated `HOME` and the pushed commit as a plugin, then proves the package carries `dist/index.js` |
 | `docs` | calls `reusable-docs.yml@master` to build the site with `mkdocs build --strict` |
 | `actionlint` | calls `reusable-actionlint.yml@master` to check every workflow |
