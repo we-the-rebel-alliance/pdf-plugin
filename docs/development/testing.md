@@ -17,6 +17,7 @@ the original PDF bytes. The drawing tests cover both calibrated and uncalibrated
 The tests prove path confinement, subprocess hygiene, schema validation, grant verification, optional OCR handling,
 effect-free previews, synthetic file changes and real OpenCode 2.6.7 host loading. They use synthetic files, a strict
 fake `darkline` CLI whose command table mirrors the pinned upstream clap definitions, and disposable temporary stores.
+The real-binary integration suite runs when `DARKLINE_BIN` names an executable pinned Darkline binary.
 They make no provider calls, use no accounts or credentials and never touch an active host store.
 
 ## Run them
@@ -44,6 +45,7 @@ npm test
 | `test/unit/grants.test.ts` | Ed25519 grant key reading and single-use `jti` ledger |
 | `test/unit/docs-drift.test.ts` | exact OpenCode 2.6.7 host and package pins, contract pin, nav coverage, error table, and test suite list |
 | `test/conformance/fixture.test.ts` | recorded `fixtures/conformance.json` status and all 6 actions replay cleanly |
+| `test/integration/real-darkline.test.ts` | the pinned Darkline binary on a two-page synthetic PDF built from the upstream minimal PDF helper with one attached fillable field and an image-only scanned control: independent AcroForm field-to-value check with the original digest unchanged, redaction text and rendered target-region checks with the control page readable, and interruption after the Darkline runtime starts followed by durable journal reopening and replay of all six file actions with no duplicate or partial outputs |
 | `test/host/bundle.test.ts` | the shipped `dist/index.js` itself: the pinned OCR model names are inlined, and `status` stays correct with the required pair, every model, and detection alone |
 | `test/host/act.test.ts` | all 6 actions preview and commit end-to-end via `act()` and `register()`, effect-free redaction preview, refused commit, allowed redaction and form-fill file changes, plus allow-by-default `all`, `ask-changes`, and `read-only` rules, a refused commit, and refused missing, mis-signed and replayed grants |
 | `test/host/entry.test.ts` | `Plugin.define` `setup()` wires grant verification and drives `pdf.redact` against fake `darkline` CLI |

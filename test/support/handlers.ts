@@ -179,12 +179,13 @@ export function writeFakeDarklineScript(dir: string, options: { readonly writeOu
 }
 
 /** A trusted-loader registrar with a disposable host execution capability, for tests only. */
-export function createHostRegistrar(): {
+export function createHostRegistrar(options: { readonly journalPath?: string; readonly recover?: boolean } = {}): {
   readonly register: HostRegistration["register"]
   readonly cleanup: () => void
 } {
-  const dir = mkdtempSync(join(tmpdir(), "pdf-plugin-host-"))
-  const journal = openExecutionJournal({ path: join(dir, "execution.sqlite") })
+  const dir = options.journalPath === undefined ? mkdtempSync(join(tmpdir(), "pdf-plugin-host-")) : undefined
+  const journal = openExecutionJournal({ path: options.journalPath ?? join(dir ?? "", "execution.sqlite") })
+  if (options.recover === true) journal.recover()
   const execution = createHostExecution({
     journal,
     authorize(request) {
@@ -215,7 +216,7 @@ export function createHostRegistrar(): {
     register: registrar.register,
     cleanup() {
       journal.close()
-      rmSync(dir, { recursive: true, force: true })
+      if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
     },
   }
 }
