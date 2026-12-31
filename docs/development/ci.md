@@ -41,7 +41,7 @@ declared in the manifest are not built by `native.yml`; its model archive omits 
 archives contain only `darkline`. These are workflow artifacts only and are not attached to the plugin GitHub Release.
 The release remains host-supplied native assets only: the plugin package and release carry no binary or model file.
 Pins, provenance and limitations are recorded in `manifest/native-assets.json` and `THIRD-PARTY-NOTICES.md`. The
-workflow runs on a push to `master` that touches the manifest or the workflow itself, and on `workflow_dispatch`.
+workflow runs on a push to `master` that touches the manifest, the native scripts or the workflow itself, and on `workflow_dispatch`.
 Every action is pinned to a full commit SHA with the release it names in a trailing comment, so a tag moved upstream
 cannot change what runs here.
 
@@ -49,8 +49,12 @@ Both musl targets are compiled by `cargo zigbuild` against a pinned Zig 0.15.2, 
 in this organisation release with, and each Zig and cargo-zigbuild archive is checked against the SHA-256 it publishes.
 Zig is the C compiler and the linker of the target and it carries that target's musl C library, which a glibc cross
 compiler such as `aarch64-linux-gnu-gcc` does not: the `aws-lc-sys` TLS stack compiles C, so it needs the arm64 musl
-headers and not the glibc ones. Each binary is then checked to carry no program interpreter and no shared library
-dependency.
+headers and not the glibc ones. The verifier checks the ELF machine for the requested target and rejects a program
+interpreter or shared library dependency. It checks the CLI's target-specific Cargo tree for `wgpu` and `rune-gpu`
+packages, then scans the binary for the runtime markers in
+[Darkline's Linux release checks](https://github.com/anomalyco/darkline/blob/v1.9.14/scripts/release-linux.sh#L109-L114).
+The headless CLI uses Naga to validate shader text, so its diagnostics can legitimately mention `wgpu`.
+Run the verifier tests with `python3 -B -m unittest discover -s test/native`.
 
 ## `release.yml`
 

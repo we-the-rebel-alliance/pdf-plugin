@@ -35,6 +35,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run typecheck
+      - name: Check the native CLI verifier
+        run: python3 -B -m unittest discover -s test/native
       - name: The committed bundle is the one the sources produce
         run: npm run bundle && git diff --exit-code dist/
       - name: Download pinned darkline 1.9.14 (linux-x64-musl)
