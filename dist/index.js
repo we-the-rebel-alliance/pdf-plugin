@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-// @we-the-rebel-alliance/pdf-plugin 0.0.8. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/pdf-plugin 0.0.9. Built by scripts/build.mjs; do not edit.
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -32884,25 +32884,38 @@ function markdownHref(outputRelative, figuresRelative) {
   const rel = posix2.relative(from === "." ? "" : from, figuresRelative);
   return rel === "" ? "." : rel;
 }
-function rewriteMarkdownFigureLinks(markdown, stagedFigures, href) {
-  const encodedStaged = stagedFigures.replace(/ /g, "%20");
-  const encodedHref = href.replace(/ /g, "%20");
-  let out = markdown.split(stagedFigures).join(encodedHref);
-  if (encodedStaged !== stagedFigures) out = out.split(encodedStaged).join(encodedHref);
-  return out;
+function encodeMarkdownPath(path) {
+  return path.split("/").map((part) => encodeURIComponent(part).replaceAll("(", "%28").replaceAll(")", "%29")).join("/");
 }
-function verifyMarkdownFigureLinks(markdown, href, figureNames, stageRoot, figuresStage) {
-  if (markdown.includes(stageRoot) || markdown.includes(figuresStage)) {
-    throw unavailable("The exported Markdown still links to a private staging path", "Check the darkline binary and preview the export again.");
+function rewriteMarkdownFigures(stagedOut, stagedFigures, href, figureNames, result) {
+  const relative4 = markdownHref(stagedOut, stagedFigures);
+  const prefixes = [relative4, stagedFigures, encodeMarkdownPath(stagedFigures), stagedFigures.replaceAll(" ", "%20")].map((dir) => `${dir}/`);
+  const next = "Check the darkline binary and preview the export again.";
+  const linked = /* @__PURE__ */ new Set();
+  const markdown = readFileSync5(stagedOut, "utf8");
+  const rewritten = markdown.replace(/(!\[(?:\\.|[^\]\\\r\n])*\]\()([^)\r\n]+)\)/gu, (original, opening, target) => {
+    const prefix = prefixes.find((candidate) => target.startsWith(candidate));
+    if (prefix === void 0) return original;
+    const name = target.slice(prefix.length).replaceAll("%20", " ");
+    if (!figureNames.has(name)) throw unavailable(`The exported Markdown links to a missing figure "${name}"`, next);
+    linked.add(name);
+    return `${opening}${encodeMarkdownPath(`${href}/${name}`)})`;
+  });
+  if (rewritten.includes(posix2.dirname(stagedFigures))) {
+    throw unavailable("The exported Markdown still links to a private staging path", next);
   }
-  const prefix = `${href.replace(/ /g, "%20")}/`;
-  for (const match of markdown.matchAll(/!\[[^\]]*\]\(([^)\s]+)(?:\s+["'][^)]*["'])?\)/gu)) {
-    const target = match[1] ?? "";
-    if (!target.startsWith(prefix)) continue;
-    const name = target.slice(prefix.length).replace(/%20/g, " ");
-    if (!figureNames.has(name)) {
-      throw unavailable(`The exported Markdown links to missing figure "${name}"`, "Check the darkline binary and preview the export again.");
-    }
+  if (Array.isArray(result.images)) {
+    result.images = result.images.map((image2) => {
+      const name = typeof image2 === "string" ? posix2.basename(image2) : "";
+      if (!linked.has(name) || image2 !== `${relative4}/${name}` && image2 !== join5(stagedFigures, name)) {
+        throw unavailable("The Markdown export reports a missing figure or an unexpected image path", next);
+      }
+      return join5(stagedFigures, name);
+    });
+  }
+  if (rewritten !== markdown) {
+    writeFileSync(stagedOut, rewritten);
+    if (typeof result.chars === "number") result.chars = rewritten.length - (rewritten.match(/[\u{10000}-\u{10ffff}]/gu)?.length ?? 0);
   }
 }
 function createDarklineProvider(runner) {
@@ -33417,32 +33430,21 @@ function createDarklineProvider(runner) {
         if (req.fast === true) flags.push("--fast");
         if (req.dpi !== void 0) flags.push(`--dpi=${req.dpi}`);
         const result = await stage.guard(signal, (signal2) => runner.runJson({ command: ["export"], flags, positionals: [resolved.file.absolute], cwd: workspace.directory, signal: signal2 }));
-        let href;
-        if (resolved.figuresDir !== void 0 && figuresStage !== void 0) {
-          href = markdownHref(resolved.output.relative, resolved.figuresDir.relative);
-          const markdownPath = stagedOut;
-          const markdown = readFileSync5(markdownPath, "utf8");
-          const rewritten = rewriteMarkdownFigureLinks(markdown, figuresStage, href);
-          if (rewritten !== markdown) writeFileSync(markdownPath, rewritten);
-        }
-        const outputs = stage.collect(outDir);
-        if (outputs.length !== 1 || outputs[0]?.relative !== posix2.basename(stagedOut)) {
-          throw unavailable("darkline did not write the expected export file", "Check the darkline binary and output path, then preview again.");
-        }
-        const mappings = [{ staged: outputs[0].absolute, finalRelative: resolved.output.relative }];
-        let figureNames;
+        const mappings = [{ staged: stagedOut, finalRelative: resolved.output.relative }];
         if (resolved.figuresDir !== void 0 && figuresStage !== void 0) {
           const figures = stage.collect(figuresStage);
-          figureNames = /* @__PURE__ */ new Set();
+          const figureNames = /* @__PURE__ */ new Set();
           for (const figure of figures) {
             if (figure.relative.includes("/")) throw unavailable("darkline wrote an unexpected nested figure output", "Check the darkline binary and export options, then preview again.");
             figureNames.add(figure.relative);
             mappings.push({ staged: figure.absolute, finalRelative: finalRelative(resolved.figuresDir.relative, figure.relative) });
           }
-          if (req.to === "md" && href !== void 0) {
-            const markdown = readFileSync5(outputs[0].absolute, "utf8");
-            verifyMarkdownFigureLinks(markdown, href, figureNames, stage.directory.absolute, figuresStage);
-          }
+          const href = markdownHref(resolved.output.relative, resolved.figuresDir.relative);
+          rewriteMarkdownFigures(stagedOut, figuresStage, href, figureNames, result);
+        }
+        const outputs = stage.collect(outDir);
+        if (outputs.length !== 1 || outputs[0]?.absolute !== stagedOut) {
+          throw unavailable("darkline did not write the expected export file", "Check the darkline binary and output path, then preview again.");
         }
         stage.finalize(mappings);
         return resultWithFinalPaths(workspace, stage, result, mappings);

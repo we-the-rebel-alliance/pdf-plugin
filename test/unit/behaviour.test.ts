@@ -2100,6 +2100,66 @@ test("single-input transforms reject extra files, and Markdown exports rewrite a
   }
 })
 
+test("a missing relative Markdown figure stops the entire export before installation", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const binaryPath = scriptIn(ws.dir, "darkline-missing-figure", `
+const fs = require("node:fs");
+const out = process.argv.find(arg => arg.startsWith("-o=")).slice(3);
+const figures = process.argv.find(arg => arg.startsWith("--images-dir=")).slice("--images-dir=".length);
+fs.writeFileSync(out, "![Figure](../figures/image-1.png)\\n![Figure](../figures/image-2.png)\\n");
+fs.writeFileSync(figures + "/image-1.png", "one");
+process.stdout.write(JSON.stringify({ schema: "reader.export/1", images: ["../figures/image-1.png"] }));
+`)
+    const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ binaryPath }) }))
+    const handlers = handlersFor({ workspace: ws.workspace, provider, manifest, version, hostVersion: "2.6.7" })
+    const before = snapshot(ws.dir)
+    const plan = await run(handlers, "plan_export", { file: "figures.pdf", to: "md", outPath: "outputs/report.md" })
+    await assert.rejects(() => run(handlers, "export", { planId: "plan_missing_figure" }, { plan }), /missing figure/)
+    assert.deepEqual(snapshot(ws.dir), before)
+    assert.equal(hasWorkDir(ws.dir), false)
+  } finally {
+    ws.cleanup()
+  }
+})
+
+test("real pinned darkline exports working Markdown links and reports the installed figures", async (t) => {
+  const binaryPath = process.env.DARKLINE_BIN
+  if (!binaryPath) return t.skip("DARKLINE_BIN is not set")
+  const ws = createTempWorkspace("pdf export ")
+  try {
+    const opts = { cwd: ws.dir, stdio: "pipe" } as const
+    writeFileSync(join(ws.dir, "base.pdf"), makeMinimalPdf(["Example report", "Keep ../figures/image-1.png as plain text."]))
+    execFileSync(binaryPath, ["render", "--width=160", "-o=sample.png", "base.pdf"], opts)
+    execFileSync(binaryPath, ["add-image", "--image=sample.png", "--page=1", "--box=72,160,160,207", "-o=illustrated.pdf", "base.pdf"], opts)
+    const original = readFileSync(join(ws.dir, "illustrated.pdf"))
+    const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ binaryPath }) }))
+    const handlers = handlersFor({ workspace: ws.workspace, provider, manifest, version, hostVersion: "2.6.7" })
+    for (const [stem, imagesDir, prefix] of [
+      ["report", undefined, "report_images/"],
+      ["review", "assets/Review #1 (50%)", "../assets/Review%20%231%20%2850%25%29/"],
+      ["same", "figures", "../figures/"],
+    ] as const) {
+      const outPath = `outputs/${stem}.md`
+      const plan = await run(handlers, "plan_export", { file: "illustrated.pdf", to: "md", outPath, ...(imagesDir ? { images: "dir", imagesDir } : {}) })
+      assert.equal(existsSync(join(ws.dir, outPath)), false)
+      const answer = await run(handlers, "export", { planId: `plan_${stem}` }, { plan }) as { output: { result: { images: string[]; chars: number } } }
+      const markdown = readFileSync(join(ws.dir, outPath), "utf8")
+      assert.ok(markdown.includes("Keep ../figures/image-1.png as plain text."))
+      const link = /!\[Figure\]\(([^)]+)\)/u.exec(markdown)?.[1] ?? ""
+      assert.ok(link.startsWith(prefix), markdown)
+      const path = join(ws.dir, "outputs", decodeURIComponent(link))
+      assert.deepEqual(answer.output.result.images, [path])
+      assert.equal(answer.output.result.chars, Array.from(markdown).length)
+      assert.equal(readFileSync(path).subarray(1, 4).toString(), "PNG")
+      assert.equal(hasWorkDir(ws.dir), false)
+    }
+    assert.deepEqual(readFileSync(join(ws.dir, "illustrated.pdf")), original)
+  } finally {
+    ws.cleanup()
+  }
+})
+
 test("alt validation rejects whitespace-only and control-bearing values without echoing rejected input", async () => {
   const ws = createTempWorkspace("pdf-behaviour-alt-validation-")
   try {

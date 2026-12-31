@@ -54,7 +54,7 @@ form filling, and redaction.
 
 - **For:** local workspace PDF reading, OCR, search, rendering, diff, transformation, export, annotation, form filling, and redaction in OpenCode via Darkline (`darkline` CLI; network scanning and outbound HTTP form submission are excluded).
 - **Not for:** network scanner discovery, outbound HTTP form submission, remote PDF services, or plain text and image editing outside PDF workflows.
-- **Publishes:** a GitHub Release holding the packed plugin tarball (manifest wire `capabilities.version` 2, package version `0.0.8`, on plugin-contract v0.8.4), `conformance.json`, and bare-filename `SHA256SUMS`; nothing to npm. Native assets are host-supplied: no `darkline` binary or CLI archive and no OCR model file is distributed in the plugin tarball or attached to the GitHub Release; every pin, notice and limitation is recorded in [manifest/native-assets.json](manifest/native-assets.json).
+- **Publishes:** a GitHub Release holding the packed plugin tarball (manifest wire `capabilities.version` 2, package version `0.0.9`, on plugin-contract v0.8.4), `conformance.json`, and bare-filename `SHA256SUMS`; nothing to npm. Native assets are host-supplied: no `darkline` binary or CLI archive and no OCR model file is distributed in the plugin tarball or attached to the GitHub Release; every pin, notice and limitation is recorded in [manifest/native-assets.json](manifest/native-assets.json).
 - **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.8.4, at commit `bb9759606653f791f691fc508b62a8b71140bd8f` (`package-lock.json` resolves the same commit), OpenCode `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7, and the host-installed or configured `darkline` CLI binary (`anomalyco/darkline` commit `f6120199e37b`, Darkline 1.9.14).
 - **Run by:** OpenCode `2.6.7` as the supported target (`tested` is empty; other versions start and report untested status, refusing only when a required API is missing); `deploy` does not run it.
 
@@ -78,7 +78,7 @@ The sidecar stays at presentation v1. This plugin has no accounts, so it omits `
 ## 30-second start
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.8
+opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.9
 opencode
 ```
 

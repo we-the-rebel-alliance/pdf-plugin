@@ -2,6 +2,13 @@
 
 All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this file.
 
+## [0.0.9] - 2026-12-31
+
+- Fix Markdown exports with figures. Darkline 1.9.14 writes links relative to the temporary document. The plugin
+  now resolves them from the saved Markdown file, escapes folder names and reports the installed image paths.
+- Check the links against the staged files before installing the export. Test real illustrated PDFs with the default
+  and custom folders. A missing figure leaves the workspace unchanged.
+
 ## [0.0.8] - 2026-12-31
 
 - Update the host-supplied Darkline pin to 1.9.14 and the plugin contract to v0.8.4. Verify the signed sums,

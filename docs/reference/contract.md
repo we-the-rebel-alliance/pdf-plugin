@@ -7,7 +7,7 @@ What this repository is for, what it is not for, what it publishes, what it cons
 - **Not for:** network scanner discovery, outbound HTTP form submission, remote PDF services, or plain text and image
   editing outside PDF workflows.
 - **Publishes:** a GitHub Release holding:
-  - the packed plugin tarball (`capabilities.version` 2, package version `0.0.8`, on plugin-contract
+  - the packed plugin tarball (`capabilities.version` 2, package version `0.0.9`, on plugin-contract
     v0.8.4);
   - `conformance.json`, the `plugin-kit conformance --json` report;
   - `SHA256SUMS`, bare-filename SHA-256 digests.

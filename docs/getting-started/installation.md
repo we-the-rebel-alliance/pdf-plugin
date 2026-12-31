@@ -3,10 +3,10 @@
 `pdf-plugin` installs from a release tag with no runtime npm dependencies (`dist/index.js` is bundled).
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.8
+opencode plugin add github:we-the-rebel-alliance/pdf-plugin#v0.0.9
 ```
 
-`v0.0.8` targets OpenCode 2.6.7 only. The manifest's `tested` list is empty; an
+`v0.0.9` targets OpenCode 2.6.7 only. The manifest's `tested` list is empty; an
 outside host starts and reports its untested status, and a missing required host API refuses with `UNAVAILABLE` naming
 the API. No account or sign-in is needed.
 

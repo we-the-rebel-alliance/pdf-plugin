@@ -174,26 +174,49 @@ function markdownHref(outputRelative: string, figuresRelative: string): string {
   return rel === "" ? "." : rel
 }
 
-function rewriteMarkdownFigureLinks(markdown: string, stagedFigures: string, href: string): string {
-  const encodedStaged = stagedFigures.replace(/ /g, "%20")
-  const encodedHref = href.replace(/ /g, "%20")
-  let out = markdown.split(stagedFigures).join(encodedHref)
-  if (encodedStaged !== stagedFigures) out = out.split(encodedStaged).join(encodedHref)
-  return out
+function encodeMarkdownPath(path: string): string {
+  return path.split("/").map((part) => encodeURIComponent(part).replaceAll("(", "%28").replaceAll(")", "%29")).join("/")
 }
 
-function verifyMarkdownFigureLinks(markdown: string, href: string, figureNames: ReadonlySet<string>, stageRoot: string, figuresStage: string): void {
-  if (markdown.includes(stageRoot) || markdown.includes(figuresStage)) {
-    throw unavailable("The exported Markdown still links to a private staging path", "Check the darkline binary and preview the export again.")
+/** Darkline 1.9.14 reports paths relative to its staged Markdown file, including in the JSON images list. */
+function rewriteMarkdownFigures(
+  stagedOut: string,
+  stagedFigures: string,
+  href: string,
+  figureNames: ReadonlySet<string>,
+  result: Record<string, unknown>,
+): void {
+  const relative = markdownHref(stagedOut, stagedFigures)
+  const prefixes = [relative, stagedFigures, encodeMarkdownPath(stagedFigures), stagedFigures.replaceAll(" ", "%20")].map((dir) => `${dir}/`)
+  const next = "Check the darkline binary and preview the export again."
+  const linked = new Set<string>()
+  const markdown = readFileSync(stagedOut, "utf8")
+  // Match image destinations only. A relative path can also occur in ordinary PDF text.
+  const rewritten = markdown.replace(/(!\[(?:\\.|[^\]\\\r\n])*\]\()([^)\r\n]+)\)/gu, (original, opening: string, target: string) => {
+    const prefix = prefixes.find((candidate) => target.startsWith(candidate))
+    if (prefix === undefined) return original
+    const name = target.slice(prefix.length).replaceAll("%20", " ")
+    if (!figureNames.has(name)) throw unavailable(`The exported Markdown links to a missing figure "${name}"`, next)
+    linked.add(name)
+    return `${opening}${encodeMarkdownPath(`${href}/${name}`)})`
+  })
+  if (rewritten.includes(posix.dirname(stagedFigures))) {
+    throw unavailable("The exported Markdown still links to a private staging path", next)
   }
-  const prefix = `${href.replace(/ /g, "%20")}/`
-  for (const match of markdown.matchAll(/!\[[^\]]*\]\(([^)\s]+)(?:\s+["'][^)]*["'])?\)/gu)) {
-    const target = match[1] ?? ""
-    if (!target.startsWith(prefix)) continue
-    const name = target.slice(prefix.length).replace(/%20/g, " ")
-    if (!figureNames.has(name)) {
-      throw unavailable(`The exported Markdown links to missing figure "${name}"`, "Check the darkline binary and preview the export again.")
-    }
+  if (Array.isArray(result.images)) {
+    // resultWithFinalPaths maps these exact staged files to their installed absolute paths.
+    result.images = result.images.map((image: unknown) => {
+      const name = typeof image === "string" ? posix.basename(image) : ""
+      if (!linked.has(name) || (image !== `${relative}/${name}` && image !== join(stagedFigures, name))) {
+        throw unavailable("The Markdown export reports a missing figure or an unexpected image path", next)
+      }
+      return join(stagedFigures, name)
+    })
+  }
+  if (rewritten !== markdown) {
+    writeFileSync(stagedOut, rewritten)
+    // Rust counts Unicode code points, so subtract the extra UTF-16 unit for each supplementary character.
+    if (typeof result.chars === "number") result.chars = rewritten.length - (rewritten.match(/[\u{10000}-\u{10ffff}]/gu)?.length ?? 0)
   }
 }
 
@@ -728,32 +751,21 @@ export function createDarklineProvider(runner: DarklineRunner): PdfProvider {
         if (req.fast === true) flags.push("--fast")
         if (req.dpi !== undefined) flags.push(`--dpi=${req.dpi}`)
         const result = await stage.guard(signal, (signal) => runner.runJson({ command: ["export"], flags, positionals: [resolved.file.absolute], cwd: workspace.directory, signal }))
-        let href: string | undefined
-        if (resolved.figuresDir !== undefined && figuresStage !== undefined) {
-          href = markdownHref(resolved.output.relative, resolved.figuresDir.relative)
-          const markdownPath = stagedOut
-          const markdown = readFileSync(markdownPath, "utf8")
-          const rewritten = rewriteMarkdownFigureLinks(markdown, figuresStage, href)
-          if (rewritten !== markdown) writeFileSync(markdownPath, rewritten)
-        }
-        const outputs = stage.collect(outDir)
-        if (outputs.length !== 1 || outputs[0]?.relative !== posix.basename(stagedOut)) {
-          throw unavailable("darkline did not write the expected export file", "Check the darkline binary and output path, then preview again.")
-        }
-        const mappings: FinalMapping[] = [{ staged: outputs[0].absolute, finalRelative: resolved.output.relative }]
-        let figureNames: Set<string> | undefined
+        const mappings: FinalMapping[] = [{ staged: stagedOut, finalRelative: resolved.output.relative }]
         if (resolved.figuresDir !== undefined && figuresStage !== undefined) {
           const figures = stage.collect(figuresStage)
-          figureNames = new Set()
+          const figureNames = new Set<string>()
           for (const figure of figures) {
             if (figure.relative.includes("/")) throw unavailable("darkline wrote an unexpected nested figure output", "Check the darkline binary and export options, then preview again.")
             figureNames.add(figure.relative)
             mappings.push({ staged: figure.absolute, finalRelative: finalRelative(resolved.figuresDir.relative, figure.relative) })
           }
-          if (req.to === "md" && href !== undefined) {
-            const markdown = readFileSync(outputs[0].absolute, "utf8")
-            verifyMarkdownFigureLinks(markdown, href, figureNames, stage.directory.absolute, figuresStage)
-          }
+          const href = markdownHref(resolved.output.relative, resolved.figuresDir.relative)
+          rewriteMarkdownFigures(stagedOut, figuresStage, href, figureNames, result)
+        }
+        const outputs = stage.collect(outDir)
+        if (outputs.length !== 1 || outputs[0]?.absolute !== stagedOut) {
+          throw unavailable("darkline did not write the expected export file", "Check the darkline binary and output path, then preview again.")
         }
         stage.finalize(mappings)
         return resultWithFinalPaths(workspace, stage, result, mappings)
