@@ -126,6 +126,16 @@ function splitDisclosureLines(
 
 function transformDetails(request: TransformRequest): string[] {
   const details: string[] = []
+  if (request.op === "overlay") details.push("raster comparison: original-only ink in red, revised-only ink in blue")
+  if (request.op === "replace_pages") details.push("match revised pages by label, retain original markups and skip unmatched revised pages")
+  if (request.cell) {
+    const { page, table, row, column, text } = request.cell
+    details.push(`replace page ${page}, table ${table}, row ${row}, column ${column} with ${q(text)}`)
+  }
+  if (request.length) {
+    const { page, x1, y1, x2, y2, unit } = request.length
+    details.push(`measure page ${page} from (${x1}, ${y1}) to (${x2}, ${y2}) in page points, using the drawing scale or ${unit} if uncalibrated`)
+  }
   if (request.pages !== undefined) details.push(`pages ${q(request.pages)}`)
   if (request.reverse === true) details.push("reverse order")
   if (request.degrees !== undefined) details.push(`rotate ${request.degrees}°`)
@@ -169,6 +179,10 @@ function transformDetails(request: TransformRequest): string[] {
 const REWRITING_TRANSFORMS: ReadonlySet<TransformRequest["op"]> = new Set([
   "split",
   "merge",
+  "overlay",
+  "replace_pages",
+  "edit_cell",
+  "measure_length",
   "pages",
   "compress",
   "repair",
@@ -249,7 +263,7 @@ export function commitRenderHandler(deps: HandlerDeps): MethodHandler {
 
 export function planTransformHandler(deps: HandlerDeps): MethodHandler {
   return {
-    description: "Preview a workspace PDF transform without writing. Input: op, files, outPath and op options. Ops: split, merge, pages, rotate, crop, resize, compress, repair, images_to_pdf, nup, booklet, margins, greyscale, pdfa, remove_watermarks, accessibility_repair. Local PDFs only, not image editing.",
+    description: "Preview a local PDF transform without writing. Input: op, files, outPath and op options. Use overlay or replace_pages for [original, revised], edit_cell with cell, measure_length with length, or choose a page, layout, conversion or repair operation from op.",
     input: TRANSFORM_INPUT,
     output: planOutputSchema("transform"),
     async run(input) {

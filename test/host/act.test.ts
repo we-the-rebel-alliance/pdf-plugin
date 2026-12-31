@@ -9,8 +9,9 @@
  * still fails here, because each asserts the refusal code the contract names.
  */
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { generateKeyPairSync } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -25,7 +26,7 @@ import { readOptions } from "../../src/options.ts"
 import { createDarklineProvider } from "../../src/provider/darkline.ts"
 import { DarklineRunner } from "../../src/provider/runner.ts"
 import { handlersFor } from "../../src/handlers/index.ts"
-import { createHostRegistrar, createTempWorkspace, isolateTelemetry, runtimeFor, writeFakeDarklineScript } from "../support/handlers.ts"
+import { createHostRegistrar, createTempWorkspace, isolateTelemetry, makeMinimalPdf, runtimeFor, writeFakeDarklineScript } from "../support/handlers.ts"
 
 const CONSUMER = "consumer:test"
 const NOW = 1_800_000_000
@@ -221,6 +222,56 @@ test("all 6 pdf actions preview and commit end-to-end through register and act w
   } finally {
     hostReg.cleanup()
     restoreTelemetry()
+    ws.cleanup()
+  }
+})
+
+test("real pinned darkline: all six registered actions return the first result on replay without writing twice", async (t) => {
+  const binaryPath = process.env.DARKLINE_BIN
+  if (!binaryPath) return t.skip("DARKLINE_BIN is not set")
+  const ws = createTempWorkspace()
+  const restore = isolateTelemetry()
+  const registrar = createHostRegistrar()
+  try {
+    const file = "review.pdf"
+    writeFileSync(join(ws.dir, "base.pdf"), makeMinimalPdf(["KEEP", "SAMPLE-42"]))
+    execFileSync(binaryPath, ["form", "add", "base.pdf", "--type=text", "--name=reviewer", "--page=1", "--box=72,150,200,20", `-o=${file}`], { cwd: ws.dir, stdio: "pipe" })
+    const source = readFileSync(join(ws.dir, file))
+    const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ binaryPath }) }))
+    const handlers = handlersFor({ workspace: ws.workspace, provider, manifest, version, hostVersion: "2.6.7" })
+    const d = createDoors("all")
+    const reg = await registrar.register(d.context, manifest, handlers, { telemetry: { version } })
+    try {
+      const cases = {
+        render: { file, output: "outputs/page.png", width: 200 },
+        transform: { op: "overlay", files: ["base.pdf", file], outPath: "outputs/review.pdf" },
+        export: { file, to: "txt", outPath: "outputs/text.txt" },
+        annotate: { op: "stamp", file, text: "DRAFT", outPath: "outputs/draft.pdf" },
+        form: { op: "fill", file, fields: { reviewer: "QA" }, outPath: "outputs/filled.pdf" },
+        redact: { file, text: ["SAMPLE-42"], outPath: "outputs/redacted.pdf" },
+      }
+      for (const [method, input] of Object.entries(cases)) {
+        const path = join(ws.dir, "output" in input ? input.output : input.outPath)
+        const call = (name: string, args: unknown) => d.call("ses_native", name, args, { consumer: CONSUMER })
+        const plan = await call(`plan_${method}`, input) as { planId: string }
+        assert.ok(plan.planId, `${method} preview failed: ${String(plan)}`)
+        assert.equal(existsSync(path), false)
+        const result = await call(method, { planId: plan.planId })
+        assert.ok(!(result instanceof Error), `${method}: ${String(result)}`)
+        const before = statSync(path, { bigint: true })
+        assert.ok(before.size > 0n)
+        assert.deepEqual(await call(method, { planId: plan.planId }), result)
+        const after = statSync(path, { bigint: true })
+        assert.equal(after.ino, before.ino)
+        assert.equal(after.ctimeNs, before.ctimeNs)
+        assert.deepEqual(readFileSync(join(ws.dir, file)), source)
+      }
+    } finally {
+      await reg.dispose()
+    }
+  } finally {
+    registrar.cleanup()
+    restore()
     ws.cleanup()
   }
 })

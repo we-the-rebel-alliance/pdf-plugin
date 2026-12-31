@@ -4,14 +4,14 @@
  * It mirrors the RPC door wiring used by the host tests, with a caller-chosen durable execution journal path so a
  * registration can be disposed, reopened, and replayed across a simulated restart.
  */
-import { createHostExecution, openExecutionJournal } from "@we-the-rebel-alliance/plugin-contract/execution"
-import { createHostRegistration, type RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
+import type { RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { AgentLike, PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
 import { handlersFor } from "../../src/handlers/index.ts"
 import { manifest, version } from "../../src/manifest.ts"
 import { readOptions } from "../../src/options.ts"
 import { createDarklineProvider } from "../../src/provider/darkline.ts"
 import { DarklineRunner } from "../../src/provider/runner.ts"
+import { createHostRegistrar } from "./handlers.ts"
 
 export interface RegisteredPdfHost {
   readonly call: (method: string, input: unknown, signal?: AbortSignal) => Promise<unknown>
@@ -97,44 +97,7 @@ function makeContext(options: Readonly<Record<string, unknown>>, asked: string[]
 }
 
 export async function openPdfRegistration(workspaceDir: string, binaryPath: string, journalPath: string): Promise<RegisteredPdfHost> {
-  const journal = openExecutionJournal({ path: journalPath })
-  journal.recover()
-  const execution = createHostExecution({
-    journal,
-    authorize(request: {
-      readonly method: string
-      readonly planId?: string | undefined
-      readonly package: string
-      readonly account: string
-      readonly action?: string | undefined
-    }) {
-      return {
-        operationId: `op:real:${request.method}:${request.planId ?? "call"}`,
-        package: request.package,
-        principal: { actor: { kind: "person", id: "person:real" } },
-        credential: `credential:${request.account}`,
-        policyVersion: "policy:real:1",
-        authority: { access: "all", grantRev: 1 },
-        authorityExpiresAt: 4_102_444_800_000,
-        targets: { account: request.account, resource: request.action ?? "plugin" },
-      }
-    },
-  })
-  const registrar = createHostRegistration({
-    execution,
-    authenticateInvocation(request: {
-      readonly claimedSessionID?: string | undefined
-      readonly claimedConsumer?: string | undefined
-      readonly messageID?: string | undefined
-    }) {
-      return {
-        sessionID: request.claimedSessionID ?? "ses_real",
-        agent: "build",
-        consumer: request.claimedConsumer ?? "build",
-        messageID: request.messageID ?? "msg_real",
-      }
-    },
-  })
+  const registrar = createHostRegistrar({ journalPath, recover: true })
   const asked: string[] = []
   const { context, call } = makeContext({ access: "all", binaryPath }, asked)
   const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ access: "all", binaryPath }) }))
@@ -153,7 +116,7 @@ export async function openPdfRegistration(workspaceDir: string, binaryPath: stri
     asked,
     async dispose() {
       await registration.dispose()
-      journal.close()
+      registrar.cleanup()
     },
   }
 }

@@ -2,6 +2,35 @@
 
 All notable changes to `@we-the-rebel-alliance/pdf-plugin` are recorded in this file.
 
+## [0.0.9] - 2026-12-31
+
+- Fix Markdown exports with figures. Darkline 1.9.14 writes links relative to the temporary document. The plugin
+  now resolves them from the saved Markdown file, escapes folder names and reports the installed image paths.
+- Check the links against the staged files before installing the export. Test real illustrated PDFs with the default
+  and custom folders. A missing figure leaves the workspace unchanged.
+
+## [0.0.8] - 2026-12-31
+
+- Update the host-supplied Darkline pin to 1.9.14 and the plugin contract to v0.8.4. Verify the signed sums,
+  four platform archives, executable digests and 12 unchanged PP-OCR model files.
+- Inspect hidden text, signed revisions, links, scripts, images, embedded models, text blocks, page scales and
+  measurement takeoffs through `info`. Signature inspection makes no signer trust decision.
+- Preview and commit revision overlays, page replacement with markups, table cell edits and length measurements.
+  Keep both inputs bound to the preview and stage each output in the workspace.
+- Exercise the new workflows and image-only OCR in CI with the real Linux binary. Confirm that replaying a
+  completed plan for each of the six actions returns the same result without writing again.
+
+## [0.0.7] - 2026-12-30
+
+- **Documentation unification:** aligns `README.md` to the canonical ten-section layout, moves the native assets
+  boundary to `docs/reference/native-assets.md` and links it from the README and the docs navigation, pins the
+  install example to `#v0.0.7`, removes stale approval wording so every page reflects allow-by-default under
+  `options.access: "all"` alongside `ask-changes` and `read-only`, and keeps the skill complete over all four read
+  methods (`info`, `text`, `search`, `diff`) and all six actions (`render`, `transform`, `export`, `annotate`, `form`,
+  `redact`).
+- **Release:** prepares plain version `0.0.7` in `package.json`, `package-lock.json`, docs and the conformance
+  fixture; `dist/index.js` and `fixtures/conformance.json` are regenerated from the updated sources and pins.
+
 ## [0.0.6] - 2026-12-30
 
 - **Contract:** moves `@we-the-rebel-alliance/plugin-contract` to `plugin-contract` v0.8.3, commit

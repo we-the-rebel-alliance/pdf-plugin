@@ -20,7 +20,7 @@ import { beginCommitStage } from "../../src/provider/staging.ts"
 import { DarklineRunner } from "../../src/provider/runner.ts"
 import type { PdfProvider } from "../../src/provider/types.ts"
 import { MAX_OUTPUT_FILES, MAX_STAGED_BYTES, reviewFor } from "../../src/validation.ts"
-import { createTempWorkspace, run, runtimeFor, writeFakeDarklineScript } from "../support/handlers.ts"
+import { createTempWorkspace, makeMinimalPdf, run, runtimeFor, writeFakeDarklineScript } from "../support/handlers.ts"
 
 /** A runtime driving the real provider and runner through the strict fake binary. */
 function cliRuntime(
@@ -335,7 +335,7 @@ test("the pinned Darkline and optional OCR metadata is internally consistent", (
   assert.equal(pin.schemaVersion, 1)
   assert.equal(pin.upstream.repository, "anomalyco/darkline")
   assert.match(pin.upstream.commit, /^[0-9a-f]{40}$/)
-  assert.equal(pin.upstream.commit, "9709f6dc7c790b9cce61b83821996efe228cff5f")
+  assert.equal(pin.upstream.commit, "f6120199e37b985e54ac7d2f604cccb632c9f616")
   assert.equal(pin.upstream.license, "MIT OR Apache-2.0")
   assert.ok(pin.upstream.rustToolchain.length > 0)
   for (const target of Object.values(pin.targets)) {
@@ -2100,6 +2100,66 @@ test("single-input transforms reject extra files, and Markdown exports rewrite a
   }
 })
 
+test("a missing relative Markdown figure stops the entire export before installation", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const binaryPath = scriptIn(ws.dir, "darkline-missing-figure", `
+const fs = require("node:fs");
+const out = process.argv.find(arg => arg.startsWith("-o=")).slice(3);
+const figures = process.argv.find(arg => arg.startsWith("--images-dir=")).slice("--images-dir=".length);
+fs.writeFileSync(out, "![Figure](../figures/image-1.png)\\n![Figure](../figures/image-2.png)\\n");
+fs.writeFileSync(figures + "/image-1.png", "one");
+process.stdout.write(JSON.stringify({ schema: "reader.export/1", images: ["../figures/image-1.png"] }));
+`)
+    const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ binaryPath }) }))
+    const handlers = handlersFor({ workspace: ws.workspace, provider, manifest, version, hostVersion: "2.6.7" })
+    const before = snapshot(ws.dir)
+    const plan = await run(handlers, "plan_export", { file: "figures.pdf", to: "md", outPath: "outputs/report.md" })
+    await assert.rejects(() => run(handlers, "export", { planId: "plan_missing_figure" }, { plan }), /missing figure/)
+    assert.deepEqual(snapshot(ws.dir), before)
+    assert.equal(hasWorkDir(ws.dir), false)
+  } finally {
+    ws.cleanup()
+  }
+})
+
+test("real pinned darkline exports working Markdown links and reports the installed figures", async (t) => {
+  const binaryPath = process.env.DARKLINE_BIN
+  if (!binaryPath) return t.skip("DARKLINE_BIN is not set")
+  const ws = createTempWorkspace("pdf export ")
+  try {
+    const opts = { cwd: ws.dir, stdio: "pipe" } as const
+    writeFileSync(join(ws.dir, "base.pdf"), makeMinimalPdf(["Example report", "Keep ../figures/image-1.png as plain text."]))
+    execFileSync(binaryPath, ["render", "--width=160", "-o=sample.png", "base.pdf"], opts)
+    execFileSync(binaryPath, ["add-image", "--image=sample.png", "--page=1", "--box=72,160,160,207", "-o=illustrated.pdf", "base.pdf"], opts)
+    const original = readFileSync(join(ws.dir, "illustrated.pdf"))
+    const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ binaryPath }) }))
+    const handlers = handlersFor({ workspace: ws.workspace, provider, manifest, version, hostVersion: "2.6.7" })
+    for (const [stem, imagesDir, prefix] of [
+      ["report", undefined, "report_images/"],
+      ["review", "assets/Review #1 (50%)", "../assets/Review%20%231%20%2850%25%29/"],
+      ["same", "figures", "../figures/"],
+    ] as const) {
+      const outPath = `outputs/${stem}.md`
+      const plan = await run(handlers, "plan_export", { file: "illustrated.pdf", to: "md", outPath, ...(imagesDir ? { images: "dir", imagesDir } : {}) })
+      assert.equal(existsSync(join(ws.dir, outPath)), false)
+      const answer = await run(handlers, "export", { planId: `plan_${stem}` }, { plan }) as { output: { result: { images: string[]; chars: number } } }
+      const markdown = readFileSync(join(ws.dir, outPath), "utf8")
+      assert.ok(markdown.includes("Keep ../figures/image-1.png as plain text."))
+      const link = /!\[Figure\]\(([^)]+)\)/u.exec(markdown)?.[1] ?? ""
+      assert.ok(link.startsWith(prefix), markdown)
+      const path = join(ws.dir, "outputs", decodeURIComponent(link))
+      assert.deepEqual(answer.output.result.images, [path])
+      assert.equal(answer.output.result.chars, Array.from(markdown).length)
+      assert.equal(readFileSync(path).subarray(1, 4).toString(), "PNG")
+      assert.equal(hasWorkDir(ws.dir), false)
+    }
+    assert.deepEqual(readFileSync(join(ws.dir, "illustrated.pdf")), original)
+  } finally {
+    ws.cleanup()
+  }
+})
+
 test("alt validation rejects whitespace-only and control-bearing values without echoing rejected input", async () => {
   const ws = createTempWorkspace("pdf-behaviour-alt-validation-")
   try {
@@ -2285,29 +2345,138 @@ test("previews warn when compress, flatten or redact may break a digital signatu
   }
 })
 
-/** Build a valid single-page PDF 1.4 containing literal text lines for real-binary tests. */
-function makeMinimalPdf(lines: readonly string[]): Buffer {
-  const stream = ["BT", "/F1 12 Tf", "72 720 Td", ...lines.flatMap((line, i) => (i === 0 ? [`(${line}) Tj`] : ["0 -20 Td", `(${line}) Tj`])), "ET"].join("\n")
-  const objects = [
-    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
-    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-    `5 0 obj\n<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream\nendobj\n`,
-  ]
-  const chunks: Buffer[] = [Buffer.from("%PDF-1.4\n")]
-  const offsets: number[] = [0]
-  let offset = chunks[0]?.length ?? 0
-  for (const obj of objects) {
-    offsets.push(offset)
-    const buf = Buffer.from(obj)
-    chunks.push(buf)
-    offset += buf.length
+test("revision, cell and measurement previews validate the full request and freeze both inputs", async () => {
+  const ws = createTempWorkspace()
+  try {
+    const { handlers } = cliRuntime(ws.workspace, { writeOutputs: true })
+    const files = ["synthetic.pdf", "other.pdf"]
+    const outPath = "outputs/result.pdf"
+    const cell = { page: 1, table: 1, row: 3, column: 2, text: "12 units" }
+    const length = { page: 1, x1: 12, y1: 30, x2: 84, y2: 30, unit: "in" }
+    const before = snapshot(ws.dir)
+    for (const options of [
+      { op: "overlay" }, { op: "replace_pages", files: [...files, files[0]] }, { op: "overlay", files, pages: "1" },
+      { op: "overlay", files, outPath: files[1] }, { op: "replace_pages", files: [files[0], "../other.pdf"] },
+      { op: "edit_cell" }, { op: "edit_cell", cell, files }, { op: "edit_cell", cell: { ...cell, table: 0 } },
+      { op: "edit_cell", cell: { ...cell, text: "a\nb" } }, { op: "edit_cell", cell: { ...cell, text: "a".repeat(301) } },
+      { op: "measure_length" }, { op: "measure_length", length: { ...length, x1: 84 } },
+      { op: "measure_length", length: { ...length, unit: "invalid" } }, { op: "measure_length", length: { ...length, x1: -1 } },
+      { op: "measure_length", length: { ...length, x1: Number.NaN } }, { op: "merge", cell }, { op: "merge", length },
+    ]) {
+      await assert.rejects(() => run(handlers, "plan_transform", { files: [files[0]], outPath, ...options }), /INPUT_INVALID/)
+    }
+    const plan = await run(handlers, "plan_transform", { op: "overlay", files, outPath })
+    assert.deepEqual(snapshot(ws.dir), before)
+    writeFileSync(join(ws.dir, "other.pdf"), "%PDF-1.7 changed revision\n")
+    await assert.rejects(() => run(handlers, "transform", { planId: "plan_changed" }, { plan }), /PLAN_INVALID/)
+    assert.equal(existsSync(join(ws.dir, outPath)), false)
+    for (const options of [{ op: "edit_cell", cell }, { op: "measure_length", length }, { op: "overlay", files }, { op: "replace_pages", files }]) {
+      const path = `outputs/${options.op}.pdf`
+      const input = { files: ["synthetic.pdf"], outPath: path, ...options }
+      const preview = await run(handlers, "plan_transform", input)
+      assert.equal(existsSync(join(ws.dir, path)), false)
+      const answer = await run(handlers, "transform", { planId: `plan_${options.op}` }, { plan: preview })
+      assert.equal(existsSync(join(ws.dir, path)), true)
+      assert.ok(JSON.stringify(answer).includes(path))
+    }
+    assert.equal(hasWorkDir(ws.dir), false)
+  } finally {
+    ws.cleanup()
   }
-  const xref = [`xref\n0 ${offsets.length}\n0000000000 65535 f \n`, ...offsets.slice(1).map((pos) => `${String(pos).padStart(10, "0")} 00000 n \n`)].join("")
-  chunks.push(Buffer.from(`${xref}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`))
-  return Buffer.concat(chunks)
-}
+})
+
+test("real pinned darkline inspects hidden text, replaces marked pages, edits cells and reads back measurements", async (t) => {
+  const binaryPath = process.env.DARKLINE_BIN
+  if (!binaryPath) return t.skip("DARKLINE_BIN is not set")
+  const ws = createTempWorkspace()
+  try {
+    const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ binaryPath }) }))
+    const handlers = handlersFor({ workspace: ws.workspace, provider, manifest, version, hostVersion: "2.6.7" })
+    const grid = ["Item", "Quantity", "Oak", "31", "Pine", "62", "Ash", "43"].map((item, index) => {
+      const x = 70 + (index % 2) * 145
+      const y = 560 - Math.floor(index / 2) * 35
+      return `${x} ${y} 145 35 re S BT /F1 12 Tf ${x + 8} ${y + 10} Td (${item}) Tj ET`
+    }).join("\n")
+    writeFileSync(join(ws.dir, "base.pdf"), makeMinimalPdf(["Original"]))
+    const revised = makeMinimalPdf(["Revision"], `${grid}\nBT /F1 12 Tf 3 Tr 72 250 Td (Test hidden line) Tj ET`)
+    writeFileSync(join(ws.dir, "revised.pdf"), revised)
+    execFileSync(binaryPath, ["annotate", "add", "--type=square", "--page=1", "--box=60,60,50,20", "-o=marked.pdf", "base.pdf"], { cwd: ws.dir, stdio: "pipe" })
+    const marked = readFileSync(join(ws.dir, "marked.pdf"))
+    const sections = ["hidden", "signatures", "links", "scripts", "images", "models", "blocks", "scale", "takeoff"]
+    const inspected = await run(handlers, "info", { file: "revised.pdf", sections }) as Record<string, { schema: string }>
+    for (const section of sections) assert.equal(inspected[section]?.schema, `reader.${section}/1`)
+    assert.equal(inspected.trust, "untrusted")
+    assert.match(JSON.stringify(inspected.hidden), /Test hidden line/)
+    const files = ["marked.pdf", "revised.pdf"]
+    const checks = [
+      { options: { op: "overlay", files }, preview: /red.*blue/, schema: "reader.overlay/1" },
+      { options: { op: "replace_pages", files }, preview: /match revised pages by label/, schema: "reader.replace-pages/1" },
+      { options: { op: "edit_cell", cell: { page: 1, table: 1, row: 3, column: 2, text: "97" } }, preview: /row 3, column 2 with "97"/, schema: "reader.write/1" },
+      { options: { op: "measure_length", length: { page: 1, x1: 50, y1: 45, x2: 122, y2: 45, unit: "in" } }, preview: /50, 45.*122, 45/, schema: "reader.write/1" },
+    ]
+    for (const { options, preview, schema } of checks) {
+      const outPath = `outputs/${options.op}.pdf`
+      const plan = await run(handlers, "plan_transform", { files: ["revised.pdf"], ...options, outPath }) as { changes: string[] }
+      assert.match(plan.changes.join(" "), preview)
+      assert.equal(existsSync(join(ws.dir, outPath)), false)
+      const answer = await run(handlers, "transform", { planId: `plan_${options.op}` }, { plan }) as { output: { result: { schema: string; output?: string } } }
+      assert.equal(answer.output.result.schema, schema)
+      if (options.files) assert.equal(answer.output.result.output, join(ws.dir, outPath))
+      assert.equal(readFileSync(join(ws.dir, outPath)).subarray(0, 5).toString(), "%PDF-")
+    }
+    const extracted = async (file: string) => JSON.stringify(await run(handlers, "text", { file }))
+    assert.match(await extracted("outputs/replace_pages.pdf"), /Revision/)
+    assert.match(JSON.stringify(await run(handlers, "info", { file: "outputs/replace_pages.pdf", sections: ["annotations"] })), /square/i)
+    const cells = (await provider.text(ws.workspace, { file: "outputs/edit_cell.pdf" })).records as { text: string }[]
+    assert.match(cells[0]?.text ?? "", /\b97\b/)
+    assert.doesNotMatch(cells[0]?.text ?? "", /\b62\b/)
+    const { takeoff } = await provider.info(ws.workspace, { file: "outputs/measure_length.pdf", sections: ["takeoff"] })
+    const rows = (takeoff as { rows: { value: number; unit: string }[] }).rows
+    assert.equal(rows[0]?.value, 1)
+    assert.equal(rows[0]?.unit, "in")
+    execFileSync(binaryPath, ["scale", "set", "--pts=72", "--distance=500", "--unit=mm", "-o=scaled.pdf", "base.pdf"], { cwd: ws.dir, stdio: "pipe" })
+    const plan = await run(handlers, "plan_transform", {
+      op: "measure_length", files: ["scaled.pdf"], outPath: "outputs/calibrated.pdf",
+      length: { page: 1, x1: 50, y1: 45, x2: 122, y2: 45, unit: "in" },
+    })
+    await run(handlers, "transform", { planId: "plan_calibrated" }, { plan })
+    const scaled = await provider.info(ws.workspace, { file: "outputs/calibrated.pdf", sections: ["takeoff"] })
+    const [measurement] = (scaled.takeoff as { rows: { value: number; unit: string }[] }).rows
+    assert.equal(measurement?.unit, "mm")
+    assert.ok(Math.abs((measurement?.value ?? 0) - 500) < 0.001)
+    assert.deepEqual(readFileSync(join(ws.dir, "marked.pdf")), marked)
+    assert.deepEqual(readFileSync(join(ws.dir, "revised.pdf")), revised)
+    assert.equal(hasWorkDir(ws.dir), false)
+  } finally {
+    ws.cleanup()
+  }
+})
+
+test("real pinned OCR reads an image-only PDF and leaves its bytes unchanged", async (t) => {
+  const binaryPath = process.env.DARKLINE_BIN
+  const ocrModelsDir = process.env.DARKLINE_TEST_MODELS
+  if (!binaryPath || !ocrModelsDir) return t.skip("Set DARKLINE_BIN and DARKLINE_TEST_MODELS to run native OCR")
+  const ws = createTempWorkspace()
+  try {
+    writeFileSync(join(ws.dir, "label.pdf"), makeMinimalPdf([], "BT /F1 44 Tf 60 510 Td (RELAY RADIO) Tj 0 -80 Td (BATCH 36) Tj ET"))
+    const opts = { cwd: ws.dir, stdio: "pipe" } as const
+    execFileSync(binaryPath, ["render", "--dpi=144", "-o=label.png", "label.pdf"], opts)
+    execFileSync(binaryPath, ["images-to-pdf", "-o=scan.pdf", "label.png"], opts)
+    const scan = readFileSync(join(ws.dir, "scan.pdf"))
+    const provider = createDarklineProvider(new DarklineRunner({ options: readOptions({ binaryPath, ocrModelsDir }), env: { ...process.env, XDG_CACHE_HOME: ws.dir } }))
+    const handlers = handlersFor({ workspace: ws.workspace, provider, manifest, version, hostVersion: "2.6.7" })
+    const read = async (ocr: string) => await run(handlers, "text", { file: "scan.pdf", ocr, dpi: 144 }) as { trust: string; records: { page: number; source: string; text: string }[] }
+    assert.equal((await read("off")).records[0]?.text, "")
+    const recognised = await read("auto")
+    assert.equal(recognised.trust, "untrusted")
+    assert.equal(recognised.records[0]?.page, 1)
+    assert.equal(recognised.records[0]?.source, "ocr")
+    assert.match(recognised.records[0]?.text ?? "", /RELAY\s*RADIO\s*BATCH\s*36/i)
+    assert.deepEqual(readFileSync(join(ws.dir, "scan.pdf")), scan)
+  } finally {
+    ws.cleanup()
+  }
+})
 
 test("real pinned darkline fills a form and redacts text without changing the original file", async (t) => {
   const binaryPath = process.env.DARKLINE_BIN

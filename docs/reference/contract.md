@@ -7,16 +7,16 @@ What this repository is for, what it is not for, what it publishes, what it cons
 - **Not for:** network scanner discovery, outbound HTTP form submission, remote PDF services, or plain text and image
   editing outside PDF workflows.
 - **Publishes:** a GitHub Release holding:
-  - the packed plugin tarball (`capabilities.version` 2, package version `0.0.6`, on plugin-contract
-    v0.8.3);
+  - the packed plugin tarball (`capabilities.version` 2, package version `0.0.9`, on plugin-contract
+    v0.8.4);
   - `conformance.json`, the `plugin-kit conformance --json` report;
   - `SHA256SUMS`, bare-filename SHA-256 digests.
 - **Consumes:**
-  - `@we-the-rebel-alliance/plugin-contract` v0.8.3, pinned in `package-lock.json` to commit
-    `cccf84a31421717b335bde9f7d06bf86e5a863ec`;
+  - `@we-the-rebel-alliance/plugin-contract` v0.8.4, pinned in `package-lock.json` to commit
+    `bb9759606653f791f691fc508b62a8b71140bd8f`;
   - OpenCode `@opencode/plugin` 2.6.7 and `@opencode/sdk` 2.6.7 with exact host `opencode: "2.6.7"` and `tested: []`
     pending stock binary verification;
-  - host-installed or configured `darkline` CLI (`anomalyco/darkline` commit `9709f6dc7c79`, Darkline 1.2.0) and
+  - host-installed or configured `darkline` CLI (`anomalyco/darkline` commit `f6120199e37b`, Darkline 1.9.14) and
     optional local FP16 PP-OCR models.
 - **Run by:** OpenCode `2.6.7`; `deploy` does not run it. The plugin is account-free and presents no sign-in.
 

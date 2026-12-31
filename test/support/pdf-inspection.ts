@@ -75,7 +75,7 @@ function pdfStream(dictionary: string, data: Buffer): Buffer {
 }
 
 /** Build the two-page synthetic PDF: page 1 has text and one fillable field, page 2 is an image-only scan. */
-export function makeSyntheticPdf(): Buffer {
+export function makeSyntheticPdf(options: { readonly detachedFieldValue?: string } = {}): Buffer {
   const width = SYNTHETIC.pageWidth
   const height = SYNTHETIC.pageHeight
   const page1Content = Buffer.from(
@@ -105,6 +105,13 @@ export function makeSyntheticPdf(): Buffer {
     ),
     pdfStream("", page2Content),
   ]
+  if (options.detachedFieldValue !== undefined) {
+    objects.push(
+      Buffer.from(
+        `<< /Type /Annot /Subtype /Widget /FT /Tx /T (detached) /V (${options.detachedFieldValue}) /Rect [50 50 150 70] /P 3 0 R >>`,
+      ),
+    )
+  }
   const chunks: Buffer[] = [Buffer.from("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")]
   const offsets: number[] = [0]
   let offset = chunks[0]?.length ?? 0
@@ -131,6 +138,7 @@ interface ParsedObject {
 interface ParsedPdf {
   readonly objects: ReadonlyMap<number, ParsedObject>
   readonly pages: readonly ParsedObject[]
+  readonly catalog?: ParsedObject
 }
 
 function decodePdfLiteral(raw: string): string {
@@ -291,7 +299,45 @@ function parsePdf(buffer: Buffer): ParsedPdf {
       if (/\/Type\s*\/Page\b/u.test(object.dict)) pages.push(object)
     }
   }
-  return { objects, pages }
+  return catalog === undefined ? { objects, pages } : { objects, pages, catalog }
+}
+
+function balancedDictionaryAt(text: string, start: number): string | undefined {
+  if (!text.startsWith("<<", start)) return undefined
+  let depth = 0
+  let index = start
+  while (index < text.length - 1) {
+    if (text[index] === "(") {
+      const token = readLiteralToken(text, index)
+      if (token !== undefined) {
+        index = token.end
+        continue
+      }
+    }
+    if (text[index] === "<" && text[index + 1] === "<") {
+      depth += 1
+      index += 2
+      continue
+    }
+    if (text[index] === ">" && text[index + 1] === ">") {
+      depth -= 1
+      index += 2
+      if (depth === 0) return text.slice(start, index)
+      continue
+    }
+    index += 1
+  }
+  return undefined
+}
+
+function nestedDictionary(pdf: ParsedPdf, text: string, key: string): string | undefined {
+  const match = new RegExp(`/${key}(?![A-Za-z0-9])\\s*`, "u").exec(text)
+  if (match === null) return undefined
+  const start = match.index + match[0].length
+  if (text.startsWith("<<", start)) return balancedDictionaryAt(text, start)
+  const ref = /^(\d+)\s+0\s+R/u.exec(text.slice(start))
+  if (ref === null) return undefined
+  return pdf.objects.get(Number(ref[1]))?.dict
 }
 
 function contentStrings(content: string): string[] {
@@ -337,13 +383,28 @@ export function extractPdfText(buffer: Buffer): { readonly pages: readonly strin
 
 export function readPdfFormFields(buffer: Buffer): Readonly<Record<string, string>> {
   const pdf = parsePdf(buffer)
+  if (pdf.catalog === undefined) return {}
+  const acroForm = nestedDictionary(pdf, pdf.catalog.dict, "AcroForm")
+  if (acroForm === undefined) return {}
+  const fieldsArray = /\/Fields\s*\[([^\]]*)\]/u.exec(acroForm)?.[1]
+  if (fieldsArray === undefined) return {}
   const fields: Record<string, string> = {}
-  for (const object of pdf.objects.values()) {
-    if (!/\/FT\s*\/Tx\b/u.test(object.dict)) continue
+  const seen = new Set<number>()
+  const visit = (id: number): void => {
+    if (seen.has(id)) return
+    seen.add(id)
+    const object = pdf.objects.get(id)
+    if (object === undefined) return
+    const kids = /\/Kids\s*\[([^\]]*)\]/u.exec(object.dict)?.[1]
+    if (kids !== undefined) {
+      for (const ref of kids.matchAll(/(\d+)\s+0\s+R/gu)) visit(Number(ref[1]))
+    }
+    if (!/\/FT\s*\/Tx\b/u.test(object.dict)) return
     const name = readPdfValue(object.dict, "T")
-    if (name === undefined) continue
+    if (name === undefined) return
     fields[name] = readPdfValue(object.dict, "V") ?? ""
   }
+  for (const ref of fieldsArray.matchAll(/(\d+)\s+0\s+R/gu)) visit(Number(ref[1]))
   return fields
 }
 
