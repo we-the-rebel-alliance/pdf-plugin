@@ -49,7 +49,12 @@ Both musl targets are compiled by `cargo zigbuild` against a pinned Zig 0.15.2, 
 in this organisation release with, and each Zig and cargo-zigbuild archive is checked against the SHA-256 it publishes.
 Zig is the C compiler and the linker of the target and it carries that target's musl C library, which a glibc cross
 compiler such as `aarch64-linux-gnu-gcc` does not: the `aws-lc-sys` TLS stack compiles C, so it needs the arm64 musl
-headers and not the glibc ones. The verifier checks the ELF machine for the requested target and rejects a program
+headers. The build uses the pinned [Darkline distribution profile](https://github.com/anomalyco/darkline/blob/v1.9.14/Cargo.toml#L32-L36)
+with ThinLTO. It keeps one code generation unit per crate and raises the file descriptor limit to avoid exhausting
+Zig's open files during linking. Each job logs elapsed build time and the maximum resident memory of a single
+process. That memory figure excludes the combined usage of concurrent processes.
+
+The verifier checks the ELF machine for the requested target and rejects a program
 interpreter or shared library dependency. It checks the CLI's target-specific Cargo tree for `wgpu` and `rune-gpu`
 packages, then scans the binary for the runtime markers in
 [Darkline's Linux release checks](https://github.com/anomalyco/darkline/blob/v1.9.14/scripts/release-linux.sh#L109-L114).
