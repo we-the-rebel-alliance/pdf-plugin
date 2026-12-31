@@ -4,6 +4,8 @@ CI checks the archive and executable digests for Darkline 1.9.14, then downloads
 To repeat the native tests locally, set `DARKLINE_BIN` to the verified executable and `DARKLINE_TEST_MODELS`
 to the directory containing the model folders, then run `npm test`. The native tests read back the form, redaction,
 hidden text, table cell, carried markup and measurement, validate the PDF overlay and check the input bytes.
+An illustrated PDF exercises Markdown export. The test opens each linked figure and checks the reported paths
+for default and custom folders, including spaces, parentheses, a hash and a per cent sign.
 The OCR test renders a synthetic label, builds an image-only PDF, checks that plain extraction returns no text
 and requires OCR to recover the label. The release measurements and CLI smoke summary are in `test/evidence/`.
 

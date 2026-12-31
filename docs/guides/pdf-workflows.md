@@ -117,8 +117,10 @@ preview a new output path or a private folder on the workspace filesystem.
 3. `tools.pdf.plan_export` then `tools.pdf.export`: export with `file`, `to` set to `md`, `txt`, `docx` or `xlsx`
    (upstream `--to json` is not exposed), and `outPath`, plus optional `pages`, `images` set to `dir` or `none`,
    `imagesDir`, `pageMarkers`, `frontMatter`, `textMode`, `pageBreaks`, `keepFurniture`, `tables`, `sheets`, `ocr`,
-   `lang`, `fast` and `dpi`. Markdown figure links are rewritten to the final workspace-relative folder and verified,
-   and commit results use final workspace paths rather than private staging paths. The preview states that this creates
+   `lang`, `fast` and `dpi`. Markdown links resolve from the saved document. For example, `reports/notes.md`
+   links to `notes_images/image-4.png` by default. Keep the two together when moving the report. The plugin verifies
+   generated links before installing the files. `output.result.images` lists the absolute paths of the saved
+   Markdown figures. The preview states that this creates
    a workspace copy; `export` is mutating, so it asks under `ask-changes`, is denied under `read-only`, and follows your
    permission rules under `all`.
 4. `tools.pdf.plan_annotate` then `tools.pdf.annotate`: add annotations, stamps, page/Bates numbers, six-slot headers

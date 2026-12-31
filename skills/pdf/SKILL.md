@@ -122,8 +122,8 @@ form field values, metadata and header/footer text exactly, within the preview l
 - `tools.pdf.plan_export` then `tools.pdf.export`: input `file`, `to` (`md`, `txt`, `docx` or `xlsx`; upstream
   `--to json` is not exposed) and `outPath`, plus optional `pages`, `images` (`dir` or `none`), `imagesDir`,
   `pageMarkers`, `frontMatter`, `textMode`, `pageBreaks`, `keepFurniture`, `tables`, `sheets`, `ocr`, `lang`, `fast`
-  and `dpi`. Markdown figures go in the named folder beside the output; generated figure links are rewritten to
-  workspace-relative links and verified, and commit results carry final workspace paths, not private staging paths.
+  and `dpi`. Markdown links resolve from the saved document. Keep `NAME_images` or the chosen `imagesDir` with it.
+  The plugin verifies generated links before saving. `output.result.images` lists the saved figures by absolute path.
 - `tools.pdf.plan_annotate` then `tools.pdf.annotate`: input `op` (`annotate`, `stamp`, `number`, `link`, `metadata`,
   `header_footer`), `file`, `outPath` and operation fields. These include `annotate` (`page`, `type`, `box`, `text`,
   `color`, `fill`, `opacity`, `size`), `stamp` (`text`, `diagonal`, `position`, `color`, `opacity`, `size`, `rotate`,
