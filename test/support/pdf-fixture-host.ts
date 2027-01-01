@@ -2,9 +2,10 @@
  * Test-only helpers for the programmatic PDF fixture proofs.
  *
  * Everything here runs in a disposable temporary root: synthetic PDF documents, a wrapper around the repository's
- * documented strict fake `darkline` CLI that records every spawn attempt, full tree snapshots and a faithful public
- * `register` host harness over a durable execution journal. No real Darkline binary, user file, account, provider,
- * network service or model turn is touched.
+ * documented strict fake `darkline` CLI plus a parent-side `execFile` observer that records every attempted executable
+ * dispatch, full tree snapshots, complete RPC registration tables and a faithful public `register` host harness over a
+ * durable execution journal. No real Darkline binary, user file, account, provider, network service or model turn is
+ * touched.
  */
 import { execFileSync } from "node:child_process"
 import { createRequire, syncBuiltinESMExports } from "node:module"
@@ -70,8 +71,15 @@ export interface FixtureLayout {
   readonly siblingPdf: Buffer
 }
 
+export interface DispatchAttempt {
+  readonly target: string
+  readonly args: readonly string[]
+  readonly cwd: string
+}
+
 export interface BoundaryEvent {
   readonly kind: string
+  readonly target?: string | undefined
   readonly args?: readonly string[] | undefined
   readonly cwd?: string | undefined
   readonly callSeq?: number | undefined
@@ -89,7 +97,7 @@ export interface FakeBoundary {
   readonly bin: string
   readonly logPath: string
   readonly eventsPath: string
-  readonly attempts: () => readonly { readonly args: readonly string[]; readonly cwd: string }[]
+  readonly attempts: () => readonly DispatchAttempt[]
   readonly events: () => readonly BoundaryEvent[]
   readonly mark: () => number
 }
@@ -120,11 +128,11 @@ export function writeFakeBoundary(root: string): FakeBoundary {
   const bin = join(directory, "darkline")
   writeFileSync(bin, `#!/bin/sh\nexec ${JSON.stringify(nodePath)} ${JSON.stringify(runner)} "$@"\n`)
   chmodSync(bin, 0o755)
-  const attempts = (): readonly { readonly args: readonly string[]; readonly cwd: string }[] =>
+  const attempts = (): readonly DispatchAttempt[] =>
     readFileSync(logPath, "utf8")
       .split("\n")
       .filter((line) => line.trim() !== "")
-      .map((line) => JSON.parse(line) as { readonly args: readonly string[]; readonly cwd: string })
+      .map((line) => JSON.parse(line) as DispatchAttempt)
   const events = (): readonly BoundaryEvent[] =>
     readFileSync(eventsPath, "utf8")
       .split("\n")
@@ -376,8 +384,75 @@ export interface RequestRecord {
   ok?: boolean | undefined
   code?: string | undefined
   message?: string | undefined
-  spawns?: readonly { readonly args: readonly string[]; readonly cwd: string }[] | undefined
+  spawns?: readonly DispatchAttempt[] | undefined
   checks?: readonly PermissionCheck[] | undefined
+}
+
+export interface OwnKeySnapshot {
+  readonly names: readonly string[]
+  readonly symbols: readonly string[]
+}
+
+export interface NamedType {
+  readonly name: string
+  readonly type: string
+}
+
+export interface RpcRegistration {
+  readonly id: string | null
+  readonly definitionKeys: OwnKeySnapshot
+  readonly methodKeys: OwnKeySnapshot
+  readonly eventKeys: OwnKeySnapshot
+  readonly handlerKeys: OwnKeySnapshot
+  readonly definitionPrototype: string
+  readonly methodsPrototype: string
+  readonly eventsPrototype: string
+  readonly handlersPrototype: string
+  readonly methodTypes: readonly NamedType[]
+  readonly handlerTypes: readonly NamedType[]
+  readonly declaredMethods: readonly string[]
+  readonly handlerMethods: readonly string[]
+  readonly dispatchMethods: readonly string[]
+}
+
+function ownKeySnapshot(value: unknown): OwnKeySnapshot {
+  if ((typeof value !== "object" && typeof value !== "function") || value === null) return { names: [], symbols: [] }
+  return {
+    names: Object.getOwnPropertyNames(value).sort(),
+    symbols: Object.getOwnPropertySymbols(value).map((symbol) => String(symbol)).sort(),
+  }
+}
+
+function prototypeLabel(value: unknown): string {
+  if (value === null) return "null"
+  if (typeof value !== "object" && typeof value !== "function") return typeof value
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype === null) return "null"
+  if (prototype === Object.prototype) return "Object"
+  if (prototype === Array.prototype) return "Array"
+  return "Other"
+}
+
+function namedTypes(value: unknown): readonly NamedType[] {
+  if ((typeof value !== "object" && typeof value !== "function") || value === null) return []
+  return Object.getOwnPropertyNames(value)
+    .sort()
+    .map((name) => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, name)
+      const type =
+        descriptor === undefined
+          ? "missing"
+          : "value" in descriptor
+            ? typeof descriptor.value
+            : "accessor"
+      return { name, type }
+    })
+}
+
+function objectOrEmpty(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
 }
 
 export interface PdfFixtureHost {
@@ -387,6 +462,8 @@ export interface PdfFixtureHost {
   readonly asked: readonly Asked[]
   readonly permissionChecks: readonly PermissionCheck[]
   readonly tools: readonly string[]
+  readonly toolNamespace: string | undefined
+  readonly rpcRegistrations: readonly RpcRegistration[]
   readonly boundary: FakeBoundary
   readonly workspace: string
   readonly sibling: string
@@ -436,6 +513,8 @@ export async function openPdfFixtureHost(input: OpenHostOptions): Promise<PdfFix
   let currentCallSeq: number | undefined
   const storage = new Map<string, unknown>()
   const emitted: { readonly id: string; readonly event: string; readonly data: unknown }[] = []
+  const rpcRegistrations: RpcRegistration[] = []
+  let toolNamespace: string | undefined
 
   const layout = input.layout
   const journal = openExecutionJournal({ path: layout.journalPath })
@@ -523,7 +602,9 @@ export async function openPdfFixtureHost(input: OpenHostOptions): Promise<PdfFix
         }) => void): void
       }) => void) {
         callback({
-          namespace() {},
+          namespace(value) {
+            toolNamespace = value.name
+          },
           add(tool) {
             tools.set(tool.name, tool)
           },
@@ -661,22 +742,42 @@ export async function openPdfFixtureHost(input: OpenHostOptions): Promise<PdfFix
     },
     rpc: {
       async register(definition: unknown, handlers: unknown) {
-        const held = definition as { readonly id?: string; readonly methods: Record<string, unknown> }
-        const rpcID = held.id ?? ""
-        const table = handlers as Record<
+        const held = definition as { readonly id?: unknown; readonly methods?: unknown; readonly events?: unknown } | null
+        const rpcID = typeof held?.id === "string" ? held.id : null
+        const definitionMethods = objectOrEmpty(held?.methods)
+        const definitionEvents = objectOrEmpty(held?.events)
+        const table = objectOrEmpty(handlers) as Record<
           string,
           (raw: unknown, call: { readonly signal: AbortSignal; error(type: string, message: string, data?: unknown): Error }) => Promise<unknown>
         >
-        rpcMethods = Object.fromEntries(
-          Object.keys(held.methods).flatMap((method) => {
-            const handler = table[method]
-            return handler === undefined ? [] : [[method, handler] as const]
-          }),
-        )
+        const handlerNames = ownKeySnapshot(handlers).names
+        const functionHandlers = handlerNames.flatMap((method) => {
+          const handler = table[method]
+          return typeof handler === "function" ? [[method, handler] as const] : []
+        })
+        const handlerMethods = functionHandlers.map(([method]) => method)
+        const registration: RpcRegistration = {
+          id: rpcID,
+          definitionKeys: ownKeySnapshot(definition),
+          methodKeys: ownKeySnapshot(definitionMethods),
+          eventKeys: ownKeySnapshot(definitionEvents),
+          handlerKeys: ownKeySnapshot(handlers),
+          definitionPrototype: prototypeLabel(definition),
+          methodsPrototype: prototypeLabel(definitionMethods),
+          eventsPrototype: prototypeLabel(definitionEvents),
+          handlersPrototype: prototypeLabel(handlers),
+          methodTypes: namedTypes(definitionMethods),
+          handlerTypes: namedTypes(handlers),
+          declaredMethods: [...ownKeySnapshot(definitionMethods).names],
+          handlerMethods,
+          dispatchMethods: [...handlerMethods],
+        }
+        rpcRegistrations.push(registration)
+        rpcMethods = Object.fromEntries(functionHandlers)
         return {
           events: {
             async emit(event: string, data: unknown) {
-              emitted.push({ id: rpcID, event, data })
+              emitted.push({ id: rpcID ?? "", event, data })
             },
           },
           async dispose() {
@@ -698,11 +799,10 @@ export async function openPdfFixtureHost(input: OpenHostOptions): Promise<PdfFix
       typeof rawOptions === "object" && rawOptions !== null && "cwd" in rawOptions && typeof (rawOptions as { cwd?: unknown }).cwd === "string"
         ? (rawOptions as { cwd: string }).cwd
         : process.cwd()
-    if (typeof file === "string" && file === layout.boundary.bin) {
-      // Record the actual parent dispatch synchronously before child startup can delay observation.
-      appendFileSync(layout.boundary.logPath, `${JSON.stringify({ args: [...args], cwd })}\n`)
-      appendFileSync(layout.boundary.eventsPath, `${JSON.stringify({ kind: "spawn", args: [...args], cwd })}\n`)
-    }
+    const target = typeof file === "string" ? file : file instanceof URL ? file.href : String(file)
+    // Record every attempted executable dispatch synchronously in the parent, including missing or wrong targets.
+    appendFileSync(layout.boundary.logPath, `${JSON.stringify({ target, args: [...args], cwd })}\n`)
+    appendFileSync(layout.boundary.eventsPath, `${JSON.stringify({ kind: "spawn", target, args: [...args], cwd })}\n`)
     return originalExecFile.apply(this, [file, ...rest])
   }
   let restoredObserver = false
@@ -742,7 +842,7 @@ export async function openPdfFixtureHost(input: OpenHostOptions): Promise<PdfFix
       ok?: boolean
       code?: string
       message?: string
-      spawns?: readonly { readonly args: readonly string[]; readonly cwd: string }[]
+      spawns?: readonly DispatchAttempt[]
       checks?: readonly PermissionCheck[]
     } = { seq: requests.length, method, input: snapshot }
     requests.push(record)
@@ -808,6 +908,8 @@ export async function openPdfFixtureHost(input: OpenHostOptions): Promise<PdfFix
     get tools() {
       return [...tools.keys()].sort()
     },
+    toolNamespace,
+    rpcRegistrations,
     boundary: layout.boundary,
     workspace: layout.workspace,
     sibling: input.layout.sibling,

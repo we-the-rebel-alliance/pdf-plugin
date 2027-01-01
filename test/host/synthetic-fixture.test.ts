@@ -21,7 +21,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
-import { isDeepStrictEqual } from "node:util"
+import { inspect, isDeepStrictEqual } from "node:util"
 import { isTrustedSyntheticFixture, } from "@we-the-rebel-alliance/plugin-contract/conformance"
 import { manifest } from "../../src/manifest.ts"
 import { FIXTURE_REFERENCE, createFixture } from "../conformance/synthetic-fixture.ts"
@@ -35,11 +35,13 @@ import {
   packPackedEntry,
   snapshotTree,
   type BoundaryEvent,
+  type DispatchAttempt,
   type FixtureLayout,
   type PackedEntry,
   type PdfFixtureHost,
   type PermissionCheck,
   type RequestRecord,
+  type RpcRegistration,
   type TreeSnapshot,
 } from "../support/pdf-fixture-host.ts"
 
@@ -58,10 +60,22 @@ after(() => {
   rmSync(baseRoot, { recursive: true, force: true })
 })
 
+interface CapturedProperty {
+  readonly key: string | symbol
+  readonly kind: "data" | "accessor"
+  readonly enumerable: boolean
+  readonly configurable: boolean
+  readonly writable?: boolean
+  readonly value?: unknown
+  readonly hasGetter?: boolean
+  readonly hasSetter?: boolean
+}
+
 interface Refusal {
-  readonly type: string | null
+  readonly kind: "error" | "non-error"
+  readonly name: string
   readonly message: string
-  readonly data: JsonRecord | null
+  readonly own: readonly CapturedProperty[]
 }
 
 interface ExpectedRefusal {
@@ -76,12 +90,188 @@ interface Invocation {
   readonly refusal?: Refusal
   readonly record: RequestRecord
   readonly checks: readonly PermissionCheck[]
-  readonly spawns: readonly { readonly args: readonly string[]; readonly cwd: string }[]
+  readonly spawns: readonly DispatchAttempt[]
 }
 
 type JsonRecord = Record<string, unknown>
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+
+const STANDARD_ERROR_FIELDS = new Set(["stack", "message", "name"])
+
+function sortedOwnKeys(target: object): (string | symbol)[] {
+  return Reflect.ownKeys(target).sort((left, right) => {
+    const a = typeof left === "string" ? `string:${left}` : `symbol:${String(left)}`
+    const b = typeof right === "string" ? `string:${right}` : `symbol:${String(right)}`
+    return a < b ? -1 : a > b ? 1 : 0
+  })
+}
+
+function snapshotProperty(
+  target: object,
+  key: string | symbol,
+  seen: WeakSet<object>,
+): CapturedProperty {
+  const descriptor = Object.getOwnPropertyDescriptor(target, key)
+  if (descriptor === undefined) throw new Error(`own property ${String(key)} disappeared during capture`)
+  const common = { key, enumerable: descriptor.enumerable === true, configurable: descriptor.configurable === true }
+  if ("value" in descriptor) {
+    return {
+      ...common,
+      kind: "data",
+      writable: descriptor.writable === true,
+      value: snapshotValue(descriptor.value, seen),
+    }
+  }
+  return {
+    ...common,
+    kind: "accessor",
+    hasGetter: descriptor.get !== undefined,
+    hasSetter: descriptor.set !== undefined,
+  }
+}
+
+function snapshotValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) return value
+  if (typeof value === "function") return { snapshot: "function", name: value.name }
+  if (seen.has(value)) return { snapshot: "circular" }
+  if (value instanceof Date) return { snapshot: "date", time: value.getTime() }
+  if (value instanceof RegExp) return { snapshot: "regexp", source: value.source, flags: value.flags }
+  seen.add(value)
+  try {
+    const prototype = Object.getPrototypeOf(value)
+    const tag = Array.isArray(value)
+      ? "array"
+      : value instanceof Error
+        ? "error"
+        : prototype === null
+          ? "null"
+          : prototype === Object.prototype
+            ? "object"
+            : "other"
+    return {
+      snapshot: tag,
+      entries: sortedOwnKeys(value).map((key) => snapshotProperty(value, key, seen)),
+      ...(value instanceof Error ? { name: value.name, message: value.message } : {}),
+    }
+  } finally {
+    seen.delete(value)
+  }
+}
+
+/** Capture every own error field except the standard Error name, message and stack before any projection. */
+function captureRefusal(error: unknown): Refusal {
+  if (!(error instanceof Error)) {
+    return {
+      kind: "non-error",
+      name: typeof error,
+      message: String(error),
+      own: [
+        {
+          key: "value",
+          kind: "data",
+          enumerable: true,
+          configurable: true,
+          writable: true,
+          value: snapshotValue(error),
+        },
+      ],
+    }
+  }
+  const seen = new WeakSet<object>()
+  seen.add(error)
+  try {
+    return {
+      kind: "error",
+      name: error.name,
+      message: error.message,
+      own: sortedOwnKeys(error).flatMap((key) => {
+        if (typeof key === "string" && STANDARD_ERROR_FIELDS.has(key)) return []
+        return [snapshotProperty(error, key, seen)]
+      }),
+    }
+  } finally {
+    seen.delete(error)
+  }
+}
+
+function expectedCapturedRefusal(expected: ExpectedRefusal): Refusal {
+  return captureRefusal(Object.assign(new Error(expected.message), { type: expected.type, data: expected.data }))
+}
+
+interface RegistrationSnapshot {
+  readonly toolNamespace: string | undefined
+  readonly tools: readonly string[]
+  readonly rpcRegistrations: readonly RpcRegistration[]
+}
+
+function assertMethodList(actual: readonly string[], expectedMethods: readonly string[], label: string, field: string): void {
+  const unknown = actual.filter((method) => !expectedMethods.includes(method))
+  const missing = expectedMethods.filter((method) => !actual.includes(method))
+  if (unknown.length > 0 || missing.length > 0 || actual.length !== expectedMethods.length) {
+    throw new Error(
+      `${label}: RPC ${field} ${JSON.stringify(actual)} != ${JSON.stringify(expectedMethods)}; undeclared ${JSON.stringify(unknown)}, missing ${JSON.stringify(missing)}`,
+    )
+  }
+}
+
+function assertCompleteRegistration(
+  snapshot: RegistrationSnapshot,
+  expectedMethods: readonly string[],
+  label: string,
+): void {
+  const expected = [...expectedMethods].sort()
+  if (snapshot.toolNamespace !== "pdf") throw new Error(`${label}: tool namespace ${String(snapshot.toolNamespace)} != pdf`)
+  if (!isDeepStrictEqual([...snapshot.tools], expected)) {
+    throw new Error(`${label}: tool table ${JSON.stringify(snapshot.tools)} != ${JSON.stringify(expected)}`)
+  }
+  if (snapshot.rpcRegistrations.length !== 1) {
+    throw new Error(`${label}: expected one RPC registration, got ${snapshot.rpcRegistrations.length}`)
+  }
+  const registration = snapshot.rpcRegistrations[0]
+  if (registration === undefined) throw new Error(`${label}: missing RPC registration`)
+  if (registration.id !== "pdf") throw new Error(`${label}: RPC identity ${String(registration.id)} != pdf`)
+  const keyChecks = [
+    ["definitionKeys", registration.definitionKeys, ["events", "id", "methods"]],
+    ["methodKeys", registration.methodKeys, expected],
+    ["eventKeys", registration.eventKeys, []],
+    ["handlerKeys", registration.handlerKeys, expected],
+  ] as const
+  for (const [field, actual, names] of keyChecks) {
+    assertMethodList(actual.names, names, label, field)
+    if (actual.symbols.length !== 0) {
+      throw new Error(`${label}: RPC ${field} has undeclared symbols ${JSON.stringify(actual.symbols)}`)
+    }
+  }
+  const prototypeChecks = [
+    ["definitionPrototype", registration.definitionPrototype, "Object"],
+    ["methodsPrototype", registration.methodsPrototype, "Object"],
+    ["eventsPrototype", registration.eventsPrototype, "Object"],
+    ["handlersPrototype", registration.handlersPrototype, "Object"],
+  ] as const
+  for (const [field, actual, expectedPrototype] of prototypeChecks) {
+    if (actual !== expectedPrototype) throw new Error(`${label}: RPC ${field} ${actual} != ${expectedPrototype}`)
+  }
+  if (
+    !isDeepStrictEqual(
+      registration.methodTypes,
+      expected.map((name) => ({ name, type: "object" })),
+    )
+  ) {
+    throw new Error(`${label}: RPC method types ${JSON.stringify(registration.methodTypes)} do not match ${JSON.stringify(expected)}`)
+  }
+  if (
+    !isDeepStrictEqual(
+      registration.handlerTypes,
+      expected.map((name) => ({ name, type: "function" })),
+    )
+  ) {
+    throw new Error(`${label}: RPC handler types ${JSON.stringify(registration.handlerTypes)} do not match ${JSON.stringify(expected)}`)
+  }
+  assertMethodList(registration.declaredMethods, expected, label, "declaredMethods")
+  assertMethodList(registration.handlerMethods, expected, label, "handlerMethods")
+  assertMethodList(registration.dispatchMethods, expected, label, "dispatchMethods")
+}
 
 function expectedResources(method: string): readonly string[] {
   if (method === "status") return ["default:pdf.status"]
@@ -131,18 +321,20 @@ function assertCheck(
   if (problem !== undefined) assert.fail(`${label}: permission check for ${method}: ${problem}`)
 }
 
+function assertCapturedRefusal(actual: Refusal, expected: ExpectedRefusal, label: string): void {
+  const expectedCaptured = expectedCapturedRefusal(expected)
+  if (!isDeepStrictEqual(actual, expectedCaptured)) {
+    throw new Error(
+      `${label}: full own error ${inspect(actual, { depth: null })} != ${inspect(expectedCaptured, { depth: null })}`,
+    )
+  }
+}
+
 function assertRefusal(invocation: Invocation, expected: ExpectedRefusal, label: string): void {
   const expectedCode = String(expected.data.code)
   if (invocation.ok) throw new Error(`${label}: expected ${expectedCode} refusal but the call succeeded`)
-  const actualCode = invocation.refusal?.data?.code
-  if (actualCode !== expectedCode) {
-    throw new Error(
-      `${label}: expected ${expectedCode} refusal (full refusal requires matching structured data), got ${String(actualCode)}: ${String(invocation.refusal?.message)}`,
-    )
-  }
-  if (!isDeepStrictEqual(invocation.refusal, expected)) {
-    throw new Error(`${label}: full refusal ${JSON.stringify(invocation.refusal)} != ${JSON.stringify(expected)}`)
-  }
+  if (invocation.refusal === undefined) throw new Error(`${label}: expected ${expectedCode} refusal but no error was captured`)
+  assertCapturedRefusal(invocation.refusal, expected, label)
 }
 
 const expectedRefusal = (
@@ -193,7 +385,8 @@ const wrongPlanRefusal = (planId: string): ExpectedRefusal =>
   )
 
 function assertSpawnTrace(
-  spawns: readonly { readonly args: readonly string[]; readonly cwd: string }[],
+  spawns: readonly DispatchAttempt[],
+  expectedTarget: string,
   expectedArgs: readonly string[],
   expectedCwd: string,
   workspace: string,
@@ -202,6 +395,7 @@ function assertSpawnTrace(
   if (spawns.length !== 1) throw new Error(`${label}: expected exactly 1 spawn attempt, got ${spawns.length}`)
   const spawn = spawns[0]
   if (spawn === undefined) throw new Error(`${label}: missing spawn attempt`)
+  if (spawn.target !== expectedTarget) throw new Error(`${label}: spawn target ${spawn.target} != ${expectedTarget}`)
   const normalized = normalizeStageArgs(spawn.args, workspace)
   if (JSON.stringify(normalized) !== JSON.stringify(expectedArgs)) {
     throw new Error(`${label}: spawn argv ${JSON.stringify(normalized)} != ${JSON.stringify(expectedArgs)}`)
@@ -222,15 +416,7 @@ async function invoke(
     value = await host.rpc(method, input)
   } catch (error) {
     ok = false
-    const held = error as { readonly type?: unknown; readonly data?: unknown }
-    refusal = {
-      type: typeof held?.type === "string" ? held.type : null,
-      message: error instanceof Error ? error.message : String(error),
-      data:
-        held?.data !== null && typeof held?.data === "object" && !Array.isArray(held.data)
-          ? (JSON.parse(JSON.stringify(held.data)) as JsonRecord)
-          : null,
-    }
+    refusal = captureRefusal(error)
   }
   assert.deepEqual(input, inputCopy, `${method} preserved caller input values`)
   const record = host.requests.at(-1)
@@ -358,12 +544,13 @@ function normalizeBoundaryEvents(events: readonly BoundaryEvent[], workspace: st
 }
 
 function assertAttemptTrace(
-  attempts: readonly { readonly args: readonly string[]; readonly cwd: string }[],
-  expectedAttempts: readonly { readonly args: readonly string[]; readonly cwd: string }[],
+  attempts: readonly DispatchAttempt[],
+  expectedAttempts: readonly DispatchAttempt[],
   workspace: string,
   label: string,
 ): void {
   const normalized = attempts.map((item) => ({
+    target: item.target,
     args: normalizeStageArgs(item.args, workspace),
     cwd: item.cwd,
   }))
@@ -978,7 +1165,7 @@ for (const action of COMMIT_CASES) {
         effect: "ask",
         ruleEffect,
       })
-    const spawnEvent: BoundaryEvent = { kind: "spawn", args: [...expected.expectedArgs], cwd: layout.workspace }
+    const spawnEvent: BoundaryEvent = { kind: "spawn", target: layout.boundary.bin, args: [...expected.expectedArgs], cwd: layout.workspace }
     const expectedBeforeRestartEvents = [
       readPermission,
       deniedCommitPermission(5, "allow"),
@@ -1010,7 +1197,7 @@ for (const action of COMMIT_CASES) {
     try {
       // An explicit allow rule must not suppress the forced fresh ask under ask-changes.
       host.addAgentRule({ action: `pdf.${action.commit}`, resource: "*", effect: "allow" })
-      assert.deepEqual(host.tools, Object.keys(manifest.methods).sort())
+      assertCompleteRegistration(host, Object.keys(manifest.methods).sort(), `${action.id} registration`)
 
       // 1. Malformed preview with an unknown extra argument: refused at the request boundary before any dispatch.
       const malformedPreview = await invoke(host, action.plan, { ...planInput, extra: "not-allowed" })
@@ -1084,7 +1271,7 @@ for (const action of COMMIT_CASES) {
       assertCheck(approved.checks[0], action.commit, { decision: "allow", effect: "ask", required: true })
       assert.equal(approved.checks[0]?.ruleEffect, "allow")
       assert.equal(approved.spawns.length, 1)
-      assertSpawnTrace(approved.spawns, expected.expectedArgs, layout.workspace, layout.workspace, action.id)
+      assertSpawnTrace(approved.spawns, layout.boundary.bin, expected.expectedArgs, layout.workspace, layout.workspace, action.id)
       assertOrderedPermissionBeforeSpawn(
         layout.boundary.events().slice(eventsBeforeApproved),
         approved.record.seq,
@@ -1169,7 +1356,7 @@ for (const action of COMMIT_CASES) {
     )
     assert.deepEqual(normalizeBoundaryEvents(layout.boundary.events(), layout.workspace), expectedBeforeRestartEvents, `${action.id} complete trace after first disposal`)
     assert.equal(layout.boundary.attempts().length, 1)
-    assertSpawnTrace(layout.boundary.attempts(), expected.expectedArgs, layout.workspace, layout.workspace, `${action.id} spawn trace after first disposal`)
+    assertSpawnTrace(layout.boundary.attempts(), layout.boundary.bin, expected.expectedArgs, layout.workspace, layout.workspace, `${action.id} spawn trace after first disposal`)
     assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} disposal workspace`)
     assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} disposal sibling`)
 
@@ -1235,7 +1422,7 @@ for (const action of COMMIT_CASES) {
     assert.ok(finalDisposeWorkspace !== undefined && finalDisposeSibling !== undefined)
     assert.deepEqual(layout.boundary.attempts(), finalDisposeAttempts, `${action.id} final disposal changed boundary attempts`)
     assert.equal(layout.boundary.attempts().length, 1)
-    assertSpawnTrace(layout.boundary.attempts(), expected.expectedArgs, layout.workspace, layout.workspace, `${action.id} spawn trace after final disposal`)
+    assertSpawnTrace(layout.boundary.attempts(), layout.boundary.bin, expected.expectedArgs, layout.workspace, layout.workspace, `${action.id} spawn trace after final disposal`)
     assert.deepEqual(
       normalizeBoundaryEvents(layout.boundary.events(), layout.workspace),
       normalizeBoundaryEvents(finalDisposeEvents, layout.workspace),
@@ -1264,19 +1451,19 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
     ruleEffect: "allow",
   }
   const expectedReadEvents: BoundaryEvent[] = []
-  const expectedReadAttempts: { readonly args: readonly string[]; readonly cwd: string }[] = []
+  const expectedReadAttempts: DispatchAttempt[] = []
   let readSeq = 0
   for (const method of ["info", "text", "search", "diff"] as const) {
     const expectedRead = readExpectation(method, layout.workspace)
     expectedReadEvents.push(permissionEvent(readSeq, `pdf.${method}`, expectedResources(method), readPermissionExpected))
-    expectedReadEvents.push({ kind: "spawn", args: [...expectedRead.spawnArgs], cwd: expectedRead.cwd })
-    expectedReadAttempts.push({ args: [...expectedRead.spawnArgs], cwd: expectedRead.cwd })
+    expectedReadEvents.push({ kind: "spawn", target: layout.boundary.bin, args: [...expectedRead.spawnArgs], cwd: expectedRead.cwd })
+    expectedReadAttempts.push({ target: layout.boundary.bin, args: [...expectedRead.spawnArgs], cwd: expectedRead.cwd })
     readSeq += 1
   }
   const expectedStatus = statusExpectation()
   expectedReadEvents.push(permissionEvent(readSeq, "pdf.status", expectedResources("status"), readPermissionExpected))
-  expectedReadEvents.push({ kind: "spawn", args: [...expectedStatus.spawnArgs], cwd: expectedStatus.cwd })
-  expectedReadAttempts.push({ args: [...expectedStatus.spawnArgs], cwd: expectedStatus.cwd })
+  expectedReadEvents.push({ kind: "spawn", target: layout.boundary.bin, args: [...expectedStatus.spawnArgs], cwd: expectedStatus.cwd })
+  expectedReadAttempts.push({ target: layout.boundary.bin, args: [...expectedStatus.spawnArgs], cwd: expectedStatus.cwd })
   readSeq += 1
   expectedReadEvents.push(permissionEvent(readSeq, "pdf.plan_render", expectedResources("plan_render"), readPermissionExpected))
   let readDisposeAttempts: ReturnType<typeof layout.boundary.attempts> | undefined
@@ -1291,6 +1478,7 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
     answer: "allow",
   })
   try {
+    assertCompleteRegistration(host, Object.keys(manifest.methods).sort(), "read host registration")
     // Fixture read inputs are positive, untrusted and side-effect-free, with exact argv, destinations and full output.
     const readRuns = new Map<string, Invocation>()
     for (const method of ["info", "text", "search", "diff"] as const) {
@@ -1309,7 +1497,7 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
         `${method} read temporal order`,
       )
       const expectedRead = readExpectation(method, layout.workspace)
-      assertSpawnTrace(run.spawns, expectedRead.spawnArgs, expectedRead.cwd, layout.workspace, method)
+      assertSpawnTrace(run.spawns, layout.boundary.bin, expectedRead.spawnArgs, expectedRead.cwd, layout.workspace, method)
       assertReadAnswer(method, run.value, layout.workspace, method)
       assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${method} read workspace`)
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${method} read sibling`)
@@ -1328,7 +1516,7 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
       { decision: "allow", allowed: true, required: false, effect: "allow", ruleEffect: "allow" },
       "status temporal order",
     )
-    assertSpawnTrace(statusRun.spawns, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "status")
+    assertSpawnTrace(statusRun.spawns, layout.boundary.bin, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "status")
     assert.deepEqual(statusRun.value, expectedStatus.answer, "status full response")
     assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), "status read workspace")
     assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), "status read sibling")
@@ -1364,26 +1552,26 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
     )
     assert.doesNotThrow(() => assertReadAnswer("info", infoRun.value, layout.workspace, "valid info"))
 
-    assertSpawnTrace(infoRun.spawns, infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "valid info spawn")
+    assertSpawnTrace(infoRun.spawns, layout.boundary.bin, infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "valid info spawn")
     const infoSpawn = infoRun.spawns[0]
     assert.ok(infoSpawn !== undefined)
     assert.throws(
-      () => assertSpawnTrace([], infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "missing read attempt"),
+      () => assertSpawnTrace([], layout.boundary.bin, infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "missing read attempt"),
       /exactly 1 spawn/u,
     )
     assert.throws(
-      () => assertSpawnTrace([infoSpawn, infoSpawn], infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "duplicate read attempt"),
+      () => assertSpawnTrace([infoSpawn, infoSpawn], layout.boundary.bin, infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "duplicate read attempt"),
       /exactly 1 spawn/u,
     )
     assert.throws(
-      () => assertSpawnTrace([{ ...infoSpawn, args: infoSpawn.args.slice(1) }], infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "wrong read argv"),
+      () => assertSpawnTrace([{ ...infoSpawn, args: infoSpawn.args.slice(1) }], layout.boundary.bin, infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "wrong read argv"),
       /spawn argv/u,
     )
     assert.throws(
-      () => assertSpawnTrace(infoRun.spawns, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "wrong status argv"),
+      () => assertSpawnTrace(infoRun.spawns, layout.boundary.bin, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "wrong status argv"),
       /spawn argv/u,
     )
-    assertSpawnTrace(statusRun.spawns, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "valid status spawn")
+    assertSpawnTrace(statusRun.spawns, layout.boundary.bin, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "valid status spawn")
 
     const statusCheck = statusRun.checks[0] as PermissionCheck
     assertCheck(statusCheck, "status", { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" })
@@ -1410,78 +1598,155 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
 
     const wrongPlanExpectedRefusal = wrongPlanRefusal(renderPlanId as string)
     assertRefusal(wrongPlan, wrongPlanExpectedRefusal, "valid full refusal")
-    const refusalWith = (mutate: (refusal: JsonRecord) => void): Invocation => {
-      const refusal = clone(wrongPlan.refusal) as unknown as JsonRecord
-      mutate(refusal)
-      return { ...wrongPlan, refusal: refusal as unknown as Refusal }
+    const refusalError = (expected: ExpectedRefusal): Error & JsonRecord =>
+      Object.assign(new Error(expected.message), { type: expected.type, data: clone(expected.data) }) as unknown as Error & JsonRecord
+    const faultyError = (mutate: (error: Error & JsonRecord) => void): Error => {
+      const error = refusalError(wrongPlanExpectedRefusal)
+      mutate(error)
+      return error
     }
-    const wrongCodeRefusal = wrongPlanRefusal(renderPlanId as string)
-    wrongCodeRefusal.data.code = "PERMISSION_DENIED"
+    assert.doesNotThrow(() =>
+      assertCapturedRefusal(
+        captureRefusal(refusalError(wrongPlanExpectedRefusal)),
+        wrongPlanExpectedRefusal,
+        "valid pre-capture error",
+      ),
+    )
+    const changedStack = refusalError(wrongPlanExpectedRefusal)
+    changedStack.stack = "a different standard stack trace"
+    assert.doesNotThrow(() =>
+      assertCapturedRefusal(captureRefusal(changedStack), wrongPlanExpectedRefusal, "standard stack ignored"),
+    )
+    const wrongCodeError = refusalError(wrongPlanExpectedRefusal)
+    ;(wrongCodeError.data as JsonRecord).code = "PERMISSION_DENIED"
     assert.throws(
-      () => assertRefusal(wrongPlan, wrongCodeRefusal, "faulty refusal code"),
-      /expected PERMISSION_DENIED/u,
+      () => assertCapturedRefusal(captureRefusal(wrongCodeError), wrongPlanExpectedRefusal, "faulty refusal code"),
+      /full own error/u,
     )
     assert.throws(
       () => assertRefusal(renderPlan, wrongPlanExpectedRefusal, "succeeded call as refusal"),
       /succeeded/u,
     )
-    for (const [label, faulty] of [
-      [
-        "faulty refusal message",
-        refusalWith((refusal) => {
-          refusal.message = String(refusal.message).replace("render, not export", "export, not render")
-        }),
-      ],
-      [
-        "faulty refusal suffix",
-        refusalWith((refusal) => {
-          refusal.message = `${String(refusal.message)}!`
-        }),
-      ],
-      [
-        "faulty RPC error type",
-        refusalWith((refusal) => {
-          refusal.type = "declined"
-        }),
-      ],
-      [
-        "faulty refusal next",
-        refusalWith((refusal) => {
-          ;(refusal.data as JsonRecord).next = "Wrong next step."
-        }),
-      ],
-      [
-        "missing refusal next",
-        refusalWith((refusal) => {
-          delete (refusal.data as JsonRecord).next
-        }),
-      ],
-      [
-        "unexpected refusal account",
-        refusalWith((refusal) => {
-          ;(refusal.data as JsonRecord).account = "default"
-        }),
-      ],
-      [
-        "unexpected structured refusal field",
-        refusalWith((refusal) => {
-          ;(refusal.data as JsonRecord).retryAfterSec = 1
-        }),
-      ],
-      [
-        "extra top-level refusal field",
-        refusalWith((refusal) => {
-          refusal.extra = true
-        }),
-      ],
-      [
-        "missing structured refusal data",
-        refusalWith((refusal) => {
-          refusal.data = null
-        }),
-      ],
-    ] as const) {
-      assert.throws(() => assertRefusal(faulty, wrongPlanExpectedRefusal, label), /full refusal/u, label)
+    const faultyErrors: readonly { readonly label: string; readonly make: () => Error }[] = [
+      {
+        label: "faulty refusal message",
+        make: () =>
+          faultyError((error) => {
+            error.message = String(error.message).replace("render, not export", "export, not render")
+          }),
+      },
+      {
+        label: "faulty refusal suffix",
+        make: () =>
+          faultyError((error) => {
+            error.message = `${String(error.message)}!`
+          }),
+      },
+      {
+        label: "faulty standard error name",
+        make: () =>
+          faultyError((error) => {
+            error.name = "RefusalError"
+          }),
+      },
+      {
+        label: "faulty RPC error type",
+        make: () =>
+          faultyError((error) => {
+            error.type = "declined"
+          }),
+      },
+      {
+        label: "non-enumerable RPC error type",
+        make: () =>
+          faultyError((error) => {
+            Object.defineProperty(error, "type", { value: error.type, enumerable: false, configurable: true, writable: true })
+          }),
+      },
+      {
+        label: "faulty refusal next",
+        make: () =>
+          faultyError((error) => {
+            ;(error.data as JsonRecord).next = "Wrong next step."
+          }),
+      },
+      {
+        label: "missing refusal next",
+        make: () =>
+          faultyError((error) => {
+            delete (error.data as JsonRecord).next
+          }),
+      },
+      {
+        label: "unexpected refusal account",
+        make: () =>
+          faultyError((error) => {
+            ;(error.data as JsonRecord).account = "default"
+          }),
+      },
+      {
+        label: "unexpected structured refusal field",
+        make: () =>
+          faultyError((error) => {
+            ;(error.data as JsonRecord).retryAfterSec = 1
+          }),
+      },
+      {
+        label: "unexpected nested undefined refusal field",
+        make: () =>
+          faultyError((error) => {
+            ;(error.data as JsonRecord).undefinedField = undefined
+          }),
+      },
+      {
+        label: "extra top-level error field",
+        make: () =>
+          faultyError((error) => {
+            error.extra = true
+          }),
+      },
+      {
+        label: "extra top-level undefined error field",
+        make: () =>
+          faultyError((error) => {
+            error.undefinedField = undefined
+          }),
+      },
+      {
+        label: "extra top-level non-enumerable error field",
+        make: () =>
+          faultyError((error) => {
+            Object.defineProperty(error, "hidden", { value: true, enumerable: false, configurable: true })
+          }),
+      },
+      {
+        label: "extra top-level symbol error field",
+        make: () =>
+          faultyError((error) => {
+            Object.defineProperty(error, Symbol("extra"), { value: true, enumerable: true, configurable: true })
+          }),
+      },
+      {
+        label: "extra top-level accessor error field",
+        make: () =>
+          faultyError((error) => {
+            Object.defineProperty(error, "computed", { get: () => true, enumerable: true, configurable: true })
+          }),
+      },
+      {
+        label: "missing structured refusal data",
+        make: () =>
+          faultyError((error) => {
+            error.data = null
+          }),
+      },
+    ]
+    for (const item of faultyErrors) {
+      assert.throws(
+        () => assertCapturedRefusal(captureRefusal(item.make()), wrongPlanExpectedRefusal, item.label),
+        /full own error/u,
+        item.label,
+      )
     }
 
     // Faulty full commit responses, including every redaction warning and verification field, must fail the actual
@@ -1659,7 +1924,7 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
     assert.throws(
       () =>
         assertAttemptTrace(
-          [...attemptsBeforeReadDisposal, { args: ["--version"], cwd: process.cwd() }],
+          [...attemptsBeforeReadDisposal, { target: layout.boundary.bin, args: ["--version"], cwd: process.cwd() }],
           expectedReadAttempts,
           layout.workspace,
           "extra disposal subprocess control",
@@ -1675,6 +1940,124 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
           "removed read permission trace control",
         ),
       /complete boundary trace/u,
+    )
+    const wrongTargetAttempts: readonly DispatchAttempt[] = [
+      ...attemptsBeforeReadDisposal,
+      { target: "/missing/disposal-target", args: ["--version"], cwd: process.cwd() },
+    ]
+    assert.throws(
+      () => assertAttemptTrace(wrongTargetAttempts, expectedReadAttempts, layout.workspace, "wrong target disposal attempt control"),
+      /complete attempt trace/u,
+    )
+    const wrongTargetEvents: readonly BoundaryEvent[] = [
+      ...eventsBeforeReadDisposal,
+      { kind: "spawn", target: "/missing/disposal-target", args: ["--version"], cwd: process.cwd() },
+    ]
+    assert.throws(
+      () => assertEventTrace(wrongTargetEvents, expectedReadEvents, layout.workspace, "wrong target event control"),
+      /complete boundary trace/u,
+    )
+    assert.throws(
+      () => assertSpawnTrace([{ ...(infoRun.spawns[0] as DispatchAttempt), target: "/wrong/target" }], layout.boundary.bin, infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "wrong spawn target control"),
+      /spawn target/u,
+    )
+    const validRegistration: RegistrationSnapshot = {
+      toolNamespace: host.toolNamespace,
+      tools: host.tools,
+      rpcRegistrations: host.rpcRegistrations,
+    }
+    assertCompleteRegistration(validRegistration, Object.keys(manifest.methods).sort(), "valid registration")
+    const originalRegistration = host.rpcRegistrations[0] as RegistrationSnapshot["rpcRegistrations"][number]
+    const withRegistration = (mutate: (registration: RpcRegistration) => RpcRegistration): RegistrationSnapshot => ({
+      ...validRegistration,
+      rpcRegistrations: [mutate(originalRegistration)],
+    })
+    const registrationControls: readonly { readonly label: string; readonly snapshot: RegistrationSnapshot; readonly expected: RegExp }[] = [
+      {
+        label: "undeclared handler method control",
+        snapshot: withRegistration((registration) => ({
+          ...registration,
+          handlerMethods: [...registration.handlerMethods, "undeclared_method"],
+        })),
+        expected: /undeclared/u,
+      },
+      {
+        label: "undeclared definition method control",
+        snapshot: withRegistration((registration) => ({
+          ...registration,
+          methodKeys: { ...registration.methodKeys, names: [...registration.methodKeys.names, "undeclared_method"] },
+        })),
+        expected: /undeclared/u,
+      },
+      {
+        label: "undeclared handler key control",
+        snapshot: withRegistration((registration) => ({
+          ...registration,
+          handlerKeys: { ...registration.handlerKeys, names: [...registration.handlerKeys.names, "undeclared_method"] },
+        })),
+        expected: /undeclared/u,
+      },
+      {
+        label: "undeclared definition field control",
+        snapshot: withRegistration((registration) => ({
+          ...registration,
+          definitionKeys: { ...registration.definitionKeys, names: [...registration.definitionKeys.names, "undeclared"] },
+        })),
+        expected: /undeclared/u,
+      },
+      {
+        label: "undeclared symbol method control",
+        snapshot: withRegistration((registration) => ({
+          ...registration,
+          methodKeys: { ...registration.methodKeys, symbols: ["Symbol(undeclared)"] },
+        })),
+        expected: /undeclared symbols/u,
+      },
+      {
+        label: "wrong RPC identity control",
+        snapshot: withRegistration((registration) => ({ ...registration, id: "other" })),
+        expected: /RPC identity other != pdf/u,
+      },
+      {
+        label: "wrong RPC prototype control",
+        snapshot: withRegistration((registration) => ({ ...registration, handlersPrototype: "Array" })),
+        expected: /handlersPrototype Array != Object/u,
+      },
+      {
+        label: "wrong handler type control",
+        snapshot: withRegistration((registration) => ({
+          ...registration,
+          handlerTypes: registration.handlerTypes.map((entry, index) =>
+            index === 0 ? { ...entry, type: "undefined" } : entry,
+          ),
+        })),
+        expected: /RPC handler types/u,
+      },
+    ]
+    for (const control of registrationControls) {
+      assert.throws(
+        () => assertCompleteRegistration(control.snapshot, Object.keys(manifest.methods).sort(), control.label),
+        control.expected,
+        control.label,
+      )
+    }
+    assert.throws(
+      () =>
+        assertCompleteRegistration(
+          { ...validRegistration, toolNamespace: "other" },
+          Object.keys(manifest.methods).sort(),
+          "wrong tool namespace identity control",
+        ),
+      /tool namespace/u,
+    )
+    assert.throws(
+      () =>
+        assertCompleteRegistration(
+          { ...validRegistration, tools: [...validRegistration.tools, "undeclared_tool"] },
+          Object.keys(manifest.methods).sort(),
+          "undeclared tool table control",
+        ),
+      /tool table/u,
     )
     const extraSiblingFile = {
       ...siblingBeforeReadDisposal,
