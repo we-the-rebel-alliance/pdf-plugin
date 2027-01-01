@@ -106,9 +106,13 @@ export const PDF_FIXTURE_INPUTS: Readonly<Record<string, JsonRecord>> = {
 }
 
 function freezeDeep<T>(value: T, seen = new WeakSet<object>()): T {
-  if (typeof value !== "object" || value === null || seen.has(value)) return value
+  if (typeof value !== "object" && typeof value !== "function") return value
+  if (value === null || seen.has(value)) return value
   seen.add(value)
-  for (const child of Object.values(value as Record<string, unknown>)) freezeDeep(child, seen)
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor !== undefined && "value" in descriptor) freezeDeep(descriptor.value, seen)
+  }
   return Object.freeze(value)
 }
 
@@ -135,16 +139,34 @@ export const FIXTURE_REFERENCE = freezeDeep({
 const plain = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
+function deepFrozen(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return typeof value !== "function" || true
+  if (typeof value === "function") return Object.isFrozen(value)
+  if (!Object.isFrozen(value)) return false
+  return Reflect.ownKeys(value).every((key) => {
+    if (Array.isArray(value) && key === "length") return true
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    return (
+      typeof key === "string" &&
+      descriptor !== undefined &&
+      descriptor.enumerable === true &&
+      "value" in descriptor &&
+      deepFrozen(descriptor.value)
+    )
+  })
+}
+
 function invalid(what: string): never {
   throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${what}. Next step: fix the createFixture factory or its spec.`)
 }
 
 function canonical(value: unknown): string {
+  if (value === undefined) return "undefined"
   if (value === null || typeof value !== "object") return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, entry]) => entry !== undefined)
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+  const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  )
   return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(",")}}`
 }
 
@@ -274,58 +296,68 @@ export function pdfFixtureFetch(request: SyntheticFetchRequest, context: Synthet
   )
 }
 
+function fixtureFieldProblem(
+  fixture: Record<string, unknown>,
+  reference: typeof FIXTURE_REFERENCE,
+  controls: PdfFixtureControls,
+): string | undefined {
+  const allowedKeys = new Set(["kind", "plugin", "accounts", "state", "inputs", "expectedEffects", "options", "mcpStatus"])
+  const requiredKeys = ["kind", "plugin", "accounts", "state", "inputs", "expectedEffects"]
+  for (const key of Reflect.ownKeys(fixture)) {
+    if (typeof key !== "string") return `unexpected symbol fixture field ${String(key)}`
+    if (!allowedKeys.has(key)) return `unexpected fixture field ${key}`
+    const descriptor = Object.getOwnPropertyDescriptor(fixture, key)
+    if (descriptor === undefined || !("value" in descriptor) || descriptor.enumerable !== true) {
+      return `fixture field ${key} must be an enumerable own data property`
+    }
+  }
+  for (const key of requiredKeys) {
+    if (!Object.hasOwn(fixture, key)) return `missing fixture field ${key}`
+  }
+  if (fixture.kind !== "synthetic-provider-fixture") return "kind"
+  if (fixture.plugin !== reference.plugin) {
+    return `plugin ${JSON.stringify(fixture.plugin)} != ${JSON.stringify(reference.plugin)}`
+  }
+  if (!Array.isArray(fixture.accounts)) return "accounts must be an array"
+  if (canonical(fixture.accounts) !== canonical(reference.accounts)) return "accounts"
+  if (!plain(fixture.state)) return "state must be an object"
+  if (canonical(fixture.state) !== canonical(reference.state)) return "state"
+  if (!plain(fixture.inputs)) return "inputs must be an object"
+  if (canonical(fixture.inputs) !== canonical(reference.inputs)) return "inputs"
+  if (!plain(fixture.expectedEffects)) return "expectedEffects must be an object"
+  if (canonical(fixture.expectedEffects) !== canonical(reference.expectedEffects)) return "expectedEffects"
+  if (Object.hasOwn(fixture, "options")) {
+    if (!plain(fixture.options) || canonical(fixture.options) !== canonical(controls.options ?? {})) {
+      return "options"
+    }
+  }
+  if (Object.hasOwn(fixture, "mcpStatus")) {
+    if (!plain(fixture.mcpStatus) || canonical(fixture.mcpStatus) !== canonical(controls.mcpStatus ?? {})) {
+      return "mcpStatus"
+    }
+  }
+  return undefined
+}
+
 function assertReferenceMatch(
   fixture: SyntheticProviderFixture,
   reference: typeof FIXTURE_REFERENCE,
   controls: PdfFixtureControls,
 ): void {
-  if (!plain(fixture) || fixture.kind !== "synthetic-provider-fixture") {
-    invalid("the factory did not return a synthetic provider fixture")
-  }
-  if (
-    !Object.isFrozen(fixture) ||
-    !Object.isFrozen(fixture.accounts) ||
-    !Object.isFrozen(fixture.state) ||
-    !Object.isFrozen(fixture.inputs) ||
-    !Object.isFrozen(fixture.expectedEffects)
-  ) {
+  if (!plain(fixture)) invalid("the factory did not return a synthetic provider fixture")
+  if (!Object.isFrozen(fixture)) {
     throw new Error(
       "SYNTHETIC_FIXTURE_UNTRUSTED: the supplied factory returned a mutable fixture object. Next step: return the frozen value from the matching public factory.",
     )
   }
-  const allowedKeys = new Set(["kind", "plugin", "accounts", "state", "inputs", "expectedEffects", "options", "mcpStatus"])
-  for (const key of Object.keys(fixture)) {
-    if (!allowedKeys.has(key)) invalid(`the factory returned an unexpected fixture field ${key}`)
+  const problem = fixtureFieldProblem(fixture as unknown as Record<string, unknown>, reference, controls)
+  if (problem !== undefined) {
+    invalid(`the factory returned fixture data that differs from the immutable reference (${problem})`)
   }
-  if (fixture.plugin !== reference.plugin) {
-    invalid(`the factory returned plugin ${JSON.stringify(fixture.plugin)} instead of ${JSON.stringify(reference.plugin)}`)
-  }
-  if (canonical(fixture.accounts ?? []) !== canonical(reference.accounts)) {
-    invalid("the factory widened the fixture accounts")
-  }
-  if (canonical(fixture.state) !== canonical(reference.state)) {
-    invalid("the factory changed the fixture state")
-  }
-  if (canonical(fixture.inputs) !== canonical(reference.inputs)) {
-    invalid("the factory changed the fixture inputs")
-  }
-  if (canonical(fixture.expectedEffects) !== canonical(reference.expectedEffects)) {
-    invalid("the factory added or changed the fixture expected effects")
-  }
-  const returned = fixture as SyntheticProviderFixture & { readonly options?: unknown; readonly mcpStatus?: unknown }
-  if (controls.options !== undefined) {
-    if (returned.options !== undefined && canonical(returned.options) !== canonical(controls.options)) {
-      invalid("the supplied factory changed the opt-in options")
-    }
-  } else if (returned.options !== undefined && canonical(returned.options) !== "{}") {
-    invalid("the supplied factory added unexpected options")
-  }
-  if (controls.mcpStatus !== undefined) {
-    if (returned.mcpStatus !== undefined && canonical(returned.mcpStatus) !== canonical(controls.mcpStatus)) {
-      invalid("the supplied factory changed the opt-in mcpStatus")
-    }
-  } else if (returned.mcpStatus !== undefined && canonical(returned.mcpStatus) !== "{}") {
-    invalid("the supplied factory added unexpected mcpStatus")
+  if (!deepFrozen(fixture)) {
+    throw new Error(
+      "SYNTHETIC_FIXTURE_UNTRUSTED: the supplied factory returned mutable or accessor content inside the fixture. Next step: return the recursively frozen value from the matching public factory.",
+    )
   }
 }
 
@@ -344,14 +376,14 @@ export function createFixture(
 ): SyntheticProviderFixture {
   const factory = typeof factoryOrControls === "function" ? factoryOrControls : syntheticProviderFixture
   const rawControls = typeof factoryOrControls === "function" ? maybeControls : factoryOrControls
-  const verifier: PdfFixtureTrustVerifier | undefined =
-    maybeVerifier ?? (factory === syntheticProviderFixture ? (value) => isTrustedSyntheticFixture(value) : undefined)
   if (typeof factory !== "function") invalid("the fixture factory must be a function")
   if (maybeVerifier !== undefined && typeof maybeVerifier !== "function") invalid("the trust verifier must be a function")
   const controls = checkControls(rawControls)
-  // Capture the immutable reference before invoking the supplied factory.
+  const frozenOptions = controls.options === undefined ? undefined : freezeDeep(clone(controls.options))
+  const frozenMcpStatus = controls.mcpStatus === undefined ? undefined : freezeDeep(clone(controls.mcpStatus))
+  // Capture the immutable reference and freeze the complete specification before the factory runs.
   const reference = freezeDeep(clone(FIXTURE_REFERENCE))
-  const spec: ExtendedPdfFixtureSpec = {
+  const spec: ExtendedPdfFixtureSpec = freezeDeep({
     plugin: reference.plugin,
     accounts: clone(reference.accounts) as SyntheticProviderFixtureSpec["accounts"],
     state: clone(reference.state),
@@ -359,14 +391,27 @@ export function createFixture(
     expectedEffects: clone(reference.expectedEffects) as SyntheticProviderFixtureSpec["expectedEffects"],
     answerAsk: pdfAnswerAsk,
     fetch: pdfFixtureFetch,
-    ...(controls.options === undefined ? {} : { options: freezeDeep(clone(controls.options)) }),
-    ...(controls.mcpStatus === undefined ? {} : { mcpStatus: freezeDeep(clone(controls.mcpStatus)) }),
-  }
-  const fixture = factory(spec as SyntheticProviderFixtureSpec)
-  if (verifier !== undefined && !verifier(fixture)) {
+    ...(frozenOptions === undefined ? {} : { options: frozenOptions }),
+    ...(frozenMcpStatus === undefined ? {} : { mcpStatus: frozenMcpStatus }),
+  })
+  const result = factory(spec as SyntheticProviderFixtureSpec)
+  if (factory !== syntheticProviderFixture && isTrustedSyntheticFixture(result)) {
     throw new Error(
-      "SYNTHETIC_FIXTURE_UNTRUSTED: the supplied factory result is not trusted by the matching public factory. Next step: pass the same public factory, or its own trust verifier for a separately loaded kit.",
+      "SYNTHETIC_FIXTURE_INVALID: an injected local wrapper factory returned a fixture trusted by the local kit, so its hidden callbacks cannot be verified. Next step: pass the public factory directly or a separately loaded public factory.",
     )
+  }
+  if (maybeVerifier !== undefined) {
+    if (!maybeVerifier(result)) {
+      throw new Error(
+        "SYNTHETIC_FIXTURE_UNTRUSTED: the supplied factory result is not trusted by the matching public factory. Next step: pass the same public factory, or its own trust verifier for a separately loaded kit.",
+      )
+    }
+  } else if (factory === syntheticProviderFixture) {
+    if (!isTrustedSyntheticFixture(result)) {
+      throw new Error(
+        "SYNTHETIC_FIXTURE_UNTRUSTED: the pinned public factory returned an untrusted fixture. Next step: use the public syntheticProviderFixture export unchanged.",
+      )
+    }
   }
   if (spec.answerAsk !== pdfAnswerAsk || spec.fetch !== pdfFixtureFetch) {
     invalid("the supplied factory substituted the fixture callbacks")
@@ -382,9 +427,15 @@ export function createFixture(
   ) {
     invalid("the supplied factory changed the fixture specification")
   }
-  assertReferenceMatch(fixture, reference, controls)
+  if (frozenOptions !== undefined && (spec.options === undefined || canonical(spec.options) !== canonical(frozenOptions))) {
+    invalid("the supplied factory changed the fixture options")
+  }
+  if (frozenMcpStatus !== undefined && (spec.mcpStatus === undefined || canonical(spec.mcpStatus) !== canonical(frozenMcpStatus))) {
+    invalid("the supplied factory changed the fixture mcpStatus")
+  }
+  assertReferenceMatch(result, reference, controls)
   if (canonical(FIXTURE_REFERENCE) !== canonical(reference)) invalid("the immutable fixture reference changed during creation")
-  return fixture
+  return result
 }
 
 /** The trusted programmatic fixture, consumable by the public conformance surface. */

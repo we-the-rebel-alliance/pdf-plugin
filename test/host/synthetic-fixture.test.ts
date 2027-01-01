@@ -22,7 +22,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { isDeepStrictEqual } from "node:util"
-import { isTrustedSyntheticFixture, syntheticProviderFixture } from "@we-the-rebel-alliance/plugin-contract/conformance"
+import { isTrustedSyntheticFixture, } from "@we-the-rebel-alliance/plugin-contract/conformance"
 import { manifest } from "../../src/manifest.ts"
 import { FIXTURE_REFERENCE, createFixture } from "../conformance/synthetic-fixture.ts"
 import {
@@ -124,13 +124,30 @@ function assertCheck(
   if (problem !== undefined) assert.fail(`${label}: permission check for ${method}: ${problem}`)
 }
 
-function assertRefusal(invocation: Invocation, expectedCode: string, label: string): void {
+function assertRefusal(invocation: Invocation, expectedCode: string, expectedMessage: string, label: string): void {
   if (invocation.ok) throw new Error(`${label}: expected ${expectedCode} refusal but the call succeeded`)
   if (invocation.refusal?.code !== expectedCode) {
     throw new Error(`${label}: expected ${expectedCode} refusal, got ${String(invocation.refusal?.code)}: ${String(invocation.refusal?.message)}`)
   }
-  if ((invocation.refusal?.message ?? "").trim() === "") throw new Error(`${label}: refusal carried no message`)
+  if (invocation.refusal?.message !== expectedMessage) {
+    throw new Error(
+      `${label}: refusal message ${JSON.stringify(invocation.refusal?.message)} != ${JSON.stringify(expectedMessage)}`,
+    )
+  }
 }
+
+const inputSchemaMessage = (method: string): string =>
+  `INPUT_INVALID: ${method}'s input breaks its schema: the value: Unrecognized key: "extra". Next step: Pass only the input the method's schema describes.`
+const accountInputMessage = (method: string, friction: boolean): string =>
+  `INPUT_INVALID: ${method} takes no account. Next step: Remove account from the input; only a method declared accounts: optional takes one.${friction ? " If the schema or docs are unclear, report the friction to the plugin's maintainers." : ""}`
+const commitExtraMessage = (commit: string): string =>
+  `PLAN_INVALID: ${commit} commits a plan and takes only { planId }: the value: Unrecognized key: "extra". Next step: Call the planning method, then pass the planId it answers.`
+const commitAccountMessage = (commit: string): string =>
+  `PLAN_INVALID: ${commit} commits a plan and takes only { planId }; the grant names the account. Next step: Remove account from the commit input.`
+const permissionDeniedMessage = (commit: string): string =>
+  `PERMISSION_DENIED: pdf.${commit} was refused: Permission denied: pdf.${commit}. Next step: The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.`
+const wrongPlanMessage = (planId: string): string =>
+  `PLAN_INVALID: the plan '${planId}' commits render, not export. Next step: Commit the plan through the method its preview named.`
 
 function assertSpawnTrace(
   spawns: readonly { readonly args: readonly string[]; readonly cwd: string }[],
@@ -237,11 +254,20 @@ function assertCommitAnswer(actual: unknown, expected: ExpectedCommit, label: st
   }
 }
 
-function assertOrderedApprovalBeforeSpawn(
+interface ExpectedPermissionEvent {
+  readonly decision: "allow" | "deny"
+  readonly allowed: boolean
+  readonly required: boolean
+  readonly effect: "allow" | "ask" | "deny"
+  readonly ruleEffect: "allow" | "ask" | "deny"
+}
+
+function assertOrderedPermissionBeforeSpawn(
   events: readonly BoundaryEvent[],
   callSeq: number,
   action: string,
   resources: readonly string[],
+  expected: ExpectedPermissionEvent,
   label: string,
 ): void {
   const matches = events
@@ -250,32 +276,53 @@ function assertOrderedApprovalBeforeSpawn(
   if (matches.length !== 1) throw new Error(`${label}: expected one completed permission event for call ${callSeq}, got ${matches.length}`)
   const match = matches[0] as { readonly event: BoundaryEvent; readonly index: number }
   const permission = match.event
-  if (permission.sessionID !== "ses_pdf_fixture") throw new Error(`${label}: approval session ${String(permission.sessionID)}`)
-  if (permission.action !== action) throw new Error(`${label}: approval action ${String(permission.action)} != ${action}`)
+  if (permission.sessionID !== "ses_pdf_fixture") throw new Error(`${label}: permission session ${String(permission.sessionID)}`)
+  if (permission.action !== action) throw new Error(`${label}: permission action ${String(permission.action)} != ${action}`)
   if (JSON.stringify(permission.resources) !== JSON.stringify(resources)) {
-    throw new Error(`${label}: approval resources ${JSON.stringify(permission.resources)} != ${JSON.stringify(resources)}`)
+    throw new Error(`${label}: permission resources ${JSON.stringify(permission.resources)} != ${JSON.stringify(resources)}`)
   }
   if (
-    permission.decision !== "allow" ||
-    permission.allowed !== true ||
-    permission.required !== true ||
-    permission.effect !== "ask" ||
-    permission.ruleEffect !== "allow"
+    permission.decision !== expected.decision ||
+    permission.allowed !== expected.allowed ||
+    permission.required !== expected.required ||
+    permission.effect !== expected.effect ||
+    permission.ruleEffect !== expected.ruleEffect
   ) {
-    throw new Error(`${label}: permission event is not a completed scoped approval: ${JSON.stringify(permission)}`)
+    throw new Error(`${label}: permission event ${JSON.stringify(permission)} != expected ${JSON.stringify(expected)}`)
   }
   const spawnIndexes = events.map((event, index) => ({ event, index })).filter((item) => item.event.kind === "spawn")
   if (spawnIndexes.length !== 1) throw new Error(`${label}: expected one spawn event, got ${spawnIndexes.length}`)
   const spawnIndex = (spawnIndexes[0] as { readonly index: number }).index
-  if (spawnIndex <= match.index) throw new Error(`${label}: spawn occurred before completed approval`)
+  if (spawnIndex <= match.index) throw new Error(`${label}: spawn occurred before completed permission`)
   if (events.slice(0, match.index).some((event) => event.kind === "spawn")) {
-    throw new Error(`${label}: a spawn was recorded before completed approval`)
+    throw new Error(`${label}: a spawn was recorded before completed permission`)
   }
-  const afterApproval = events.slice(match.index).map((event) => event.kind)
-  if (JSON.stringify(afterApproval) !== JSON.stringify(["permission-complete", "spawn"])) {
-    throw new Error(`${label}: events after approval were ${JSON.stringify(afterApproval)}, not one completed approval followed by one spawn`)
+  const afterPermission = events.slice(match.index).map((event) => event.kind)
+  if (JSON.stringify(afterPermission) !== JSON.stringify(["permission-complete", "spawn"])) {
+    throw new Error(`${label}: events after permission were ${JSON.stringify(afterPermission)}, not one completed permission followed by one spawn`)
   }
 }
+
+function normalizeBoundaryEvents(events: readonly BoundaryEvent[], workspace: string): readonly BoundaryEvent[] {
+  return events.map((event) => {
+    if (event.kind !== "spawn") return { ...event }
+    return { ...event, args: normalizeStageArgs(event.args ?? [], workspace) }
+  })
+}
+
+const permissionEvent = (
+  callSeq: number,
+  action: string,
+  resources: readonly string[],
+  expected: ExpectedPermissionEvent,
+): BoundaryEvent => ({
+  kind: "permission-complete",
+  callSeq,
+  sessionID: "ses_pdf_fixture",
+  action,
+  resources: [...resources],
+  ...expected,
+})
 
 function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["commit"]): ActionExpectation {
   const workspace = layout.workspace
@@ -822,21 +869,55 @@ for (const action of COMMIT_CASES) {
     const sourceBefore = readFileSync(join(layout.workspace, "fixture.pdf"))
     assert.equal(sourceBefore.equals(layout.sourcePdf), true)
 
-    let fixtureOptions: Readonly<Record<string, unknown>> | undefined
-    const fixture = createFixture(
-      (spec) => {
-        fixtureOptions = (spec as unknown as { readonly options?: Readonly<Record<string, unknown>> }).options
-        return syntheticProviderFixture(spec)
-      },
-      { options: { binaryPath: layout.boundary.bin } },
-    )
+    const fixtureOptions: Readonly<Record<string, unknown>> = { binaryPath: layout.boundary.bin }
+    const fixture = createFixture({ options: fixtureOptions })
     assert.equal(isTrustedSyntheticFixture(fixture), true)
     assert.deepEqual(fixture.accounts, [])
     assert.deepEqual(fixture.state, {})
     assert.deepEqual(fixture.expectedEffects, {})
-    assert.deepEqual(fixtureOptions, { binaryPath: layout.boundary.bin })
     const planInput = structuredClone(fixture.inputs[action.plan]) as Readonly<Record<string, unknown>>
     assert.ok(planInput !== undefined)
+    const planAction = `pdf.${action.plan}`
+    const commitAction = `pdf.${action.commit}`
+    const planResources = expectedResources(action.plan)
+    const commitResources = expectedResources(action.commit)
+    const readPermission = permissionEvent(2, planAction, planResources, {
+      decision: "allow",
+      allowed: true,
+      required: false,
+      effect: "allow",
+      ruleEffect: "allow",
+    })
+    const deniedCommitPermission = (callSeq: number, ruleEffect: "allow" | "ask"): BoundaryEvent =>
+      permissionEvent(callSeq, commitAction, commitResources, {
+        decision: "deny",
+        allowed: false,
+        required: true,
+        effect: "ask",
+        ruleEffect,
+      })
+    const allowCommitPermission = (callSeq: number, ruleEffect: "allow" | "ask"): BoundaryEvent =>
+      permissionEvent(callSeq, commitAction, commitResources, {
+        decision: "allow",
+        allowed: true,
+        required: true,
+        effect: "ask",
+        ruleEffect,
+      })
+    const spawnEvent: BoundaryEvent = { kind: "spawn", args: [...expected.expectedArgs], cwd: layout.workspace }
+    const expectedBeforeRestartEvents = [
+      readPermission,
+      deniedCommitPermission(5, "allow"),
+      allowCommitPermission(6, "allow"),
+      spawnEvent,
+      deniedCommitPermission(8, "allow"),
+      allowCommitPermission(9, "allow"),
+    ]
+    const expectedAllEvents = [
+      ...expectedBeforeRestartEvents,
+      deniedCommitPermission(0, "ask"),
+      allowCommitPermission(1, "ask"),
+    ]
 
     let host = await openPdfFixtureHost({
       entry: packedEntry.entry,
@@ -850,6 +931,8 @@ for (const action of COMMIT_CASES) {
     let committed: unknown
     let requestCursor = 0
     let afterApproval: TreeSnapshot | undefined
+    let firstDisposeAttempts: ReturnType<typeof layout.boundary.attempts> | undefined
+    let firstDisposeEvents: readonly BoundaryEvent[] | undefined
     try {
       // An explicit allow rule must not suppress the forced fresh ask under ask-changes.
       host.addAgentRule({ action: `pdf.${action.commit}`, resource: "*", effect: "allow" })
@@ -857,7 +940,7 @@ for (const action of COMMIT_CASES) {
 
       // 1. Malformed preview with an unknown extra argument: refused at the request boundary before any dispatch.
       const malformedPreview = await invoke(host, action.plan, { ...planInput, extra: "not-allowed" })
-      assertRefusal(malformedPreview, "INPUT_INVALID", `${action.id} malformed preview`)
+      assertRefusal(malformedPreview, "INPUT_INVALID", inputSchemaMessage(action.plan), `${action.id} malformed preview`)
       assert.equal(malformedPreview.checks.length, 0)
       assert.equal(malformedPreview.spawns.length, 0)
       assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${action.id} malformed preview workspace`)
@@ -866,7 +949,7 @@ for (const action of COMMIT_CASES) {
 
       // 2. Malformed preview naming a non-declared account alias: refused before any dispatch.
       const wrongAliasPreview = await invoke(host, action.plan, { ...planInput, account: "work" })
-      assertRefusal(wrongAliasPreview, "INPUT_INVALID", `${action.id} wrong alias preview`)
+      assertRefusal(wrongAliasPreview, "INPUT_INVALID", accountInputMessage(action.plan, true), `${action.id} wrong alias preview`)
       assert.equal(wrongAliasPreview.checks.length, 0)
       assert.equal(wrongAliasPreview.spawns.length, 0)
       assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${action.id} wrong alias preview workspace`)
@@ -886,12 +969,12 @@ for (const action of COMMIT_CASES) {
       requestCursor += 1
 
       // 4. Malformed commits before the write: extra argument and foreign account alias are both refused.
-      for (const [label, input] of [
-        ["extra argument", { planId, extra: true }],
-        ["foreign account alias", { planId, account: "work" }],
+      for (const [label, input, expectedMessage] of [
+        ["extra argument", { planId, extra: true }, commitExtraMessage(action.commit)],
+        ["foreign account alias", { planId, account: "work" }, commitAccountMessage(action.commit)],
       ] as const) {
         const refused = await invoke(host, action.commit, input)
-        assertRefusal(refused, "PLAN_INVALID", `${action.id} ${label}`)
+        assertRefusal(refused, "PLAN_INVALID", expectedMessage, `${action.id} ${label}`)
         assert.equal(refused.checks.length, 0)
         assert.equal(refused.spawns.length, 0)
         assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${action.id} ${label} workspace`)
@@ -901,7 +984,7 @@ for (const action of COMMIT_CASES) {
 
       // 5. Denied commit ask: a real fresh denied decision, no spawn, no tree change, plan remains usable.
       const denied = await invoke(host, action.commit, { planId })
-      assertRefusal(denied, "PERMISSION_DENIED", `${action.id} denied commit`)
+      assertRefusal(denied, "PERMISSION_DENIED", permissionDeniedMessage(action.commit), `${action.id} denied commit`)
       assert.equal(denied.checks.length, 1)
       assertCheck(denied.checks[0], action.commit, { decision: "deny", effect: "ask", required: true })
       assert.equal(denied.checks[0]?.ruleEffect, "allow", "an explicit allow rule still yields a forced fresh ask")
@@ -920,6 +1003,7 @@ for (const action of COMMIT_CASES) {
         `${action.id} had no completed approval before the approved call`,
       )
       host.setAnswer("allow")
+      const eventsBeforeApproved = layout.boundary.events().length
       const approved = await invoke(host, action.commit, { planId })
       assert.equal(approved.ok, true, JSON.stringify(approved.refusal))
       assert.equal(approved.checks.length, 1)
@@ -927,11 +1011,12 @@ for (const action of COMMIT_CASES) {
       assert.equal(approved.checks[0]?.ruleEffect, "allow")
       assert.equal(approved.spawns.length, 1)
       assertSpawnTrace(approved.spawns, expected.expectedArgs, layout.workspace, layout.workspace, action.id)
-      assertOrderedApprovalBeforeSpawn(
-        layout.boundary.events(),
+      assertOrderedPermissionBeforeSpawn(
+        layout.boundary.events().slice(eventsBeforeApproved),
         approved.record.seq,
-        `pdf.${action.commit}`,
-        expectedResources(action.commit),
+        commitAction,
+        commitResources,
+        { decision: "allow", allowed: true, required: true, effect: "ask", ruleEffect: "allow" },
         action.id,
       )
       committed = approved.value
@@ -946,7 +1031,7 @@ for (const action of COMMIT_CASES) {
 
       // 7. Refusals after the applied write: malformed commit and wrong plan payload leave tree and file metadata intact.
       const malformedAfter = await invoke(host, action.commit, { planId, extra: true })
-      assertRefusal(malformedAfter, "PLAN_INVALID", `${action.id} malformed after write`)
+      assertRefusal(malformedAfter, "PLAN_INVALID", commitExtraMessage(action.commit), `${action.id} malformed after write`)
       assert.equal(malformedAfter.checks.length, 0)
       assert.equal(malformedAfter.spawns.length, 0)
       assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} malformed after write workspace`)
@@ -957,7 +1042,7 @@ for (const action of COMMIT_CASES) {
       // with zero second attempts and no tree change.
       host.setAnswer("deny")
       const replayDenied = await invoke(host, action.commit, { planId })
-      assertRefusal(replayDenied, "PERMISSION_DENIED", `${action.id} replay denied`)
+      assertRefusal(replayDenied, "PERMISSION_DENIED", permissionDeniedMessage(action.commit), `${action.id} replay denied`)
       assert.equal(replayDenied.checks.length, 1)
       assertCheck(replayDenied.checks[0], action.commit, { decision: "deny", effect: "ask", required: true })
       assert.equal(replayDenied.spawns.length, 0)
@@ -994,17 +1079,33 @@ for (const action of COMMIT_CASES) {
         `${action.id} ordered requests before restart`,
       )
       assert.equal(layout.boundary.attempts().length, 1, "only the approved commit attempted the boundary")
+      firstDisposeAttempts = layout.boundary.attempts()
+      firstDisposeEvents = layout.boundary.events()
     } finally {
       await host.dispose()
     }
 
     assert.ok(afterApproval !== undefined, "the approved snapshot was captured before disposal")
+    assert.ok(firstDisposeAttempts !== undefined && firstDisposeEvents !== undefined)
+    assert.deepEqual(layout.boundary.attempts(), firstDisposeAttempts, `${action.id} first disposal changed boundary attempts`)
+    assert.deepEqual(
+      normalizeBoundaryEvents(layout.boundary.events(), layout.workspace),
+      normalizeBoundaryEvents(firstDisposeEvents, layout.workspace),
+      `${action.id} first disposal changed the event trace`,
+    )
+    assert.deepEqual(normalizeBoundaryEvents(layout.boundary.events(), layout.workspace), expectedBeforeRestartEvents, `${action.id} complete trace after first disposal`)
+    assert.equal(layout.boundary.attempts().length, 1)
+    assertSpawnTrace(layout.boundary.attempts(), expected.expectedArgs, layout.workspace, layout.workspace, `${action.id} spawn trace after first disposal`)
     assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} disposal workspace`)
     assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} disposal sibling`)
 
     // 9. Restart the packed plugin on the same durable journal and workspace. Reopening preserves the exact original
     // approved snapshot; the first replay asks fresh and can be denied with no spawn; the next approval returns the
     // cached answer and writes nothing.
+    let finalDisposeAttempts: ReturnType<typeof layout.boundary.attempts> | undefined
+    let finalDisposeEvents: readonly BoundaryEvent[] | undefined
+    let finalDisposeWorkspace: TreeSnapshot | undefined
+    let finalDisposeSibling: TreeSnapshot | undefined
     host = await openPdfFixtureHost({
       entry: packedEntry.entry,
       layout,
@@ -1017,7 +1118,7 @@ for (const action of COMMIT_CASES) {
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} reopen sibling`)
       const attemptsBeforeRestart = layout.boundary.attempts().length
       const replayDenied = await invoke(host, action.commit, { planId })
-      assertRefusal(replayDenied, "PERMISSION_DENIED", `${action.id} restart replay denied`)
+      assertRefusal(replayDenied, "PERMISSION_DENIED", permissionDeniedMessage(action.commit), `${action.id} restart replay denied`)
       assert.equal(replayDenied.checks.length, 1)
       assertCheck(replayDenied.checks[0], action.commit, { decision: "deny", effect: "ask", required: true })
       assert.equal(replayDenied.spawns.length, 0)
@@ -1036,7 +1137,7 @@ for (const action of COMMIT_CASES) {
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} restart replay allow sibling`)
 
       const malformedAfterRestart = await invoke(host, action.commit, { planId, account: "work" })
-      assertRefusal(malformedAfterRestart, "PLAN_INVALID", `${action.id} restart malformed`)
+      assertRefusal(malformedAfterRestart, "PLAN_INVALID", commitAccountMessage(action.commit), `${action.id} restart malformed`)
       assert.equal(malformedAfterRestart.checks.length, 0)
       assert.equal(malformedAfterRestart.spawns.length, 0)
       assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} restart malformed workspace`)
@@ -1049,9 +1150,28 @@ for (const action of COMMIT_CASES) {
         [action.commit, false],
       ])
       assert.equal(JSON.stringify(firstPreview).includes(expected.outputPath), true)
+      finalDisposeAttempts = layout.boundary.attempts()
+      finalDisposeEvents = layout.boundary.events()
+      finalDisposeWorkspace = snapshotTree(layout.workspace)
+      finalDisposeSibling = snapshotTree(layout.sibling)
     } finally {
       await host.dispose()
     }
+    assert.ok(finalDisposeAttempts !== undefined && finalDisposeEvents !== undefined)
+    assert.ok(finalDisposeWorkspace !== undefined && finalDisposeSibling !== undefined)
+    assert.deepEqual(layout.boundary.attempts(), finalDisposeAttempts, `${action.id} final disposal changed boundary attempts`)
+    assert.equal(layout.boundary.attempts().length, 1)
+    assertSpawnTrace(layout.boundary.attempts(), expected.expectedArgs, layout.workspace, layout.workspace, `${action.id} spawn trace after final disposal`)
+    assert.deepEqual(
+      normalizeBoundaryEvents(layout.boundary.events(), layout.workspace),
+      normalizeBoundaryEvents(finalDisposeEvents, layout.workspace),
+      `${action.id} final disposal changed the event trace`,
+    )
+    assert.deepEqual(normalizeBoundaryEvents(layout.boundary.events(), layout.workspace), expectedAllEvents, `${action.id} complete trace after final disposal`)
+    assertTreeUnchanged(finalDisposeWorkspace, snapshotTree(layout.workspace), `${action.id} final disposal workspace`)
+    assertTreeUnchanged(finalDisposeSibling, snapshotTree(layout.sibling), `${action.id} final disposal sibling`)
+    assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} final workspace vs approved`)
+    assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} final sibling vs initial`)
   })
 }
 
@@ -1060,10 +1180,7 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
   const layout = createFixtureLayout(caseRoot)
   const initialWorkspace = snapshotTree(layout.workspace)
   const initialSibling = snapshotTree(layout.sibling)
-  const fixture = createFixture(
-    (spec) => syntheticProviderFixture(spec),
-    { options: { binaryPath: layout.boundary.bin } },
-  )
+  const fixture = createFixture({ options: { binaryPath: layout.boundary.bin } })
   assert.deepEqual(fixture.expectedEffects, {})
   const host = await openPdfFixtureHost({
     entry: packedEntry.entry,
@@ -1077,10 +1194,19 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
     const readRuns = new Map<string, Invocation>()
     for (const method of ["info", "text", "search", "diff"] as const) {
       const input = structuredClone(fixture.inputs[method]) as Readonly<Record<string, unknown>>
+      const eventMark = host.boundary.events().length
       const run = await invoke(host, method, input)
       assert.equal(run.ok, true, `${method}: ${JSON.stringify(run.refusal)}`)
       assert.equal(run.checks.length, 1)
       assertCheck(run.checks[0], method, { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" })
+      assertOrderedPermissionBeforeSpawn(
+        host.boundary.events().slice(eventMark),
+        run.record.seq,
+        `pdf.${method}`,
+        expectedResources(method),
+        { decision: "allow", allowed: true, required: false, effect: "allow", ruleEffect: "allow" },
+        `${method} read temporal order`,
+      )
       const expectedRead = readExpectation(method, layout.workspace)
       assertSpawnTrace(run.spawns, expectedRead.spawnArgs, expectedRead.cwd, layout.workspace, method)
       assertReadAnswer(method, run.value, layout.workspace, method)
@@ -1088,10 +1214,19 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${method} read sibling`)
       readRuns.set(method, run)
     }
+    const statusEventMark = host.boundary.events().length
     const statusRun = await invoke(host, "status", structuredClone(fixture.inputs.status) as Readonly<Record<string, unknown>>)
     assert.equal(statusRun.ok, true, JSON.stringify(statusRun.refusal))
     assert.equal(statusRun.checks.length, 1)
     assertCheck(statusRun.checks[0], "status", { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" })
+    assertOrderedPermissionBeforeSpawn(
+      host.boundary.events().slice(statusEventMark),
+      statusRun.record.seq,
+      "pdf.status",
+      expectedResources("status"),
+      { decision: "allow", allowed: true, required: false, effect: "allow", ruleEffect: "allow" },
+      "status temporal order",
+    )
     const expectedStatus = statusExpectation()
     assertSpawnTrace(statusRun.spawns, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "status")
     assert.deepEqual(statusRun.value, expectedStatus.answer, "status full response")
@@ -1106,7 +1241,7 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
     const beforeWrongPlan = snapshotTree(layout.workspace)
     const attemptsBeforeWrongPlan = layout.boundary.attempts().length
     const wrongPlan = await invoke(host, "export", { planId: renderPlanId as string })
-    assertRefusal(wrongPlan, "PLAN_INVALID", "wrong plan payload")
+    assertRefusal(wrongPlan, "PLAN_INVALID", wrongPlanMessage(renderPlanId as string), "wrong plan payload")
     assert.equal(wrongPlan.spawns.length, 0)
     assert.equal(layout.boundary.attempts().length, attemptsBeforeWrongPlan)
     assertTreeUnchanged(beforeWrongPlan, snapshotTree(layout.workspace), "wrong plan payload workspace")
@@ -1173,12 +1308,35 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
       /no fresh permission check/u,
     )
 
-    assertRefusal(wrongPlan, "PLAN_INVALID", "valid refusal")
-    assert.throws(() => assertRefusal(wrongPlan, "PERMISSION_DENIED", "faulty refusal code"), /expected PERMISSION_DENIED/u)
-    assert.throws(() => assertRefusal(renderPlan, "PLAN_INVALID", "succeeded call as refusal"), /succeeded/u)
+    const wrongPlanExpectedMessage = wrongPlanMessage(renderPlanId as string)
+    assertRefusal(wrongPlan, "PLAN_INVALID", wrongPlanExpectedMessage, "valid refusal")
     assert.throws(
-      () => assertRefusal({ ...wrongPlan, refusal: { ...(wrongPlan.refusal as Refusal), message: "" } }, "PLAN_INVALID", "empty refusal message"),
-      /no message/u,
+      () => assertRefusal(wrongPlan, "PERMISSION_DENIED", wrongPlanExpectedMessage, "faulty refusal code"),
+      /expected PERMISSION_DENIED/u,
+    )
+    assert.throws(
+      () => assertRefusal(renderPlan, "PLAN_INVALID", wrongPlanExpectedMessage, "succeeded call as refusal"),
+      /succeeded/u,
+    )
+    assert.throws(
+      () =>
+        assertRefusal(
+          { ...wrongPlan, refusal: { ...(wrongPlan.refusal as Refusal), message: wrongPlanExpectedMessage.replace("render, not export", "export, not render") } },
+          "PLAN_INVALID",
+          wrongPlanExpectedMessage,
+          "faulty refusal message",
+        ),
+      /refusal message/u,
+    )
+    assert.throws(
+      () =>
+        assertRefusal(
+          { ...wrongPlan, refusal: { ...(wrongPlan.refusal as Refusal), message: `${wrongPlanExpectedMessage}!` } },
+          "PLAN_INVALID",
+          wrongPlanExpectedMessage,
+          "faulty refusal suffix",
+        ),
+      /refusal message/u,
     )
 
     // Faulty full commit responses, including every redaction warning and verification field, must fail the actual
@@ -1229,7 +1387,8 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
       () =>
         assertCommitAnswer(
           faultyRedaction((_answer, result) => {
-            ;(result.outputs as JsonRecord[])[0]!.path = join(layout.workspace, "outputs", "wrong.pdf")
+            const firstOutput = (result.outputs as JsonRecord[])[0]
+            if (firstOutput !== undefined) firstOutput.path = join(layout.workspace, "outputs", "wrong.pdf")
           }),
           redactExpected,
           "faulty redaction destination",
@@ -1284,43 +1443,54 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
       /bytes do not match/u,
     )
 
-    // Ordered event proof rejects a spawn before approval and a missing approval.
-    const traceEvents: BoundaryEvent[] = [
-      { kind: "spawn", args: ["wrong"], cwd: layout.workspace },
-      {
-        kind: "permission-complete",
-        callSeq: 1,
-        sessionID: "ses_pdf_fixture",
-        action: "pdf.render",
-        resources: ["default:pdf.render", "default:file.read", "default:file.write"],
-        decision: "allow",
-        allowed: true,
-        required: true,
-        effect: "ask",
-        ruleEffect: "allow",
-      },
-    ]
-    assert.throws(
-      () =>
-        assertOrderedApprovalBeforeSpawn(
-          traceEvents,
-          1,
-          "pdf.render",
-          ["default:pdf.render", "default:file.read", "default:file.write"],
-          "spawn before approval control",
-        ),
-      /before completed approval/u,
+    // Ordered event proof rejects a spawn before permission, a missing permission event and a missing spawn.
+    const readPermissionExpected: ExpectedPermissionEvent = {
+      decision: "allow",
+      allowed: true,
+      required: false,
+      effect: "allow",
+      ruleEffect: "allow",
+    }
+    const readPermission = permissionEvent(1, "pdf.info", expectedResources("info"), readPermissionExpected)
+    const readSpawn: BoundaryEvent = { kind: "spawn", args: ["info"], cwd: layout.workspace }
+    assert.doesNotThrow(() =>
+      assertOrderedPermissionBeforeSpawn([readPermission, readSpawn], 1, "pdf.info", expectedResources("info"), readPermissionExpected, "valid read order"),
     )
     assert.throws(
       () =>
-        assertOrderedApprovalBeforeSpawn(
-          traceEvents.slice(1),
-          2,
-          "pdf.render",
-          ["default:pdf.render", "default:file.read", "default:file.write"],
-          "missing approval control",
+        assertOrderedPermissionBeforeSpawn(
+          [readSpawn, readPermission],
+          1,
+          "pdf.info",
+          expectedResources("info"),
+          readPermissionExpected,
+          "spawn before permission control",
+        ),
+      /before completed permission/u,
+    )
+    assert.throws(
+      () =>
+        assertOrderedPermissionBeforeSpawn(
+          [readSpawn],
+          1,
+          "pdf.info",
+          expectedResources("info"),
+          readPermissionExpected,
+          "removed read permission control",
         ),
       /expected one completed permission event/u,
+    )
+    assert.throws(
+      () =>
+        assertOrderedPermissionBeforeSpawn(
+          [readPermission],
+          1,
+          "pdf.info",
+          expectedResources("info"),
+          readPermissionExpected,
+          "missing read spawn control",
+        ),
+      /expected one spawn event/u,
     )
 
     assert.equal(manifest.sources.length, 0, "PDF has no events sources or cursors; cursor proofs are not applicable")

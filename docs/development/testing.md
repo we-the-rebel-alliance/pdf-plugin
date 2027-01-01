@@ -23,25 +23,44 @@ documented fake `darkline` boundary, so claiming a generic provider effect or a 
 provides exact positive inputs for `status`, `info`, `text`, `search`, `diff` and all six preview methods, answers
 permission asks only for the declared methods and default-account resources, and supplies a fail-closed synthetic
 network adapter that refuses every request with no state or effect. Newer-kit `options` and `mcpStatus` inputs are
-opt-in and validated; authority options are refused. The factory captures an immutable independent reference before
-it runs, compares the returned plugin identity, accounts, state, inputs and effects with that reference, and accepts a
-separately loaded public factory with one argument: its own module checks trust, and an optional explicit trust
-verifier is still honoured. The reference check also rejects mutable factory results and substituted fixture callbacks
-in the supplied specification.
+opt-in and validated; authority options are refused, and a returned fixture may carry only their expected values or
+the default `{}` shape.
+
+The factory is called once with one argument. `createFixture` captures an immutable independent reference and a
+complete frozen specification, including callback identities and opt-in controls, before that call. It checks exact
+own data descriptors, rejects accessors, symbol keys, extra fields, undeclared uncertainty, `null` accounts, extra
+undefined nested values and mutable top-level or nested content, and compares plugin identity, accounts, state,
+inputs, effects and optional controls with the reference. The pinned factory result is checked with the pinned trust
+check. A genuinely separate public factory works with one argument and its own module checks trust; an optional
+explicit verifier is still honoured. An injected local wrapper returning a locally trusted fixture is refused because
+the public fixture result omits hidden callbacks and this module cannot verify them.
+
+Which checks belong to which side is explicit. `createFixture` validates ownership trust, the public fixture data,
+descriptors and the unchanged specification. Tests use a disposable exact copy of the contract distribution, with one
+test-only observer export in its own chunk, to prove the matching module's returned adapters and MCP tool declarations:
+adapter identity against `pdfAnswerAsk` and `pdfFixtureFetch`, zero undeclared MCP tools, and exercised refusal and
+network-rejection callbacks. A hidden callback, fetch or tool substitution that leaves the public fixture object
+unchanged is rejected by that caller-side observer test, not claimed as visible from `createFixture`; every such test
+also proves the original specification stayed intact.
 
 The focused offline proofs are:
 
-- `node --test test/conformance/synthetic-fixture.test.ts`: immutable reference validation, separate loaded public
-  factory trust, opt-in controls, exact inputs for every read and preview, strict ask answers, fail-closed network
-  refusal, no fabricated provider effect and malformed factory results.
+- `node --test test/conformance/synthetic-fixture.test.ts`: immutable reference validation, one-argument foreign
+  factory support, caller-side adapter and MCP declaration observation with actual callback exercise, hidden
+  substitution rejection at the caller boundary, descriptor and recursive freeze checks, opt-in controls, exact
+  inputs for every read and preview, strict ask answers, fail-closed network refusal, no fabricated provider effect
+  and malformed factory results.
 - `node --test test/host/synthetic-fixture.test.ts`: the byte-checked packed entry (`dist/index.js` from an offline
   `npm pack`) loaded through the plugin's public setup and the contract's faithful public registration harness with a
   durable execution journal, over synthetic minimal PDFs in disposable workspaces and the documented strict
-  `test/support/fake-darkline.mjs` boundary wrapped to record ordered spawn attempts. All six actions prove exact
-  output paths and bytes, a full workspace tree delta with no staging leftovers, malformed and wrong-alias refusals
-  before and after the write, fresh per-call ask decisions including an explicit allow rule, declined and approved
-  commits, replay before and after a registration restart with zero second attempts, untouched source and sibling
-  workspaces, and negative controls for wrong results, aliases, permissions, rejection codes, state and attempt counts.
+  `test/support/fake-darkline.mjs` boundary wrapped to record ordered spawn attempts and completed permission events.
+  All six actions prove exact output paths and bytes, complete responses including warnings and verification fields,
+  a full workspace tree delta with no staging leftovers, exact refusal codes and messages, malformed and wrong-alias
+  refusals before and after the write, temporal order of completed permission events before every spawn, fresh
+  per-call ask decisions including an explicit allow rule, declined and approved commits, replay before and after
+  disposal and reopening against the original approved snapshot, complete trace and both workspace snapshots after
+  each disposal, and negative controls that inject faulty observations into the actual response, read, permission,
+  refusal, tree, bytes, spawn and approval-order validators.
 
 The generic `runConformance` and `t1` worker still has no local CLI or filesystem effect transport, so it continues to
 report the six `T1.replay-safe` warnings for these actions and this fixture cannot suppress them or turn them into

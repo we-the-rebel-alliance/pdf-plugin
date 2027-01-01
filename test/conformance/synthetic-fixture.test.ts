@@ -1,15 +1,18 @@
 // Direct tests for the public PDF synthetic fixture module.
 //
-// They prove the trusted fixture shape, immutable reference comparison before and after a separately loaded public
-// factory runs, opt-in newer-kit controls, exact positive inputs for each read and preview, deterministic permission
-// ask answers, strict malformed-call refusal, the fail-closed synthetic network adapter, and that no generic provider
-// mutation effect is fabricated for local filesystem writes. No generic conformance worker, real binary, provider,
-// account, credential, model or production helper is involved.
+// They prove the trusted pinned fixture shape, immutable reference comparison before and after a separately loaded
+// public factory runs, one-argument foreign factory support with caller-side observation of its hidden adapters and
+// MCP tool declarations, opt-in newer-kit controls, exact positive inputs, deterministic permission ask answers,
+// strict malformed-call refusal, the fail-closed synthetic network adapter, recursive descriptor and freeze checks,
+// and that no generic provider mutation effect is fabricated for local filesystem writes. No generic conformance
+// worker, real binary, provider, account, credential, model or production helper is involved.
 import assert from "node:assert/strict"
-import { readdirSync, readFileSync } from "node:fs"
+import { appendFileSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { test } from "node:test"
+import { after, test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { isDeepStrictEqual } from "node:util"
 import {
   isTrustedSyntheticFixture,
   syntheticProviderFixture,
@@ -45,26 +48,95 @@ function canonical(value: unknown): string {
   return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(",")}}`
 }
 
-/** Load the contract's own chunk file under a query string to obtain a genuinely separate public module instance. */
-async function separateContractFactory(): Promise<{
+function deepFrozen(value: unknown): boolean {
+  if (value === null) return true
+  if (typeof value === "function") return Object.isFrozen(value)
+  if (typeof value !== "object") return true
+  if (!Object.isFrozen(value)) return false
+  return Reflect.ownKeys(value).every((key) => {
+    if (Array.isArray(value) && key === "length") return true
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    return (
+      typeof key === "string" &&
+      descriptor !== undefined &&
+      descriptor.enumerable === true &&
+      "value" in descriptor &&
+      deepFrozen(descriptor.value)
+    )
+  })
+}
+
+interface ObservedFixture {
+  readonly serialized: Record<string, unknown>
+  readonly adapters: {
+    readonly fetch?: unknown
+    readonly answerAsk?: unknown
+    readonly mcpCall?: unknown
+  }
+}
+
+interface SeparateContract {
   readonly syntheticProviderFixture: (spec: SyntheticProviderFixtureSpec) => SyntheticProviderFixture
   readonly isTrustedSyntheticFixture: (value: unknown) => boolean
-}> {
-  const resolved = import.meta.resolve("@we-the-rebel-alliance/plugin-contract/conformance")
-  const distDirectory = dirname(fileURLToPath(resolved))
-  const chunks = join(distDirectory, "chunks")
-  const chunk = readdirSync(chunks)
-    .filter((name) => name.endsWith(".js"))
-    .find((name) => {
-      const text = readFileSync(join(chunks, name), "utf8")
-      return text.includes("function syntheticProviderFixture") && text.includes("isTrustedSyntheticFixture")
-    })
-  assert.ok(chunk !== undefined, "the pinned contract exposes a synthetic fixture chunk")
-  const module = (await import(`${pathToFileURL(join(chunks, chunk)).href}?separate=pdf-fixture`)) as {
-    readonly syntheticProviderFixture: (spec: SyntheticProviderFixtureSpec) => SyntheticProviderFixture
-    readonly isTrustedSyntheticFixture: (value: unknown) => boolean
-  }
-  return module
+  readonly observeRealFixture?: (fixture: unknown) => ObservedFixture
+  readonly syntheticFixtureSpec?: (fixture: unknown) => SyntheticProviderFixtureSpec | undefined
+}
+
+const scratch = mkdtempSync(join(tmpdir(), "pdf-fixture-contract-"))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+const loadedContracts = new Map<string, Promise<SeparateContract>>()
+
+/**
+ * Copy the exact public contract distribution into a disposable directory. The instrumented copy adds one test-only
+ * export to its own chunk so the matching module can report the hidden adapters behind its private WeakMap; no
+ * shared dependency, production export or trust marker changes.
+ */
+async function loadSeparateContract(name: string, instrument: boolean): Promise<SeparateContract> {
+  const cached = loadedContracts.get(name)
+  if (cached !== undefined) return await cached
+  const loading = (async (): Promise<SeparateContract> => {
+    const sourceDist = dirname(fileURLToPath(import.meta.resolve("@we-the-rebel-alliance/plugin-contract/conformance")))
+    const directory = join(scratch, name)
+    cpSync(sourceDist, directory, { recursive: true })
+    const chunks = join(directory, "chunks")
+    const entries = readdirSync(chunks)
+      .filter((file) => file.endsWith(".js"))
+      .map((file) => join(chunks, file))
+      .filter((file) => readFileSync(file, "utf8").includes("function serializeSyntheticFixture("))
+    assert.equal(entries.length, 1, "the pinned contract exposes one synthetic fixture chunk")
+    const entry = entries[0]
+    assert.ok(entry !== undefined)
+    if (instrument) {
+      appendFileSync(entry, "\nexport { serializeSyntheticFixture as observeRealFixture, syntheticFixtureSpec as observeFixtureSpec };\n")
+    }
+    const mod = (await import(pathToFileURL(join(directory, "conformance.js")).href)) as SeparateContract
+    assert.notEqual(mod.syntheticProviderFixture, syntheticProviderFixture, "the copied factory is a separate module instance")
+    if (!instrument) return mod
+    const observer = (await import(pathToFileURL(entry).href)) as {
+      readonly observeRealFixture: NonNullable<SeparateContract["observeRealFixture"]>
+      readonly observeFixtureSpec: NonNullable<SeparateContract["syntheticFixtureSpec"]>
+    }
+    return { ...mod, observeRealFixture: observer.observeRealFixture, syntheticFixtureSpec: observer.observeFixtureSpec }
+  })()
+  loadedContracts.set(name, loading)
+  return await loading
+}
+
+const REFERENCE_FIELDS = {
+  plugin: FIXTURE_REFERENCE.plugin,
+  accounts: FIXTURE_REFERENCE.accounts,
+  state: FIXTURE_REFERENCE.state,
+  inputs: FIXTURE_REFERENCE.inputs,
+  expectedEffects: FIXTURE_REFERENCE.expectedEffects,
+}
+
+const COMMIT_RESOURCES: Readonly<Record<string, readonly string[]>> = {
+  "pdf.render": ["default:pdf.render", "default:file.read", "default:file.write"],
+  "pdf.transform": ["default:pdf.transform", "default:file.read", "default:file.write"],
+  "pdf.export": ["default:pdf.export", "default:file.read", "default:file.write"],
+  "pdf.annotate": ["default:pdf.annotate", "default:file.read", "default:file.write"],
+  "pdf.form": ["default:pdf.form", "default:file.read", "default:file.write"],
+  "pdf.redact": ["default:pdf.redact", "default:file.read", "default:file.write"],
 }
 
 function contextFor(state: Json, effects: SyntheticEffectInput[]): SyntheticProviderContext {
@@ -88,6 +160,100 @@ function requestOf(overrides: Partial<SyntheticFetchRequest> = {}): SyntheticFet
   }
 }
 
+function assertSpecIntact(spec: SyntheticProviderFixtureSpec, reference: Json, label: string): void {
+  assert.equal(spec.plugin, reference.plugin, `${label}: plugin`)
+  assert.equal(canonical(spec.accounts ?? []), canonical(reference.accounts), `${label}: accounts`)
+  assert.equal(canonical(spec.state), canonical(reference.state), `${label}: state`)
+  assert.equal(canonical(spec.inputs), canonical(reference.inputs), `${label}: inputs`)
+  assert.equal(canonical(spec.expectedEffects ?? {}), canonical(reference.expectedEffects), `${label}: effects`)
+  assert.equal(spec.answerAsk, pdfAnswerAsk, `${label}: answerAsk identity`)
+  assert.equal((spec as unknown as { readonly fetch?: unknown }).fetch, pdfFixtureFetch, `${label}: fetch identity`)
+  assert.equal(Object.hasOwn(spec as unknown as Json, "mcp"), false, `${label}: no undeclared MCP`)
+  assert.equal(Object.hasOwn(spec as unknown as Json, "uncertain"), false, `${label}: no uncertainty`)
+  assert.equal(deepFrozen(spec), true, `${label}: spec stays frozen`)
+}
+
+/** Caller-side validation of the hidden adapters and MCP declarations through the matching module's observer. */
+function validateObservedFixture(fixture: unknown, contract: SeparateContract, label: string): ObservedFixture {
+  if (contract.isTrustedSyntheticFixture(fixture) !== true) throw new Error(`${label}: matching module does not trust the fixture owner`)
+  const observation = contract.observeRealFixture?.(fixture)
+  if (observation === undefined) throw new Error(`${label}: matching module observer returned nothing`)
+  const { serialized, adapters } = observation
+  const expectedKeys = [
+    "accounts",
+    "expectedEffects",
+    "hasAnswerAsk",
+    "hasFetch",
+    "hasMcp",
+    "hasMcpCall",
+    "inputs",
+    "mcpTools",
+    "plugin",
+    "state",
+  ]
+  const serializedKeys = Reflect.ownKeys(serialized)
+  if (serializedKeys.some((key) => typeof key !== "string")) throw new Error(`${label}: serialized fixture carries a symbol field`)
+  if (!isDeepStrictEqual([...serializedKeys].sort(), expectedKeys)) {
+    throw new Error(`${label}: serialized fixture keys ${JSON.stringify(serializedKeys)} differ from ${JSON.stringify(expectedKeys)}`)
+  }
+  const fields = {
+    plugin: serialized.plugin,
+    accounts: serialized.accounts,
+    state: serialized.state,
+    inputs: serialized.inputs,
+    expectedEffects: serialized.expectedEffects,
+  }
+  if (!isDeepStrictEqual(fields, REFERENCE_FIELDS)) throw new Error(`${label}: serialized fixture data differs from the reference`)
+  if (serialized.hasFetch !== true || serialized.hasAnswerAsk !== true) throw new Error(`${label}: required callbacks missing`)
+  if (serialized.hasMcp !== false || serialized.hasMcpCall !== false) throw new Error(`${label}: undeclared MCP backend present`)
+  if (!Array.isArray(serialized.mcpTools) || serialized.mcpTools.length !== 0) {
+    throw new Error(`${label}: undeclared MCP tools ${JSON.stringify(serialized.mcpTools)}`)
+  }
+  if (!isDeepStrictEqual(Object.keys(adapters).sort(), ["answerAsk", "fetch"])) {
+    throw new Error(`${label}: unexpected returned adapters ${JSON.stringify(Object.keys(adapters))}`)
+  }
+  if (adapters.answerAsk !== pdfAnswerAsk) throw new Error(`${label}: answerAsk adapter was substituted`)
+  if (adapters.fetch !== pdfFixtureFetch) throw new Error(`${label}: fetch adapter was substituted`)
+  if (adapters.mcpCall !== undefined) throw new Error(`${label}: undeclared mcpCall adapter was substituted`)
+  const spec = contract.syntheticFixtureSpec?.(fixture)
+  if (spec !== undefined) {
+    if (!isDeepStrictEqual(
+      { plugin: spec.plugin, accounts: spec.accounts ?? [], state: spec.state ?? {}, inputs: spec.inputs ?? {}, expectedEffects: spec.expectedEffects ?? {} },
+      REFERENCE_FIELDS,
+    )) {
+      throw new Error(`${label}: observed canonical spec differs from the reference`)
+    }
+    if (spec.answerAsk !== pdfAnswerAsk || (spec as unknown as { readonly fetch?: unknown }).fetch !== pdfFixtureFetch) {
+      throw new Error(`${label}: observed spec callbacks differ from the original references`)
+    }
+    if (Object.hasOwn(spec as unknown as Json, "mcp") || Object.hasOwn(spec as unknown as Json, "uncertain")) {
+      throw new Error(`${label}: observed spec added undeclared MCP or uncertainty`)
+    }
+  }
+  return observation
+}
+
+function exerciseObservedCallbacks(observation: ObservedFixture): void {
+  const answerAsk = observation.adapters.answerAsk as (ask: {
+    readonly action: string
+    readonly resources: readonly string[]
+    readonly probe: string
+  }) => string
+  assert.equal(answerAsk({ action: "pdf.redact", resources: COMMIT_RESOURCES["pdf.redact"] as readonly string[], probe: "refusal" }), "deny")
+  assert.equal(answerAsk({ action: "pdf.redact", resources: COMMIT_RESOURCES["pdf.redact"] as readonly string[], probe: "approval" }), "approve")
+  const fetchAdapter = observation.adapters.fetch as (request: SyntheticFetchRequest, context: SyntheticProviderContext) => unknown
+  const state = {}
+  const before = clone(state)
+  const effects: SyntheticEffectInput[] = []
+  const context = contextFor(state, effects)
+  const request = requestOf()
+  const frozenRequest = clone(request)
+  assert.throws(() => fetchAdapter(request, context), /UNAVAILABLE/u)
+  assert.deepEqual(request, frozenRequest)
+  assert.deepEqual(state, before)
+  assert.deepEqual(effects, [])
+}
+
 test("the PDF fixture captures an immutable reference before invoking a separately loaded public factory", async () => {
   const referenceBefore = clone(FIXTURE_REFERENCE)
   assert.equal(Object.isFrozen(FIXTURE_REFERENCE), true)
@@ -97,41 +263,19 @@ test("the PDF fixture captures an immutable reference before invoking a separate
   assert.equal(Object.isFrozen(FIXTURE_REFERENCE.expectedEffects), true)
   assert.equal(Object.isFrozen(FIXTURE_REFERENCE.accounts), true)
 
-  const second = await separateContractFactory()
-  assert.notEqual(second.syntheticProviderFixture, syntheticProviderFixture, "the second factory is a separate module instance")
+  const clean = await loadSeparateContract("clean", false)
+  assert.notEqual(clean.syntheticProviderFixture, syntheticProviderFixture, "the copied factory is a separate module instance")
   let calls = 0
-  let captured: Json | undefined
+  let capturedSpec: SyntheticProviderFixtureSpec | undefined
   const fixture = createFixture(
     (spec) => {
       calls += 1
-      captured = {
-        plugin: spec.plugin,
-        accounts: clone(spec.accounts),
-        state: clone(spec.state),
-        inputs: clone(spec.inputs),
-        expectedEffects: clone(spec.expectedEffects),
-        hasFetch: typeof (spec as unknown as { readonly fetch?: unknown }).fetch === "function",
-        hasAnswerAsk: typeof spec.answerAsk === "function",
-        answerAskIsPdf: spec.answerAsk === pdfAnswerAsk,
-        fetchIsPdf: (spec as unknown as { readonly fetch?: unknown }).fetch === pdfFixtureFetch,
-        refusalDecision: (spec.answerAsk as (ask: { readonly action: string; readonly resources: readonly string[]; readonly probe: string }) => string)({
-          action: "pdf.redact",
-          resources: ["default:pdf.redact", "default:file.read", "default:file.write"],
-          probe: "refusal",
-        }),
-        approvalDecision: (spec.answerAsk as (ask: { readonly action: string; readonly resources: readonly string[]; readonly probe: string }) => string)({
-          action: "pdf.redact",
-          resources: ["default:pdf.redact", "default:file.read", "default:file.write"],
-          probe: "approval",
-        }),
-      }
-      return second.syntheticProviderFixture(spec)
+      capturedSpec = spec
+      return clean.syntheticProviderFixture(spec)
     },
-    {},
-    second.isTrustedSyntheticFixture,
   )
   assert.equal(calls, 1)
-  assert.equal(second.isTrustedSyntheticFixture(fixture), true, "the separate public kit trusts its own fixture")
+  assert.equal(clean.isTrustedSyntheticFixture(fixture), true, "the separate public kit trusts its own fixture")
   assert.equal(isTrustedSyntheticFixture(fixture), false, "the fixture came from an actual second module instance")
   assert.equal(fixture.plugin, referenceBefore.plugin)
   assert.equal(fixture.plugin, "pdf")
@@ -141,22 +285,39 @@ test("the PDF fixture captures an immutable reference before invoking a separate
   assert.deepEqual(fixture.state, {})
   assert.deepEqual(fixture.inputs, referenceBefore.inputs)
   assert.deepEqual(fixture.expectedEffects, {})
-  assert.deepEqual(captured, {
-    plugin: referenceBefore.plugin,
-    accounts: [],
-    state: {},
-    inputs: referenceBefore.inputs,
-    expectedEffects: {},
-    hasFetch: true,
-    hasAnswerAsk: true,
-    answerAskIsPdf: true,
-    fetchIsPdf: true,
-    refusalDecision: "deny",
-    approvalDecision: "approve",
-  })
+  assert.equal(deepFrozen(fixture), true)
+  assert.ok(capturedSpec !== undefined)
+  assert.equal(deepFrozen(capturedSpec), true)
+  assert.equal(Object.isFrozen(capturedSpec.answerAsk), true)
+  assert.equal(Object.isFrozen(capturedSpec.fetch), true)
+  assert.equal(capturedSpec.answerAsk, pdfAnswerAsk)
+  assert.equal(capturedSpec.fetch, pdfFixtureFetch)
+  assert.deepEqual(capturedSpec.accounts, [])
   assert.equal(canonical(FIXTURE_REFERENCE), canonical(referenceBefore), "the immutable reference did not change")
-  assert.equal(canonical(createFixture()), canonical(fixture))
+  assert.equal(isDeepStrictEqual(clone(createFixture()), clone(fixture)), true)
   assert.equal(isTrustedSyntheticFixture(createFixture()), true)
+})
+
+test("accepts a genuinely separate public factory with one argument and observes its actual adapters and MCP declarations", async () => {
+  const clean = await loadSeparateContract("clean", false)
+  const observed = await loadSeparateContract("observed", true)
+  for (const [name, contract] of [["clean", clean], ["observed", observed]] as const) {
+    const fixture = createFixture(contract.syntheticProviderFixture)
+    assert.equal(contract.isTrustedSyntheticFixture(fixture), true, `${name} trusts its own fixture`)
+    assert.equal(isTrustedSyntheticFixture(fixture), false, `${name} is a separate module instance`)
+    assert.equal(deepFrozen(fixture), true, `${name} fixture is recursively frozen`)
+    assert.equal(fixture.plugin, "pdf")
+    assert.deepEqual(fixture.accounts, [])
+    assert.deepEqual(fixture.state, {})
+    assert.deepEqual(fixture.inputs, FIXTURE_REFERENCE.inputs)
+    assert.deepEqual(fixture.expectedEffects, {})
+    assert.equal(canonical(fixture), canonical(clone(pdfSyntheticFixture)))
+  }
+  const observedFixture = createFixture(observed.syntheticProviderFixture)
+  const observation = validateObservedFixture(observedFixture, observed, "observed fixture")
+  assert.equal(canonical(observedFixture), canonical(clone(pdfSyntheticFixture)))
+  exerciseObservedCallbacks(observation)
+  assert.equal(observed.syntheticFixtureSpec?.(observedFixture) !== undefined, true)
 })
 
 test("the default fixture declares account-free empty state and no fabricated provider effects", () => {
@@ -170,9 +331,7 @@ test("the default fixture declares account-free empty state and no fabricated pr
   assert.deepEqual(fixture.expectedEffects, {})
   assert.equal(canonical(fixture.inputs), canonical(FIXTURE_REFERENCE.inputs))
   assert.equal(canonical(pdfSyntheticFixture), canonical(fixture))
-  assert.equal(Object.isFrozen(fixture.state), true)
-  assert.equal(Object.isFrozen(fixture.inputs), true)
-  assert.equal(Object.isFrozen(fixture.expectedEffects), true)
+  assert.equal(deepFrozen(fixture), true)
   assert.deepEqual(Object.keys(fixture.inputs).sort(), [
     "diff",
     "info",
@@ -198,52 +357,63 @@ test("the default fixture declares account-free empty state and no fabricated pr
   assert.equal(serialized.includes("/tmp/"), false)
 })
 
-test("newer-kit controls are opt-in, cloned, validated and preserve the pinned fixture identity", () => {
+test("freezes the complete spec including callbacks and controls before factory invocation", async () => {
+  const clean = await loadSeparateContract("controls", false)
   const options = { binaryPath: "/synthetic/bin/darkline", timeoutMs: 1_000 }
   const mcpStatus = { "pdf-fixture": { status: "connected" as const } }
-  let captured: Json | undefined
-  const controlled = createFixture(
+  let captured: SyntheticProviderFixtureSpec | undefined
+  let produced: SyntheticProviderFixture | undefined
+  const injected = createFixture(
     (spec) => {
-      captured = spec as unknown as Json
-      return syntheticProviderFixture(spec)
+      captured = spec
+      assert.equal(deepFrozen(spec), true)
+      assert.equal(Object.isFrozen(spec.answerAsk), true)
+      assert.equal(Object.isFrozen(spec.fetch), true)
+      produced = clean.syntheticProviderFixture(spec)
+      return produced
     },
     { options, mcpStatus },
   )
-  assert.equal(isTrustedSyntheticFixture(controlled), true)
-  assert.equal(captured?.plugin, "pdf")
-  assert.deepEqual(captured?.options, options)
-  assert.deepEqual(captured?.mcpStatus, mcpStatus)
-  assert.deepEqual(captured?.accounts, [])
+  assert.ok(captured !== undefined)
+  assert.ok(produced !== undefined)
+  assert.equal(injected, produced)
+  assert.equal(clean.isTrustedSyntheticFixture(injected), true)
+  assert.equal(isTrustedSyntheticFixture(injected), false)
+  assert.deepEqual((captured as unknown as { readonly options?: unknown }).options, options)
+  assert.deepEqual((captured as unknown as { readonly mcpStatus?: unknown }).mcpStatus, mcpStatus)
+  assert.equal(deepFrozen((captured as unknown as { readonly options?: unknown }).options), true)
+  assert.equal(deepFrozen((captured as unknown as { readonly mcpStatus?: unknown }).mcpStatus), true)
+  assert.deepEqual(captured.accounts, [])
   options.binaryPath = "/changed/later"
   ;(mcpStatus["pdf-fixture"] as { status: string }).status = "failed"
-  assert.deepEqual((captured?.options as Json)?.binaryPath, "/synthetic/bin/darkline")
-  assert.deepEqual(captured?.mcpStatus, { "pdf-fixture": { status: "connected" } })
-  assert.equal(isTrustedSyntheticFixture(controlled), true)
+  assert.deepEqual((captured as unknown as { readonly options?: { readonly binaryPath?: string } }).options?.binaryPath, "/synthetic/bin/darkline")
+  assert.deepEqual((captured as unknown as { readonly mcpStatus?: unknown }).mcpStatus, { "pdf-fixture": { status: "connected" } })
 
-  let overloadSpec: Json | undefined
+  let baselineSpec: SyntheticProviderFixtureSpec | undefined
+  const baseline = createFixture((spec) => {
+    baselineSpec = spec
+    return clean.syntheticProviderFixture(spec)
+  })
+  assert.equal(clean.isTrustedSyntheticFixture(baseline), true)
+  assert.equal(Object.hasOwn(baselineSpec as unknown as Json, "options"), false)
+  assert.equal(Object.hasOwn(baselineSpec as unknown as Json, "mcpStatus"), false)
+  assert.equal(deepFrozen(baselineSpec), true)
+  assert.deepEqual(Object.keys(baselineSpec ?? {}).sort(), ["accounts", "answerAsk", "expectedEffects", "fetch", "inputs", "plugin", "state"])
+
+  let overloadedSpec: SyntheticProviderFixtureSpec | undefined
   const overloaded = createFixture({
     options: { binaryPath: "/synthetic/overload/darkline" },
   })
   assert.equal(isTrustedSyntheticFixture(overloaded), true)
   const overloadedCaptured = createFixture(
     (spec) => {
-      overloadSpec = spec as unknown as Json
-      return syntheticProviderFixture(spec)
+      overloadedSpec = spec
+      return clean.syntheticProviderFixture(spec)
     },
     { options: { binaryPath: "/synthetic/overload/darkline" } },
   )
-  assert.equal(isTrustedSyntheticFixture(overloadedCaptured), true)
-  assert.deepEqual(overloadSpec?.options, { binaryPath: "/synthetic/overload/darkline" })
-
-  const baselineSpecs: Json[] = []
-  createFixture((spec) => {
-    baselineSpecs.push(spec as unknown as Json)
-    return syntheticProviderFixture(spec)
-  })
-  assert.equal(baselineSpecs.length, 1)
-  assert.equal(Object.hasOwn(baselineSpecs[0] ?? {}, "options"), false)
-  assert.equal(Object.hasOwn(baselineSpecs[0] ?? {}, "mcpStatus"), false)
-  assert.deepEqual(Object.keys(baselineSpecs[0] ?? {}).sort(), ["accounts", "answerAsk", "expectedEffects", "fetch", "inputs", "plugin", "state"])
+  assert.equal(clean.isTrustedSyntheticFixture(overloadedCaptured), true)
+  assert.deepEqual((overloadedSpec as unknown as { readonly options?: unknown }).options, { binaryPath: "/synthetic/overload/darkline" })
 
   const invalidControls: readonly { readonly label: string; readonly make: () => unknown }[] = [
     { label: "null controls", make: () => createFixture(null as never) },
@@ -269,123 +439,233 @@ test("newer-kit controls are opt-in, cloned, validated and preserve the pinned f
   }
 })
 
-test("the factory result is checked against the immutable reference and trust is never fabricated", async () => {
-  const second = await separateContractFactory()
-  // A genuine separate public factory works with ONE argument; its own module checks trust.
-  const good = createFixture(second.syntheticProviderFixture)
-  assert.equal(second.isTrustedSyntheticFixture(good), true)
-  assert.equal(isTrustedSyntheticFixture(good), false, "the fixture came from an actual second module instance")
-  assert.equal(good.plugin, "pdf")
-  assert.deepEqual(good.accounts, [])
-  assert.deepEqual(good.state, {})
-  assert.deepEqual(good.inputs, FIXTURE_REFERENCE.inputs)
-  assert.deepEqual(good.expectedEffects, {})
-
-  // The genuine second factory receives the actual callbacks, not substituted ones.
-  let captured: SyntheticProviderFixtureSpec | undefined
-  const capturedFixture = createFixture((spec) => {
-    captured = spec
-    return second.syntheticProviderFixture(spec)
-  })
-  assert.equal(captured?.answerAsk, pdfAnswerAsk)
-  assert.equal((captured as unknown as { readonly fetch?: unknown } | undefined)?.fetch, pdfFixtureFetch)
-  assert.equal(second.isTrustedSyntheticFixture(capturedFixture), true)
-  assert.equal(isTrustedSyntheticFixture(capturedFixture), false)
-
-  const makeWrong = (overrides: Partial<SyntheticProviderFixtureSpec>): SyntheticProviderFixture =>
-    second.syntheticProviderFixture({
-      plugin: "pdf",
-      accounts: [],
-      state: {},
-      inputs: clone(FIXTURE_REFERENCE.inputs),
-      expectedEffects: {},
-      ...overrides,
-    })
-  const wrongPlugin = makeWrong({ plugin: "other" })
-  const wrongInputs = makeWrong({ inputs: { ...clone(FIXTURE_REFERENCE.inputs), plan_render: { file: "other.pdf" } } })
-  const wrongState = makeWrong({ state: { files: ["other.pdf"] } })
-  const wrongAccounts = makeWrong({ accounts: [{ alias: "work", credential: "synthetic-pdf-work" }] })
-  const wrongEffects = makeWrong({
-    expectedEffects: {
-      render: {
-        operation: "pdf.render",
-        account: "default",
-        target: "outputs",
-        state: { path: ["outputs"], after: { outputs: true } },
-      },
-    },
-  })
-  const forged = {
-    kind: "synthetic-provider-fixture",
-    plugin: "pdf",
-    accounts: [],
-    state: {},
-    inputs: clone(FIXTURE_REFERENCE.inputs),
-    expectedEffects: {},
-  } as unknown as SyntheticProviderFixture
-  const forgedTrusted = Object.freeze({ ...good, trusted: true }) as unknown as SyntheticProviderFixture
-  const cases: readonly { readonly label: string; readonly action: () => unknown; readonly pattern: RegExp }[] = [
-    { label: "wrong plugin via genuine second factory", action: () => createFixture(() => wrongPlugin), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "wrong inputs via genuine second factory", action: () => createFixture(() => wrongInputs), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "wrong state via genuine second factory", action: () => createFixture(() => wrongState), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "widened accounts via genuine second factory", action: () => createFixture(() => wrongAccounts), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "fabricated effects via genuine second factory", action: () => createFixture(() => wrongEffects), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "plain mutable fixture object", action: () => createFixture(() => forged), pattern: /SYNTHETIC_FIXTURE_UNTRUSTED/u },
-    { label: "frozen fixture with fake trust marker field", action: () => createFixture(() => forgedTrusted), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "wrong kind", action: () => createFixture(() => Object.freeze({ kind: "wrong", plugin: "pdf" }) as never), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    {
-      label: "mutating supplied spec fields via genuine second factory",
-      action: () =>
+test("rejects malformed, mutable, accessor, substituted and foreign-factory hidden substitutions with original spec intact", async () => {
+  const clean = await loadSeparateContract("clean", false)
+  const observed = await loadSeparateContract("observed", true)
+  const now = { ...REFERENCE_FIELDS }
+  const localFaults: readonly { readonly label: string; readonly mutate: (spec: SyntheticProviderFixtureSpec) => SyntheticProviderFixtureSpec }[] = [
+    { label: "identity", mutate: (spec) => ({ ...spec, plugin: "wrong-fixture-name" }) },
+    { label: "state", mutate: (spec) => ({ ...spec, state: { ...spec.state, unexpected: true } }) },
+    { label: "inputs", mutate: (spec) => ({ ...spec, inputs: { ...spec.inputs, extra_method: {} } }) },
+    { label: "uncertain", mutate: (spec) => ({ ...spec, uncertain: { method: "unexpected_method" } } as SyntheticProviderFixtureSpec) },
+    { label: "accounts", mutate: (spec) => ({ ...spec, accounts: [{ alias: "unrelated" }] }) },
+    { label: "answerAsk", mutate: (spec) => ({ ...spec, answerAsk: () => "approve" }) },
+    { label: "fetch", mutate: (spec) => ({ ...spec, fetch: () => ({ status: 200, body: {} }) }) },
+    { label: "mcp", mutate: (spec) => ({ ...spec, mcp: { tools: [], call: () => null } }) },
+    { label: "ownership local wrapper", mutate: (spec) => spec },
+  ]
+  for (const trial of localFaults) {
+    let called = 0
+    let produced: SyntheticProviderFixture | undefined
+    let specSeen: SyntheticProviderFixtureSpec | undefined
+    assert.throws(
+      () =>
         createFixture((spec) => {
-          const inputs = (spec as unknown as { inputs: Record<string, unknown> }).inputs
-          inputs.plan_render = { file: "other.pdf" }
-          return second.syntheticProviderFixture(spec)
+          called += 1
+          specSeen = spec
+          produced = syntheticProviderFixture(trial.mutate(spec))
+          return produced
         }),
+      /SYNTHETIC_FIXTURE_INVALID|SYNTHETIC_FIXTURE_UNTRUSTED/u,
+      trial.label,
+    )
+    assert.equal(called, 1, `${trial.label}: factory called once`)
+    assert.equal(isTrustedSyntheticFixture(produced), true, `${trial.label}: produced malformed trusted fixture`)
+    assert.ok(specSeen !== undefined)
+    assertSpecIntact(specSeen as SyntheticProviderFixtureSpec, now, `${trial.label} original spec`)
+  }
+
+  const plainFault = (make: (base: Json) => Json) =>
+    ((spec: SyntheticProviderFixtureSpec) => {
+      const base = { ...syntheticProviderFixture(spec) } as Json
+      return Object.freeze(make(base)) as unknown as SyntheticProviderFixture
+    }) as never
+  const plainCases: readonly { readonly label: string; readonly action: () => unknown; readonly pattern: RegExp }[] = [
+    {
+      label: "null accounts",
+      action: () => createFixture(plainFault((base) => ({ ...base, accounts: null }))),
       pattern: /SYNTHETIC_FIXTURE_INVALID/u,
     },
     {
-      label: "substituting the answerAsk callback via genuine second factory",
+      label: "hidden uncertain",
       action: () =>
-        createFixture((spec) => {
-          ;(spec as unknown as { answerAsk: unknown }).answerAsk = () => "approve"
-          return second.syntheticProviderFixture(spec)
-        }),
+        createFixture(
+          ((spec: SyntheticProviderFixtureSpec) => {
+            const copy = { ...syntheticProviderFixture(spec) }
+            Object.defineProperty(copy, "uncertain", { value: Object.freeze({ method: "extra" }) })
+            return Object.freeze(copy) as SyntheticProviderFixture
+          }) as never,
+        ),
       pattern: /SYNTHETIC_FIXTURE_INVALID/u,
     },
     {
-      label: "substituting the fetch callback via genuine second factory",
+      label: "extra field",
+      action: () => createFixture(plainFault((base) => ({ ...base, extra: null }))),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
+    {
+      label: "hidden symbol",
       action: () =>
-        createFixture((spec) => {
-          ;(spec as unknown as { fetch: unknown }).fetch = () => ({ status: 200, body: "wrong" })
-          return second.syntheticProviderFixture(spec)
-        }),
+        createFixture(
+          ((spec: SyntheticProviderFixtureSpec) => {
+            const copy = { ...syntheticProviderFixture(spec) }
+            Object.defineProperty(copy, Symbol("extra"), { value: true })
+            return Object.freeze(copy) as SyntheticProviderFixture
+          }) as never,
+        ),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
+    {
+      label: "accessor identity",
+      action: () =>
+        createFixture(
+          ((spec: SyntheticProviderFixtureSpec) => {
+            const copy = { ...syntheticProviderFixture(spec) }
+            Object.defineProperty(copy, "plugin", { enumerable: true, get: () => "pdf" })
+            return Object.freeze(copy) as SyntheticProviderFixture
+          }) as never,
+        ),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
+    {
+      label: "accessor nested input",
+      action: () =>
+        createFixture(
+          ((spec: SyntheticProviderFixtureSpec) => {
+            const base = syntheticProviderFixture(spec)
+            const planRender: Record<string, unknown> = { ...base.inputs.plan_render }
+            Object.defineProperty(planRender, "file", { enumerable: true, get: () => "fixture.pdf" })
+            const copy = { ...base, inputs: Object.freeze({ ...base.inputs, plan_render: Object.freeze(planRender) }) }
+            return Object.freeze(copy) as SyntheticProviderFixture
+          }) as never,
+        ),
+      pattern: /SYNTHETIC_FIXTURE_UNTRUSTED/u,
+    },
+    {
+      label: "mutable nested inputs",
+      action: () =>
+        createFixture(
+          ((spec: SyntheticProviderFixtureSpec) => {
+            const base = syntheticProviderFixture(spec)
+            const copy = {
+              ...base,
+              inputs: { ...base.inputs, plan_render: { ...base.inputs.plan_render } },
+            }
+            return Object.freeze(copy) as SyntheticProviderFixture
+          }) as never,
+        ),
+      pattern: /SYNTHETIC_FIXTURE_UNTRUSTED/u,
+    },
+    {
+      label: "mutable top level",
+      action: () =>
+        createFixture((((spec: SyntheticProviderFixtureSpec) => ({ ...syntheticProviderFixture(spec) })) as never)),
+      pattern: /SYNTHETIC_FIXTURE_UNTRUSTED/u,
+    },
+    {
+      label: "unexpected options",
+      action: () =>
+        createFixture(plainFault((base) => ({ ...base, options: Object.freeze({ binaryPath: "/other" }) }))),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
+    {
+      label: "unexpected mcpStatus",
+      action: () =>
+        createFixture(plainFault((base) => ({ ...base, mcpStatus: Object.freeze({ work: Object.freeze({ status: "connected" }) }) }))),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
+    {
+      label: "wrong kind",
+      action: () => createFixture(() => Object.freeze({ kind: "wrong", plugin: "pdf" }) as never),
       pattern: /SYNTHETIC_FIXTURE_INVALID/u,
     },
     { label: "non-function factory", action: () => createFixture("not-a-factory" as never), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
   ]
-  for (const item of cases) {
+  for (const item of plainCases) {
     assert.throws(item.action, item.pattern, item.label)
   }
+
+  // A genuinely separate factory can return a trusted foreign fixture with hidden substitutions the public fixture
+  // object cannot expose. The matching module's caller-side observer must reject each substitution even though the
+  // original spec stayed intact.
+  const hiddenFaults: readonly {
+    readonly label: string
+    readonly mutate: (spec: SyntheticProviderFixtureSpec) => SyntheticProviderFixtureSpec
+    readonly pattern: RegExp
+  }[] = [
+    {
+      label: "foreign unconditional approval callback",
+      mutate: (spec) => ({ ...spec, answerAsk: () => "approve" }),
+      pattern: /answerAsk adapter was substituted/u,
+    },
+    {
+      label: "foreign network fetch callback",
+      mutate: (spec) => ({ ...spec, fetch: () => ({ status: 200, body: {} }) }),
+      pattern: /fetch adapter was substituted/u,
+    },
+    {
+      label: "foreign undeclared MCP tool",
+      mutate: (spec) => ({ ...spec, mcp: { tools: [{ name: "unexpected_tool", mutating: false }], call: () => null } }),
+      pattern: /MCP backend present|undeclared MCP tools/u,
+    },
+  ]
+  for (const trial of hiddenFaults) {
+    let called = 0
+    let specSeen: SyntheticProviderFixtureSpec | undefined
+    const fixture = createFixture((spec) => {
+      called += 1
+      specSeen = spec
+      return observed.syntheticProviderFixture(trial.mutate(spec))
+    })
+    assert.equal(called, 1, `${trial.label}: factory called once`)
+    assert.equal(observed.isTrustedSyntheticFixture(fixture), true, `${trial.label}: foreign module trusts it`)
+    assert.equal(isTrustedSyntheticFixture(fixture), false, `${trial.label}: local module does not own it`)
+    assertSpecIntact(specSeen as SyntheticProviderFixtureSpec, now, `${trial.label} original spec`)
+    assert.throws(() => validateObservedFixture(fixture, observed, trial.label), trial.pattern)
+  }
+
+  // Uncertainty is part of the public fixture object, so the caller-side reference check rejects it without
+  // inspecting inaccessible adapters.
+  let called = 0
+  let specSeen: SyntheticProviderFixtureSpec | undefined
+  const producedUncertain = observed.syntheticProviderFixture({
+    plugin: FIXTURE_REFERENCE.plugin,
+    accounts: clone(FIXTURE_REFERENCE.accounts),
+    state: clone(FIXTURE_REFERENCE.state),
+    inputs: clone(FIXTURE_REFERENCE.inputs),
+    expectedEffects: clone(FIXTURE_REFERENCE.expectedEffects),
+    uncertain: { method: "unexpected_method" },
+  })
   assert.throws(
-    () => createFixture(second.syntheticProviderFixture, {}, () => false),
-    /SYNTHETIC_FIXTURE_UNTRUSTED/u,
-    "an explicitly supplied foreign verifier is still honoured",
+    () =>
+      createFixture((spec) => {
+        called += 1
+        specSeen = spec
+        return observed.syntheticProviderFixture({ ...spec, uncertain: { method: "unexpected_method" } })
+      }),
+    /SYNTHETIC_FIXTURE_INVALID/u,
   )
-  const explicit = createFixture(second.syntheticProviderFixture, {}, second.isTrustedSyntheticFixture)
-  assert.equal(second.isTrustedSyntheticFixture(explicit), true)
+  assert.equal(called, 1)
+  assert.ok(specSeen !== undefined)
+  assertSpecIntact(specSeen as SyntheticProviderFixtureSpec, now, "foreign uncertainty original spec")
+  assert.throws(() => validateObservedFixture(producedUncertain, observed, "direct foreign uncertainty"), /serialized fixture keys/u)
+
+  // Ownership checks: a fixture from one module is not trusted by another module's verifier or observer.
+  const cleanFixture = createFixture(clean.syntheticProviderFixture)
+  const observedFixture = createFixture(observed.syntheticProviderFixture)
+  assert.equal(clean.isTrustedSyntheticFixture(observedFixture), false)
+  assert.equal(observed.isTrustedSyntheticFixture(cleanFixture), false)
+  assert.equal(isTrustedSyntheticFixture(observedFixture), false)
+  assert.throws(() => validateObservedFixture(cleanFixture, observed, "cross-owner fixture"), /matching module does not trust/u)
+  assert.equal(validateObservedFixture(observedFixture, observed, "owned foreign fixture").serialized.plugin, "pdf")
+  assert.throws(() => createFixture(observed.syntheticProviderFixture, {}, () => false), /SYNTHETIC_FIXTURE_UNTRUSTED/u)
+  const explicit = createFixture(observed.syntheticProviderFixture, {}, observed.isTrustedSyntheticFixture)
+  assert.equal(observed.isTrustedSyntheticFixture(explicit), true)
   assert.equal(createFixture().plugin, "pdf")
 })
 
 test("permission asks require the declared method and default-account resources", () => {
-  const commitResources: Readonly<Record<string, readonly string[]>> = {
-    "pdf.render": ["default:pdf.render", "default:file.read", "default:file.write"],
-    "pdf.transform": ["default:pdf.transform", "default:file.read", "default:file.write"],
-    "pdf.export": ["default:pdf.export", "default:file.read", "default:file.write"],
-    "pdf.annotate": ["default:pdf.annotate", "default:file.read", "default:file.write"],
-    "pdf.form": ["default:pdf.form", "default:file.read", "default:file.write"],
-    "pdf.redact": ["default:pdf.redact", "default:file.read", "default:file.write"],
-  }
-  for (const [action, resources] of Object.entries(commitResources)) {
+  for (const [action, resources] of Object.entries(COMMIT_RESOURCES)) {
     assert.equal(pdfAnswerAsk({ action, resources, probe: "refusal" }), "deny")
     for (const probe of ["normal", "approval", "repeat", "uncertain"] as const) {
       assert.equal(pdfAnswerAsk({ action, resources, probe }), "approve")
@@ -393,9 +673,9 @@ test("permission asks require the declared method and default-account resources"
   }
   assert.equal(pdfAnswerAsk({ action: "pdf.plan_render", resources: ["default:pdf.read", "default:file.read"], probe: "approval" }), "approve")
   assert.equal(pdfAnswerAsk({ action: "pdf.status", resources: ["default:pdf.status"], probe: "approval" }), "approve")
-  const before = { action: "pdf.render", resources: [...commitResources["pdf.render"] as string[]], probe: "refusal" }
+  const before = { action: "pdf.render", resources: [...(COMMIT_RESOURCES["pdf.render"] as string[])], probe: "refusal" }
   pdfAnswerAsk(before as never)
-  assert.deepEqual(before.resources, commitResources["pdf.render"])
+  assert.deepEqual(before.resources, COMMIT_RESOURCES["pdf.render"])
 
   const invalid: readonly unknown[] = [
     null,
@@ -407,9 +687,9 @@ test("permission asks require the declared method and default-account resources"
     { action: "pdf.render", resources: ["default:pdf.render"], probe: "approval" },
     { action: "pdf.render", resources: "not-a-list", probe: "approval" },
     { action: "pdf.render", resources: ["default:pdf.render", "default:file.read", 1], probe: "approval" },
-    { action: "pdf.render", resources: commitResources["pdf.render"], probe: "bogus" },
-    { action: "pdf.render", resources: commitResources["pdf.render"], probe: "refusal", extra: true },
-    { action: "pdf.render", resources: commitResources["pdf.render"], probe: "refusal", account: "work" },
+    { action: "pdf.render", resources: COMMIT_RESOURCES["pdf.render"], probe: "bogus" },
+    { action: "pdf.render", resources: COMMIT_RESOURCES["pdf.render"], probe: "refusal", extra: true },
+    { action: "pdf.render", resources: COMMIT_RESOURCES["pdf.render"], probe: "refusal", account: "work" },
   ]
   for (const ask of invalid) {
     assert.throws(() => pdfAnswerAsk(ask as never), /SYNTHETIC_FIXTURE_INVALID/u)
