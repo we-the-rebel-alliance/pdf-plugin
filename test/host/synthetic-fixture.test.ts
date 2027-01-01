@@ -4,13 +4,15 @@
  * The packed `dist/index.js` from an offline `npm pack` is byte-checked against the committed bundle and loaded
  * through the plugin's public setup and the contract's faithful public registration harness with a durable execution
  * journal. Every test uses only a disposable directory, synthetic minimal PDFs and the repository's documented strict
- * fake `darkline` CLI wrapped to record ordered spawn attempts. All six actions prove:
+ * fake `darkline` CLI wrapped to record ordered attempts and completed permission events. All six actions prove:
  * - the exact relative output paths and exact file bytes, plus a full tree delta with no staging leftovers;
+ * - the complete preview and commit responses including every warning, detail, verification field and recorded argv;
  * - ordered requests including malformed refusals before and after the write, denied asks, the approved write, and
  *   replay before and after a registration restart, with one spawn attempt for the single applied write;
- * - a fresh permission decision for every call with the correct default-account method resources, and no spawn before
- *   approval, including a fresh ask when an explicit allow rule exists;
- * - the untouched sibling workspace and the untouched source PDF.
+ * - a fresh completed permission decision for every call with the correct default-account method resources, recorded
+ *   before the spawn with zero spawn attempts before approval, including an explicit allow rule;
+ * - the untouched sibling workspace and the untouched source PDF, checked after every refusal and across disposal and
+ *   reopening.
  * The fixture also declares no accounts, state or expectedEffects because local filesystem writes have no generic
  * provider effect; no earlier approval or method count is treated as approval.
  */
@@ -19,6 +21,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
+import { isDeepStrictEqual } from "node:util"
 import { isTrustedSyntheticFixture, syntheticProviderFixture } from "@we-the-rebel-alliance/plugin-contract/conformance"
 import { manifest } from "../../src/manifest.ts"
 import { FIXTURE_REFERENCE, createFixture } from "../conformance/synthetic-fixture.ts"
@@ -31,11 +34,13 @@ import {
   openPdfFixtureHost,
   packPackedEntry,
   snapshotTree,
+  type BoundaryEvent,
   type FixtureLayout,
   type PackedEntry,
   type PdfFixtureHost,
   type PermissionCheck,
   type RequestRecord,
+  type TreeSnapshot,
 } from "../support/pdf-fixture-host.ts"
 
 const baseRoot = mkdtempSync(join(tmpdir(), "pdf-fixture-host-"))
@@ -67,6 +72,10 @@ interface Invocation {
   readonly spawns: readonly { readonly args: readonly string[]; readonly cwd: string }[]
 }
 
+type JsonRecord = Record<string, unknown>
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+
 function expectedResources(method: string): readonly string[] {
   if (method === "status") return ["default:pdf.status"]
   if (method.startsWith("plan_") || ["info", "text", "search", "diff"].includes(method)) {
@@ -87,6 +96,7 @@ function checkProblem(
 ): string | undefined {
   if (check === undefined) return "no fresh permission check was recorded"
   const action = `pdf.${method}`
+  if (check.sessionID !== "ses_pdf_fixture") return `session ${check.sessionID} != ses_pdf_fixture`
   if (check.action !== action) return `action ${check.action} != ${action}`
   const resources = expectedResources(method)
   if (JSON.stringify(check.resources) !== JSON.stringify(resources)) {
@@ -108,9 +118,35 @@ function assertCheck(
   check: PermissionCheck | undefined,
   method: string,
   expected: Parameters<typeof checkProblem>[2],
+  label = method,
 ): void {
   const problem = checkProblem(check, method, expected)
-  if (problem !== undefined) assert.fail(`permission check for ${method}: ${problem}`)
+  if (problem !== undefined) assert.fail(`${label}: permission check for ${method}: ${problem}`)
+}
+
+function assertRefusal(invocation: Invocation, expectedCode: string, label: string): void {
+  if (invocation.ok) throw new Error(`${label}: expected ${expectedCode} refusal but the call succeeded`)
+  if (invocation.refusal?.code !== expectedCode) {
+    throw new Error(`${label}: expected ${expectedCode} refusal, got ${String(invocation.refusal?.code)}: ${String(invocation.refusal?.message)}`)
+  }
+  if ((invocation.refusal?.message ?? "").trim() === "") throw new Error(`${label}: refusal carried no message`)
+}
+
+function assertSpawnTrace(
+  spawns: readonly { readonly args: readonly string[]; readonly cwd: string }[],
+  expectedArgs: readonly string[],
+  expectedCwd: string,
+  workspace: string,
+  label: string,
+): void {
+  if (spawns.length !== 1) throw new Error(`${label}: expected exactly 1 spawn attempt, got ${spawns.length}`)
+  const spawn = spawns[0]
+  if (spawn === undefined) throw new Error(`${label}: missing spawn attempt`)
+  const normalized = normalizeStageArgs(spawn.args, workspace)
+  if (JSON.stringify(normalized) !== JSON.stringify(expectedArgs)) {
+    throw new Error(`${label}: spawn argv ${JSON.stringify(normalized)} != ${JSON.stringify(expectedArgs)}`)
+  }
+  if (spawn.cwd !== expectedCwd) throw new Error(`${label}: spawn cwd ${spawn.cwd} != ${expectedCwd}`)
 }
 
 async function invoke(
@@ -147,16 +183,98 @@ async function invoke(
   }
 }
 
+interface ExpectedPreview {
+  readonly method: string
+  readonly output: Readonly<Record<string, unknown>>
+  readonly changes: readonly string[]
+  readonly cost: string
+  readonly trust: "untrusted"
+}
+
+interface ExpectedCommit {
+  readonly output: {
+    readonly operation: string
+    readonly outputPath: string
+    readonly result: JsonRecord
+  }
+  readonly trust: "untrusted"
+}
+
 interface ActionExpectation {
   readonly commit: "render" | "transform" | "export" | "annotate" | "form" | "redact"
   readonly operation: string
   readonly outputPath: string
-  readonly previewOutput: Readonly<Record<string, unknown>>
-  readonly previewChanges: readonly string[]
+  readonly preview: ExpectedPreview
   readonly expectedDirs: readonly string[]
   readonly expectedFiles: Readonly<Record<string, Buffer>>
   readonly expectedArgs: readonly string[]
-  readonly checkResult: (result: unknown, workspace: string) => void
+  readonly expectedAnswer: ExpectedCommit
+}
+
+function assertPreviewAnswer(actual: unknown, expected: ExpectedPreview, label: string): string {
+  if (typeof actual !== "object" || actual === null || Array.isArray(actual)) throw new Error(`${label}: preview is not an object`)
+  const record = actual as JsonRecord
+  const keys = Object.keys(record).sort()
+  if (JSON.stringify(keys) !== JSON.stringify(["changes", "cost", "method", "output", "planId", "trust"])) {
+    throw new Error(`${label}: preview keys ${JSON.stringify(keys)} do not match the full preview response`)
+  }
+  const planId = record.planId
+  if (typeof planId !== "string" || planId.trim() === "") throw new Error(`${label}: preview planId is not a non-empty string`)
+  const rest = { ...record }
+  delete rest.planId
+  if (!isDeepStrictEqual(rest, expected)) {
+    throw new Error(`${label}: preview response ${JSON.stringify(rest)} != ${JSON.stringify(expected)}`)
+  }
+  return planId
+}
+
+function assertCommitAnswer(actual: unknown, expected: ExpectedCommit, label: string): void {
+  if (!isDeepStrictEqual(actual, expected)) {
+    throw new Error(`${label}: full commit response ${JSON.stringify(actual)} != ${JSON.stringify(expected)}`)
+  }
+  if (JSON.stringify(actual).includes(".pdf-plugin-work")) {
+    throw new Error(`${label}: private staging path remained in the commit response`)
+  }
+}
+
+function assertOrderedApprovalBeforeSpawn(
+  events: readonly BoundaryEvent[],
+  callSeq: number,
+  action: string,
+  resources: readonly string[],
+  label: string,
+): void {
+  const matches = events
+    .map((event, index) => ({ event, index }))
+    .filter((item) => item.event.kind === "permission-complete" && item.event.callSeq === callSeq)
+  if (matches.length !== 1) throw new Error(`${label}: expected one completed permission event for call ${callSeq}, got ${matches.length}`)
+  const match = matches[0] as { readonly event: BoundaryEvent; readonly index: number }
+  const permission = match.event
+  if (permission.sessionID !== "ses_pdf_fixture") throw new Error(`${label}: approval session ${String(permission.sessionID)}`)
+  if (permission.action !== action) throw new Error(`${label}: approval action ${String(permission.action)} != ${action}`)
+  if (JSON.stringify(permission.resources) !== JSON.stringify(resources)) {
+    throw new Error(`${label}: approval resources ${JSON.stringify(permission.resources)} != ${JSON.stringify(resources)}`)
+  }
+  if (
+    permission.decision !== "allow" ||
+    permission.allowed !== true ||
+    permission.required !== true ||
+    permission.effect !== "ask" ||
+    permission.ruleEffect !== "allow"
+  ) {
+    throw new Error(`${label}: permission event is not a completed scoped approval: ${JSON.stringify(permission)}`)
+  }
+  const spawnIndexes = events.map((event, index) => ({ event, index })).filter((item) => item.event.kind === "spawn")
+  if (spawnIndexes.length !== 1) throw new Error(`${label}: expected one spawn event, got ${spawnIndexes.length}`)
+  const spawnIndex = (spawnIndexes[0] as { readonly index: number }).index
+  if (spawnIndex <= match.index) throw new Error(`${label}: spawn occurred before completed approval`)
+  if (events.slice(0, match.index).some((event) => event.kind === "spawn")) {
+    throw new Error(`${label}: a spawn was recorded before completed approval`)
+  }
+  const afterApproval = events.slice(match.index).map((event) => event.kind)
+  if (JSON.stringify(afterApproval) !== JSON.stringify(["permission-complete", "spawn"])) {
+    throw new Error(`${label}: events after approval were ${JSON.stringify(afterApproval)}, not one completed approval followed by one spawn`)
+  }
 }
 
 function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["commit"]): ActionExpectation {
@@ -164,52 +282,71 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
   const absSource = join(workspace, "fixture.pdf")
   const sourceText = layout.sourcePdf.toString("utf8")
   const absolute = (relativePath: string): string => join(workspace, relativePath)
-  const expectedOutputPath = (name: ActionExpectation["commit"]): string => {
-    switch (name) {
-      case "transform":
-        return "outputs/compressed.pdf"
-      case "annotate":
-        return "outputs/stamped.pdf"
-      case "form":
-        return "outputs/filled.pdf"
-      case "redact":
-        return "outputs/redacted.pdf"
-      default:
-        throw new Error(`no single write output for ${name}`)
-    }
-  }
-  const writeResult = (result: unknown, workspacePath: string, key: string, bytes: Buffer): void => {
-    assert.equal(typeof result, "object")
-    const r = result as Record<string, unknown>
-    assert.equal(r.schema, "reader.write/1")
-    assert.equal(r.command, key)
-    assert.deepEqual(r.inputs, [absSource])
-    assert.deepEqual(r.outputs, [
-      {
-        path: absolute(expectedOutputPath(commit)),
-        bytes: bytes.length,
-        pages: 2,
-        mode: "rewrite",
-      },
-    ])
-    assert.equal(r.dry_run, false)
-    assert.equal(workspacePath, workspace)
-  }
+  const extra = (
+    command: string,
+    args: readonly string[],
+    flags: readonly string[],
+    positionals: readonly string[],
+  ): JsonRecord => ({
+    command,
+    args: [...args],
+    flags: [...flags],
+    positionals: [...positionals],
+    envOcrModels: null,
+    envLog: "",
+    envDummyUnwanted: null,
+  })
+  const writeResult = (
+    command: string,
+    args: readonly string[],
+    flags: readonly string[],
+    outputRelative: string,
+    body: Buffer,
+    options: { readonly details?: JsonRecord; readonly warnings?: readonly string[] } = {},
+  ): JsonRecord => ({
+    schema: "reader.write/1",
+    command,
+    inputs: [absSource],
+    outputs: [{ path: absolute(outputRelative), bytes: body.length, pages: 2, mode: "rewrite" }],
+    dry_run: false,
+    ...(options.details === undefined ? {} : { details: options.details }),
+    ...(options.warnings === undefined ? {} : { warnings: [...options.warnings] }),
+    ...extra(command, args, flags, [absSource]),
+  })
   switch (commit) {
     case "render": {
       const files = {
         "outputs/render/page-1.png": Buffer.from("synthetic-render page 1 of fixture.pdf"),
         "outputs/render/page-2.png": Buffer.from("synthetic-render page 2 of fixture.pdf"),
       }
+      const result: JsonRecord = {
+        schema: "reader.render/1",
+        outputs: [
+          { file: absSource, page: 1, path: absolute("outputs/render/page-1.png"), width: 100, height: 100, scale: 1, ms: 1 },
+          { file: absSource, page: 2, path: absolute("outputs/render/page-2.png"), width: 100, height: 100, scale: 1, ms: 1 },
+        ],
+        format: "png",
+        ...extra(
+          "render",
+          ["render", "--json", "--quiet", "--pages=1-2", `-o=${workspace}/render/page-{page}.png`, "--", absSource],
+          ["--pages", "-o"],
+          [absSource],
+        ),
+      }
       return {
         commit,
         operation: "render",
         outputPath: "outputs/render",
-        previewOutput: { operation: "render", outputPath: "outputs/render" },
-        previewChanges: [
-          'Render pages from "fixture.pdf" into workspace folder "outputs/render".',
-          'Write 2 page images: "outputs/render/page-1.png", "outputs/render/page-2.png".',
-        ],
+        preview: {
+          method: "render",
+          output: { operation: "render", outputPath: "outputs/render" },
+          changes: [
+            'Render pages from "fixture.pdf" into workspace folder "outputs/render".',
+            'Write 2 page images: "outputs/render/page-1.png", "outputs/render/page-2.png".',
+          ],
+          cost: "Runs locally with no external network call or fee.",
+          trust: "untrusted",
+        },
         expectedDirs: ["outputs", "outputs/render"],
         expectedFiles: files,
         expectedArgs: [
@@ -221,16 +358,13 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
           "--",
           "<workspace>/fixture.pdf",
         ],
-        checkResult(result, workspacePath) {
-          assert.equal(typeof result, "object")
-          const r = result as Record<string, unknown>
-          assert.equal(r.schema, "reader.render/1")
-          assert.equal(r.format, "png")
-          assert.deepEqual(r.outputs, [
-            { file: absSource, page: 1, path: absolute("outputs/render/page-1.png"), width: 100, height: 100, scale: 1, ms: 1 },
-            { file: absSource, page: 2, path: absolute("outputs/render/page-2.png"), width: 100, height: 100, scale: 1, ms: 1 },
-          ])
-          assert.equal(typeof workspacePath, "string")
+        expectedAnswer: {
+          output: {
+            operation: "render",
+            outputPath: "outputs/render",
+            result,
+          },
+          trust: "untrusted",
         },
       }
     }
@@ -240,11 +374,16 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
         commit,
         operation: "compress",
         outputPath: "outputs/compressed.pdf",
-        previewOutput: { operation: "compress", outputPath: "outputs/compressed.pdf" },
-        previewChanges: [
-          'Apply "compress" to fixture.pdf and write "outputs/compressed.pdf".',
-          "Transform details: quality 70, recompress images.",
-        ],
+        preview: {
+          method: "transform",
+          output: { operation: "compress", outputPath: "outputs/compressed.pdf" },
+          changes: [
+            'Apply "compress" to fixture.pdf and write "outputs/compressed.pdf".',
+            "Transform details: quality 70, recompress images.",
+          ],
+          cost: "Runs locally with no external network call or fee.",
+          trust: "untrusted",
+        },
         expectedDirs: ["outputs"],
         expectedFiles: { "outputs/compressed.pdf": body },
         expectedArgs: [
@@ -257,8 +396,20 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
           "--",
           "<workspace>/fixture.pdf",
         ],
-        checkResult(result, workspacePath) {
-          writeResult(result, workspacePath, "compress", body)
+        expectedAnswer: {
+          output: {
+            operation: "compress",
+            outputPath: "outputs/compressed.pdf",
+            result: writeResult(
+              "compress",
+              ["compress", "--json", "--quiet", `-o=${workspace}/out/output.pdf`, "--quality=70", "--images", "--", absSource],
+              ["-o", "--quality", "--images"],
+              "outputs/compressed.pdf",
+              body,
+              { details: {} },
+            ),
+          },
+          trust: "untrusted",
         },
       }
     }
@@ -268,11 +419,16 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
         commit,
         operation: "export:md",
         outputPath: "outputs/export.md",
-        previewOutput: { operation: "export:md", outputPath: "outputs/export.md" },
-        previewChanges: [
-          'Export "fixture.pdf" as md to "outputs/export.md"; this creates a workspace copy.',
-          'Write any figures into the workspace folder "outputs/export_images".',
-        ],
+        preview: {
+          method: "export",
+          output: { operation: "export:md", outputPath: "outputs/export.md" },
+          changes: [
+            'Export "fixture.pdf" as md to "outputs/export.md"; this creates a workspace copy.',
+            'Write any figures into the workspace folder "outputs/export_images".',
+          ],
+          cost: "Runs locally with no external network call or fee.",
+          trust: "untrusted",
+        },
         expectedDirs: ["outputs"],
         expectedFiles: { "outputs/export.md": body },
         expectedArgs: [
@@ -285,14 +441,34 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
           "--",
           "<workspace>/fixture.pdf",
         ],
-        checkResult(result) {
-          assert.equal(typeof result, "object")
-          const r = result as Record<string, unknown>
-          assert.equal(r.schema, "reader.export/1")
-          assert.equal(r.file, absSource)
-          assert.equal(r.to, "md")
-          assert.equal(r.output, absolute("outputs/export.md"))
-          assert.deepEqual(r.report, {})
+        expectedAnswer: {
+          output: {
+            operation: "export:md",
+            outputPath: "outputs/export.md",
+            result: {
+              schema: "reader.export/1",
+              file: absSource,
+              to: "md",
+              output: absolute("outputs/export.md"),
+              report: {},
+              ...extra(
+                "export",
+                [
+                  "export",
+                  "--json",
+                  "--quiet",
+                  "--to=md",
+                  `-o=${workspace}/out/output.md`,
+                  `--images-dir=${workspace}/figures`,
+                  "--",
+                  absSource,
+                ],
+                ["--to", "-o", "--images-dir"],
+                [absSource],
+              ),
+            },
+          },
+          trust: "untrusted",
         },
       }
     }
@@ -302,10 +478,15 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
         commit,
         operation: "stamp",
         outputPath: "outputs/stamped.pdf",
-        previewOutput: { operation: "stamp", outputPath: "outputs/stamped.pdf" },
-        previewChanges: [
-          'Stamp "SYNTHETIC-STAMP-236" on the selected pages. Target "fixture.pdf", written to "outputs/stamped.pdf".',
-        ],
+        preview: {
+          method: "annotate",
+          output: { operation: "stamp", outputPath: "outputs/stamped.pdf" },
+          changes: [
+            'Stamp "SYNTHETIC-STAMP-236" on the selected pages. Target "fixture.pdf", written to "outputs/stamped.pdf".',
+          ],
+          cost: "Runs locally with no external network call or fee.",
+          trust: "untrusted",
+        },
         expectedDirs: ["outputs"],
         expectedFiles: { "outputs/stamped.pdf": body },
         expectedArgs: [
@@ -317,8 +498,20 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
           "--",
           "<workspace>/fixture.pdf",
         ],
-        checkResult(result, workspacePath) {
-          writeResult(result, workspacePath, "stamp", body)
+        expectedAnswer: {
+          output: {
+            operation: "stamp",
+            outputPath: "outputs/stamped.pdf",
+            result: writeResult(
+              "stamp",
+              ["stamp", "--json", "--quiet", `-o=${workspace}/out/output.pdf`, "--text=SYNTHETIC-STAMP-236", "--", absSource],
+              ["-o", "--text"],
+              "outputs/stamped.pdf",
+              body,
+              { details: {} },
+            ),
+          },
+          trust: "untrusted",
         },
       }
     }
@@ -328,11 +521,16 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
         commit,
         operation: "form:fill",
         outputPath: "outputs/filled.pdf",
-        previewOutput: { operation: "form:fill", outputPath: "outputs/filled.pdf" },
-        previewChanges: [
-          'Fill 1 form field(s) in "fixture.pdf" and write "outputs/filled.pdf", with the document\'s own scripts not run.',
-          'Set form field "fixture_field" to "synthetic value".',
-        ],
+        preview: {
+          method: "form",
+          output: { operation: "form:fill", outputPath: "outputs/filled.pdf" },
+          changes: [
+            'Fill 1 form field(s) in "fixture.pdf" and write "outputs/filled.pdf", with the document\'s own scripts not run.',
+            'Set form field "fixture_field" to "synthetic value".',
+          ],
+          cost: "Runs locally with no external network call or fee.",
+          trust: "untrusted",
+        },
         expectedDirs: ["outputs"],
         expectedFiles: { "outputs/filled.pdf": body },
         expectedArgs: [
@@ -346,8 +544,30 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
           "--",
           "<workspace>/fixture.pdf",
         ],
-        checkResult(result, workspacePath) {
-          writeResult(result, workspacePath, "form fill", body)
+        expectedAnswer: {
+          output: {
+            operation: "form:fill",
+            outputPath: "outputs/filled.pdf",
+            result: writeResult(
+              "form fill",
+              [
+                "form",
+                "fill",
+                "--json",
+                "--quiet",
+                `-o=${workspace}/out/output.pdf`,
+                "--set=fixture_field=synthetic value",
+                "--no-scripts",
+                "--",
+                absSource,
+              ],
+              ["-o", "--set", "--no-scripts"],
+              "outputs/filled.pdf",
+              body,
+              { details: {} },
+            ),
+          },
+          trust: "untrusted",
         },
       }
     }
@@ -361,13 +581,18 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
         commit,
         operation: "redact",
         outputPath: "outputs/redacted.pdf",
-        previewOutput: { operation: "redact", outputPath: "outputs/redacted.pdf" },
-        previewChanges: [
-          'Permanently redact from "fixture.pdf", writing "outputs/redacted.pdf". This is irreversible. Redact is experimental; check the result before sharing.',
-          'Remove every occurrence of the text "SYNTHETIC-PDF-MARKER-236".',
-          "Remove every checked email pattern match.",
-          'Redaction options: hidden copies in bookmarks, properties, XMP, annotations, layers and pieceinfo are removed; areas are filled with "black"; verification must find no remaining content.',
-        ],
+        preview: {
+          method: "redact",
+          output: { operation: "redact", outputPath: "outputs/redacted.pdf" },
+          changes: [
+            'Permanently redact from "fixture.pdf", writing "outputs/redacted.pdf". This is irreversible. Redact is experimental; check the result before sharing.',
+            'Remove every occurrence of the text "SYNTHETIC-PDF-MARKER-236".',
+            "Remove every checked email pattern match.",
+            'Redaction options: hidden copies in bookmarks, properties, XMP, annotations, layers and pieceinfo are removed; areas are filled with "black"; verification must find no remaining content.',
+          ],
+          cost: "Runs locally with no external network call or fee.",
+          trust: "untrusted",
+        },
         expectedDirs: ["outputs"],
         expectedFiles: { "outputs/redacted.pdf": body },
         expectedArgs: [
@@ -381,14 +606,196 @@ function actionExpectations(layout: FixtureLayout, commit: ActionExpectation["co
           "--",
           "<workspace>/fixture.pdf",
         ],
-        checkResult(result, workspacePath) {
-          writeResult(result, workspacePath, "redact", body)
-          const r = result as Record<string, unknown>
-          assert.equal((r.details as Record<string, unknown>).experimental, true)
-          assert.equal((r.details as Record<string, unknown>).verification instanceof Object, true)
+        expectedAnswer: {
+          output: {
+            operation: "redact",
+            outputPath: "outputs/redacted.pdf",
+            result: writeResult(
+              "redact",
+              [
+                "redact",
+                "--json",
+                "--quiet",
+                `-o=${workspace}/out/output.pdf`,
+                "--text=SYNTHETIC-PDF-MARKER-236",
+                "--pattern=email",
+                "--remove-hidden",
+                "--",
+                absSource,
+              ],
+              ["-o", "--text", "--pattern", "--remove-hidden"],
+              "outputs/redacted.pdf",
+              body,
+              {
+                details: {
+                  experimental: true,
+                  matches: 1,
+                  areas: [],
+                  removed: {
+                    hidden: [
+                      { place: "info", name: "Title", removed: true },
+                      { place: "info", name: "Subject", removed: true },
+                    ],
+                  },
+                  verification: {
+                    verified: true,
+                    characters_left_in_areas: 0,
+                    media_left_in_areas: 0,
+                    matches_left: 0,
+                  },
+                },
+                warnings: ["redact is experimental: check the result before sharing it"],
+              },
+            ),
+          },
+          trust: "untrusted",
         },
       }
     }
+  }
+}
+
+interface ReadExpectation {
+  readonly answer: JsonRecord
+  readonly args: readonly string[]
+  readonly spawnArgs: readonly string[]
+  readonly cwd: string
+}
+
+function readExpectation(method: "info" | "text" | "search" | "diff", workspace: string): ReadExpectation {
+  const absSource = join(workspace, "fixture.pdf")
+  const absDiff = join(workspace, "fixture-diff.pdf")
+  const marker = "SYNTHETIC-PDF-MARKER-236"
+  const extra = (
+    command: string,
+    args: readonly string[],
+    flags: readonly string[],
+    positionals: readonly string[],
+  ): JsonRecord => ({
+    command,
+    args: [...args],
+    flags: [...flags],
+    positionals: [...positionals],
+    envOcrModels: null,
+    envLog: "",
+    envDummyUnwanted: null,
+  })
+  switch (method) {
+    case "info": {
+      const args = ["info", "--json", "--quiet", "--", absSource]
+      return {
+        args,
+        spawnArgs: args.map((arg) => arg.split(workspace).join("<workspace>")),
+        cwd: workspace,
+        answer: {
+          trust: "untrusted",
+          file: absSource,
+          info: {
+            schema: "reader.info/1",
+            file: absSource,
+            engine: "fake",
+            page_count: 2,
+            pages: [],
+            ...extra("info", args, [], [absSource]),
+          },
+        },
+      }
+    }
+    case "text": {
+      const args = ["text", "--json", "--quiet", "--pages=1", "--", absSource]
+      const records = [1, 2].map((page) => ({
+        schema: "reader.text/1",
+        file: absSource,
+        page,
+        width: 612,
+        height: 792,
+        source: "pdf",
+        text: `Page ${page} text`,
+        ...extra("text", args, ["--pages"], [absSource]),
+      }))
+      return {
+        args,
+        spawnArgs: args.map((arg) => arg.split(workspace).join("<workspace>")),
+        cwd: workspace,
+        answer: { trust: "untrusted", schema: "reader.text/1", records },
+      }
+    }
+    case "search": {
+      const args = ["search", "--json", "--quiet", "--", absSource, marker]
+      return {
+        args,
+        spawnArgs: args.map((arg) => arg.split(workspace).join("<workspace>")),
+        cwd: workspace,
+        answer: {
+          trust: "untrusted",
+          schema: "reader.search/1",
+          file: absSource,
+          matches: [{ file: absSource, page: 1, text: marker }],
+          ...extra("search", args, [], [absSource, marker]),
+        },
+      }
+    }
+    case "diff": {
+      const args = ["diff", "--json", "--quiet", "--", absSource, absDiff]
+      return {
+        args,
+        spawnArgs: args.map((arg) => arg.split(workspace).join("<workspace>")),
+        cwd: workspace,
+        answer: {
+          trust: "untrusted",
+          schema: "reader.diff/2",
+          a: absSource,
+          b: absDiff,
+          page_count_a: 2,
+          page_count_b: 2,
+          identical: true,
+          summary: {
+            inserts: 0,
+            deletes: 0,
+            changes: 0,
+            moves: 0,
+            text: 0,
+            pages: 0,
+            graphics: 0,
+            forms: 0,
+            annotations: 0,
+          },
+          lines: { a: 0, b: 0, matched: 0 },
+          pages: [],
+          changes: [],
+          ...extra("diff", args, [], [absSource, absDiff]),
+        },
+      }
+    }
+  }
+}
+
+function statusExpectation(): ReadExpectation {
+  return {
+    args: ["--version"],
+    spawnArgs: ["--version"],
+    cwd: process.cwd(),
+    answer: {
+      name: "pdf",
+      version: "0.0.9",
+      host: {
+        version: "2.6.7",
+        range: "2.6.7",
+        tested: [],
+        note: "OpenCode 2.6.7 is the supported target for pdf, and has not been recorded as tested yet.",
+      },
+      state: "ready",
+      accounts: [],
+      unguardedAgents: [],
+      nextStep: null,
+    },
+  }
+}
+
+function assertReadAnswer(method: "info" | "text" | "search" | "diff", actual: unknown, workspace: string, label: string): void {
+  const expected = readExpectation(method, workspace)
+  if (!isDeepStrictEqual(actual, expected.answer)) {
+    throw new Error(`${label}: ${method} full response ${JSON.stringify(actual)} != ${JSON.stringify(expected.answer)}`)
   }
 }
 
@@ -396,18 +803,17 @@ const COMMIT_CASES: readonly {
   readonly id: string
   readonly plan: "plan_render" | "plan_transform" | "plan_export" | "plan_annotate" | "plan_form" | "plan_redact"
   readonly commit: ActionExpectation["commit"]
-  readonly previewMethod: string
 }[] = [
-  { id: "pdf.render", plan: "plan_render", commit: "render", previewMethod: "render" },
-  { id: "pdf.transform", plan: "plan_transform", commit: "transform", previewMethod: "transform" },
-  { id: "pdf.export", plan: "plan_export", commit: "export", previewMethod: "export" },
-  { id: "pdf.annotate", plan: "plan_annotate", commit: "annotate", previewMethod: "annotate" },
-  { id: "pdf.form", plan: "plan_form", commit: "form", previewMethod: "form" },
-  { id: "pdf.redact", plan: "plan_redact", commit: "redact", previewMethod: "redact" },
+  { id: "pdf.render", plan: "plan_render", commit: "render" },
+  { id: "pdf.transform", plan: "plan_transform", commit: "transform" },
+  { id: "pdf.export", plan: "plan_export", commit: "export" },
+  { id: "pdf.annotate", plan: "plan_annotate", commit: "annotate" },
+  { id: "pdf.form", plan: "plan_form", commit: "form" },
+  { id: "pdf.redact", plan: "plan_redact", commit: "redact" },
 ]
 
 for (const action of COMMIT_CASES) {
-  test(`the packed PDF entry proves ${action.id}: exact bytes, full tree delta, ordered refusals, fresh asks and restart replay`, async () => {
+  test(`the packed PDF entry proves ${action.id}: exact bytes, full response and tree delta, ordered refusals, fresh asks and restart replay`, async () => {
     const caseRoot = join(baseRoot, action.commit)
     const layout = createFixtureLayout(caseRoot)
     const expected = actionExpectations(layout, action.commit)
@@ -443,6 +849,7 @@ for (const action of COMMIT_CASES) {
     let firstPreview: unknown
     let committed: unknown
     let requestCursor = 0
+    let afterApproval: TreeSnapshot | undefined
     try {
       // An explicit allow rule must not suppress the forced fresh ask under ask-changes.
       host.addAgentRule({ action: `pdf.${action.commit}`, resource: "*", effect: "allow" })
@@ -450,8 +857,7 @@ for (const action of COMMIT_CASES) {
 
       // 1. Malformed preview with an unknown extra argument: refused at the request boundary before any dispatch.
       const malformedPreview = await invoke(host, action.plan, { ...planInput, extra: "not-allowed" })
-      assert.equal(malformedPreview.ok, false)
-      assert.equal(malformedPreview.refusal?.code, "INPUT_INVALID")
+      assertRefusal(malformedPreview, "INPUT_INVALID", `${action.id} malformed preview`)
       assert.equal(malformedPreview.checks.length, 0)
       assert.equal(malformedPreview.spawns.length, 0)
       assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${action.id} malformed preview workspace`)
@@ -460,30 +866,21 @@ for (const action of COMMIT_CASES) {
 
       // 2. Malformed preview naming a non-declared account alias: refused before any dispatch.
       const wrongAliasPreview = await invoke(host, action.plan, { ...planInput, account: "work" })
-      assert.equal(wrongAliasPreview.ok, false)
-      assert.equal(wrongAliasPreview.refusal?.code, "INPUT_INVALID")
+      assertRefusal(wrongAliasPreview, "INPUT_INVALID", `${action.id} wrong alias preview`)
       assert.equal(wrongAliasPreview.checks.length, 0)
       assert.equal(wrongAliasPreview.spawns.length, 0)
       assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${action.id} wrong alias preview workspace`)
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} wrong alias preview sibling`)
       requestCursor += 1
 
-      // 3. Valid preview: one fresh allow check for the read method, exact preview answer, no write and no spawn.
+      // 3. Valid preview: one fresh allow check for the read method, exact full preview, no write and no spawn.
       const previewRun = await invoke(host, action.plan, planInput)
       assert.equal(previewRun.ok, true, JSON.stringify(previewRun.refusal))
       assert.equal(previewRun.checks.length, 1)
       assertCheck(previewRun.checks[0], action.plan, { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" })
       assert.equal(previewRun.spawns.length, 0)
       firstPreview = previewRun.value
-      const preview = previewRun.value as Record<string, unknown>
-      assert.equal(preview.method, action.previewMethod)
-      assert.deepEqual(preview.output, expected.previewOutput)
-      assert.deepEqual(preview.changes, expected.previewChanges)
-      assert.equal(preview.cost, "Runs locally with no external network call or fee.")
-      assert.equal(preview.trust, "untrusted")
-      assert.equal(typeof preview.planId, "string")
-      planId = preview.planId as string
-      assert.ok(planId.length > 0)
+      planId = assertPreviewAnswer(previewRun.value, expected.preview, action.plan)
       assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${action.id} preview workspace`)
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} preview sibling`)
       requestCursor += 1
@@ -494,8 +891,7 @@ for (const action of COMMIT_CASES) {
         ["foreign account alias", { planId, account: "work" }],
       ] as const) {
         const refused = await invoke(host, action.commit, input)
-        assert.equal(refused.ok, false)
-        assert.equal(refused.refusal?.code, "PLAN_INVALID", `${action.id} ${label}`)
+        assertRefusal(refused, "PLAN_INVALID", `${action.id} ${label}`)
         assert.equal(refused.checks.length, 0)
         assert.equal(refused.spawns.length, 0)
         assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${action.id} ${label} workspace`)
@@ -505,8 +901,7 @@ for (const action of COMMIT_CASES) {
 
       // 5. Denied commit ask: a real fresh denied decision, no spawn, no tree change, plan remains usable.
       const denied = await invoke(host, action.commit, { planId })
-      assert.equal(denied.ok, false)
-      assert.equal(denied.refusal?.code, "PERMISSION_DENIED")
+      assertRefusal(denied, "PERMISSION_DENIED", `${action.id} denied commit`)
       assert.equal(denied.checks.length, 1)
       assertCheck(denied.checks[0], action.commit, { decision: "deny", effect: "ask", required: true })
       assert.equal(denied.checks[0]?.ruleEffect, "allow", "an explicit allow rule still yields a forced fresh ask")
@@ -515,7 +910,15 @@ for (const action of COMMIT_CASES) {
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} denied commit sibling`)
       requestCursor += 1
 
-      // 6. Approved commit: fresh allow answer, one boundary spawn with exact argv, exact bytes and exact tree delta.
+      // 6. Approved commit: fresh allow answer, one ordered completed approval before the single boundary spawn with
+      // exact argv, exact full response, exact bytes and exact tree delta.
+      assert.equal(layout.boundary.attempts().length, 0, `${action.id} had zero boundary attempts before approval`)
+      const eventsBeforeApproval = layout.boundary.events()
+      assert.equal(
+        eventsBeforeApproval.filter((event) => event.kind === "permission-complete" && event.action === `pdf.${action.commit}` && event.decision === "allow").length,
+        0,
+        `${action.id} had no completed approval before the approved call`,
+      )
       host.setAnswer("allow")
       const approved = await invoke(host, action.commit, { planId })
       assert.equal(approved.ok, true, JSON.stringify(approved.refusal))
@@ -523,18 +926,17 @@ for (const action of COMMIT_CASES) {
       assertCheck(approved.checks[0], action.commit, { decision: "allow", effect: "ask", required: true })
       assert.equal(approved.checks[0]?.ruleEffect, "allow")
       assert.equal(approved.spawns.length, 1)
-      assert.deepEqual(normalizeStageArgs(approved.spawns[0]?.args ?? [], layout.workspace), expected.expectedArgs)
-      assert.equal(approved.spawns[0]?.cwd, layout.workspace)
+      assertSpawnTrace(approved.spawns, expected.expectedArgs, layout.workspace, layout.workspace, action.id)
+      assertOrderedApprovalBeforeSpawn(
+        layout.boundary.events(),
+        approved.record.seq,
+        `pdf.${action.commit}`,
+        expectedResources(action.commit),
+        action.id,
+      )
       committed = approved.value
-      const answer = approved.value as Record<string, unknown>
-      assert.equal(answer.trust, "untrusted")
-      const output = answer.output as Record<string, unknown>
-      assert.equal(output.operation, expected.operation)
-      assert.equal(output.outputPath, expected.outputPath)
-      assert.equal(JSON.stringify(answer).includes(".pdf-plugin-work"), false, "no private staging path remained in the answer")
-      const result = output.result
-      expected.checkResult(result, layout.workspace)
-      const afterApproval = snapshotTree(layout.workspace)
+      assertCommitAnswer(approved.value, expected.expectedAnswer, action.id)
+      afterApproval = snapshotTree(layout.workspace)
       assertTreeDelta(initialWorkspace, afterApproval, { dirs: expected.expectedDirs, files: expected.expectedFiles }, action.id)
       assertExactFiles(layout.workspace, expected.expectedFiles, action.id)
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} approved sibling`)
@@ -544,8 +946,7 @@ for (const action of COMMIT_CASES) {
 
       // 7. Refusals after the applied write: malformed commit and wrong plan payload leave tree and file metadata intact.
       const malformedAfter = await invoke(host, action.commit, { planId, extra: true })
-      assert.equal(malformedAfter.ok, false)
-      assert.equal(malformedAfter.refusal?.code, "PLAN_INVALID")
+      assertRefusal(malformedAfter, "PLAN_INVALID", `${action.id} malformed after write`)
       assert.equal(malformedAfter.checks.length, 0)
       assert.equal(malformedAfter.spawns.length, 0)
       assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} malformed after write workspace`)
@@ -556,8 +957,7 @@ for (const action of COMMIT_CASES) {
       // with zero second attempts and no tree change.
       host.setAnswer("deny")
       const replayDenied = await invoke(host, action.commit, { planId })
-      assert.equal(replayDenied.ok, false)
-      assert.equal(replayDenied.refusal?.code, "PERMISSION_DENIED")
+      assertRefusal(replayDenied, "PERMISSION_DENIED", `${action.id} replay denied`)
       assert.equal(replayDenied.checks.length, 1)
       assertCheck(replayDenied.checks[0], action.commit, { decision: "deny", effect: "ask", required: true })
       assert.equal(replayDenied.spawns.length, 0)
@@ -573,6 +973,7 @@ for (const action of COMMIT_CASES) {
       assertCheck(replay.checks[0], action.commit, { decision: "allow", effect: "ask", required: true })
       assert.equal(replay.spawns.length, 0)
       assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} replay allow workspace`)
+      assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} replay allow sibling`)
       requestCursor += 1
 
       assert.equal(host.requests.length, requestCursor)
@@ -597,8 +998,13 @@ for (const action of COMMIT_CASES) {
       await host.dispose()
     }
 
-    // 9. Restart the packed plugin on the same durable journal and workspace. The first replay asks fresh and can be
-    // denied with no spawn; the next approval returns the cached answer and writes nothing.
+    assert.ok(afterApproval !== undefined, "the approved snapshot was captured before disposal")
+    assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} disposal workspace`)
+    assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} disposal sibling`)
+
+    // 9. Restart the packed plugin on the same durable journal and workspace. Reopening preserves the exact original
+    // approved snapshot; the first replay asks fresh and can be denied with no spawn; the next approval returns the
+    // cached answer and writes nothing.
     host = await openPdfFixtureHost({
       entry: packedEntry.entry,
       layout,
@@ -607,15 +1013,16 @@ for (const action of COMMIT_CASES) {
       answer: "deny",
     })
     try {
-      const postApproval = snapshotTree(layout.workspace)
+      assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} reopen workspace`)
+      assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} reopen sibling`)
       const attemptsBeforeRestart = layout.boundary.attempts().length
       const replayDenied = await invoke(host, action.commit, { planId })
-      assert.equal(replayDenied.ok, false)
-      assert.equal(replayDenied.refusal?.code, "PERMISSION_DENIED")
+      assertRefusal(replayDenied, "PERMISSION_DENIED", `${action.id} restart replay denied`)
       assert.equal(replayDenied.checks.length, 1)
       assertCheck(replayDenied.checks[0], action.commit, { decision: "deny", effect: "ask", required: true })
       assert.equal(replayDenied.spawns.length, 0)
-      assertTreeUnchanged(postApproval, snapshotTree(layout.workspace), `${action.id} restart replay denied workspace`)
+      assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} restart replay denied workspace`)
+      assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} restart replay denied sibling`)
 
       host.setAnswer("allow")
       const restartReplay = await invoke(host, action.commit, { planId })
@@ -625,18 +1032,17 @@ for (const action of COMMIT_CASES) {
       assertCheck(restartReplay.checks[0], action.commit, { decision: "allow", effect: "ask", required: true })
       assert.equal(restartReplay.spawns.length, 0)
       assert.equal(layout.boundary.attempts().length, attemptsBeforeRestart, "restart replay made no second boundary attempt")
-      assertTreeUnchanged(postApproval, snapshotTree(layout.workspace), `${action.id} restart replay allow workspace`)
-      assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} restart sibling`)
+      assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} restart replay allow workspace`)
+      assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} restart replay allow sibling`)
 
       const malformedAfterRestart = await invoke(host, action.commit, { planId, account: "work" })
-      assert.equal(malformedAfterRestart.ok, false)
-      assert.equal(malformedAfterRestart.refusal?.code, "PLAN_INVALID")
+      assertRefusal(malformedAfterRestart, "PLAN_INVALID", `${action.id} restart malformed`)
       assert.equal(malformedAfterRestart.checks.length, 0)
       assert.equal(malformedAfterRestart.spawns.length, 0)
-      assertTreeUnchanged(postApproval, snapshotTree(layout.workspace), `${action.id} restart malformed workspace`)
+      assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} restart malformed workspace`)
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} restart malformed sibling`)
 
-      assert.equal(host.boundary.attempts().length, 1)
+      assert.equal(layout.boundary.attempts().length, 1)
       assert.deepEqual(host.requests.map((record) => [record.method, record.ok]), [
         [action.commit, false],
         [action.commit, true],
@@ -649,7 +1055,7 @@ for (const action of COMMIT_CASES) {
   })
 }
 
-test("the fixture read inputs, cross-plan refusal and negative controls fail when results, accounts, permissions, state or attempts are wrong", async () => {
+test("the fixture read inputs, cross-plan refusal and faulty observation controls fail when results, accounts, permissions, state or attempts are wrong", async () => {
   const caseRoot = join(baseRoot, "reads-and-controls")
   const layout = createFixtureLayout(caseRoot)
   const initialWorkspace = snapshotTree(layout.workspace)
@@ -667,34 +1073,30 @@ test("the fixture read inputs, cross-plan refusal and negative controls fail whe
     answer: "allow",
   })
   try {
-    // Fixture read inputs are positive, untrusted and side-effect-free.
-    for (const [method, expectedSchema] of [
-      ["info", "reader.info/1"],
-      ["text", "reader.text/1"],
-      ["search", "reader.search/1"],
-      ["diff", "reader.diff/2"],
-    ] as const) {
+    // Fixture read inputs are positive, untrusted and side-effect-free, with exact argv, destinations and full output.
+    const readRuns = new Map<string, Invocation>()
+    for (const method of ["info", "text", "search", "diff"] as const) {
       const input = structuredClone(fixture.inputs[method]) as Readonly<Record<string, unknown>>
       const run = await invoke(host, method, input)
       assert.equal(run.ok, true, `${method}: ${JSON.stringify(run.refusal)}`)
       assert.equal(run.checks.length, 1)
       assertCheck(run.checks[0], method, { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" })
-      assert.equal(run.spawns.length, 1)
-      const answer = run.value as Record<string, unknown>
-      assert.equal(answer.trust, "untrusted")
-      if (method === "info") {
-        assert.equal((answer.info as Record<string, unknown>).schema, expectedSchema)
-      } else {
-        assert.equal(answer.schema, expectedSchema)
-      }
+      const expectedRead = readExpectation(method, layout.workspace)
+      assertSpawnTrace(run.spawns, expectedRead.spawnArgs, expectedRead.cwd, layout.workspace, method)
+      assertReadAnswer(method, run.value, layout.workspace, method)
+      assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${method} read workspace`)
+      assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${method} read sibling`)
+      readRuns.set(method, run)
     }
     const statusRun = await invoke(host, "status", structuredClone(fixture.inputs.status) as Readonly<Record<string, unknown>>)
     assert.equal(statusRun.ok, true, JSON.stringify(statusRun.refusal))
-    assert.equal((statusRun.value as Record<string, unknown>).name, "pdf")
-    assert.equal((statusRun.value as Record<string, unknown>).version, "0.0.9")
-    assert.deepEqual((statusRun.value as Record<string, unknown>).accounts, [])
-    assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), "read fixtures workspace")
-    assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), "read fixtures sibling")
+    assert.equal(statusRun.checks.length, 1)
+    assertCheck(statusRun.checks[0], "status", { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" })
+    const expectedStatus = statusExpectation()
+    assertSpawnTrace(statusRun.spawns, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "status")
+    assert.deepEqual(statusRun.value, expectedStatus.answer, "status full response")
+    assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), "status read workspace")
+    assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), "status read sibling")
 
     // Wrong plan payload: a render plan used on export is refused before any spawn or tree change.
     const renderPlan = await invoke(host, "plan_render", structuredClone(fixture.inputs.plan_render) as Readonly<Record<string, unknown>>)
@@ -704,29 +1106,164 @@ test("the fixture read inputs, cross-plan refusal and negative controls fail whe
     const beforeWrongPlan = snapshotTree(layout.workspace)
     const attemptsBeforeWrongPlan = layout.boundary.attempts().length
     const wrongPlan = await invoke(host, "export", { planId: renderPlanId as string })
-    assert.equal(wrongPlan.ok, false)
-    assert.equal(wrongPlan.refusal?.code, "PLAN_INVALID")
+    assertRefusal(wrongPlan, "PLAN_INVALID", "wrong plan payload")
     assert.equal(wrongPlan.spawns.length, 0)
     assert.equal(layout.boundary.attempts().length, attemptsBeforeWrongPlan)
     assertTreeUnchanged(beforeWrongPlan, snapshotTree(layout.workspace), "wrong plan payload workspace")
+    assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), "wrong plan payload sibling")
 
-    // Deliberate wrong answers are detected by the same comparison helpers.
-    assert.notEqual(checkProblem(renderPlan.checks[0], "plan_render", { decision: "deny", effect: "allow", required: false }), undefined)
-    assert.notEqual(
-      checkProblem(undefined, "plan_render", { decision: "allow", effect: "allow", required: false }),
-      undefined,
+    // Deliberate faulty observations injected into the actual validators must fail; valid observations must pass.
+    const infoRun = readRuns.get("info") as Invocation
+    const infoExpected = readExpectation("info", layout.workspace)
+    const faultyInfo = clone(infoExpected.answer)
+    ;(faultyInfo.info as JsonRecord).page_count = 3
+    assert.throws(
+      () => assertReadAnswer("info", faultyInfo, layout.workspace, "faulty info count"),
+      /full response/u,
     )
-    const wrongResourcesCheck: PermissionCheck = {
-      ...(renderPlan.checks[0] as PermissionCheck),
-      resources: ["work:pdf.read", "work:file.read"],
+    const faultyInfoPath = clone(infoExpected.answer)
+    faultyInfoPath.file = join(layout.sibling, "fixture.pdf")
+    assert.throws(
+      () => assertReadAnswer("info", faultyInfoPath, layout.workspace, "faulty info destination"),
+      /full response/u,
+    )
+    assert.doesNotThrow(() => assertReadAnswer("info", infoRun.value, layout.workspace, "valid info"))
+
+    assertSpawnTrace(infoRun.spawns, infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "valid info spawn")
+    const infoSpawn = infoRun.spawns[0]
+    assert.ok(infoSpawn !== undefined)
+    assert.throws(
+      () => assertSpawnTrace([], infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "missing read attempt"),
+      /exactly 1 spawn/u,
+    )
+    assert.throws(
+      () => assertSpawnTrace([infoSpawn, infoSpawn], infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "duplicate read attempt"),
+      /exactly 1 spawn/u,
+    )
+    assert.throws(
+      () => assertSpawnTrace([{ ...infoSpawn, args: infoSpawn.args.slice(1) }], infoExpected.spawnArgs, infoExpected.cwd, layout.workspace, "wrong read argv"),
+      /spawn argv/u,
+    )
+    assert.throws(
+      () => assertSpawnTrace(infoRun.spawns, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "wrong status argv"),
+      /spawn argv/u,
+    )
+    assertSpawnTrace(statusRun.spawns, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "valid status spawn")
+
+    const statusCheck = statusRun.checks[0] as PermissionCheck
+    assertCheck(statusCheck, "status", { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" })
+    assert.throws(
+      () => assertCheck({ ...statusCheck, decision: "deny" }, "status", { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" }, "faulty status decision"),
+      /decision deny/u,
+    )
+    assert.throws(
+      () => assertCheck({ ...statusCheck, resources: ["work:pdf.status"] }, "status", { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" }, "faulty status alias"),
+      /resources/u,
+    )
+    assert.throws(
+      () => assertCheck({ ...statusCheck, action: "pdf.text" }, "status", { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" }, "faulty status action"),
+      /action pdf\.text/u,
+    )
+    assert.throws(
+      () => assertCheck({ ...statusCheck, required: true }, "status", { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" }, "faulty status required"),
+      /required true/u,
+    )
+    assert.throws(
+      () => assertCheck(undefined, "status", { decision: "allow", effect: "allow", required: false, ruleEffect: "allow" }, "missing status permission"),
+      /no fresh permission check/u,
+    )
+
+    assertRefusal(wrongPlan, "PLAN_INVALID", "valid refusal")
+    assert.throws(() => assertRefusal(wrongPlan, "PERMISSION_DENIED", "faulty refusal code"), /expected PERMISSION_DENIED/u)
+    assert.throws(() => assertRefusal(renderPlan, "PLAN_INVALID", "succeeded call as refusal"), /succeeded/u)
+    assert.throws(
+      () => assertRefusal({ ...wrongPlan, refusal: { ...(wrongPlan.refusal as Refusal), message: "" } }, "PLAN_INVALID", "empty refusal message"),
+      /no message/u,
+    )
+
+    // Faulty full commit responses, including every redaction warning and verification field, must fail the actual
+    // response validator.
+    const redactExpected = actionExpectations(layout, "redact").expectedAnswer
+    assert.doesNotThrow(() => assertCommitAnswer(clone(redactExpected), redactExpected, "valid redaction response"))
+    const faultyRedaction = (mutate: (answer: JsonRecord, result: JsonRecord, output: JsonRecord) => void): JsonRecord => {
+      const answer = clone(redactExpected) as unknown as JsonRecord
+      const output = answer.output as JsonRecord
+      const result = output.result as JsonRecord
+      mutate(answer, result, output)
+      return answer
     }
-    assert.notEqual(checkProblem(wrongResourcesCheck, "plan_render", { decision: "allow", effect: "allow", required: false }), undefined)
-    const wrongKind = { ok: false, refusal: { code: "INPUT_INVALID", message: "wrong refusal" } }
-    assert.notEqual(wrongPlan.refusal?.code, wrongKind.refusal.code)
-    assert.notEqual((renderPlan.value as Record<string, unknown>).method, "export")
+    assert.throws(
+      () =>
+        assertCommitAnswer(
+          faultyRedaction((_answer, result) => {
+            ;(((result.details as JsonRecord).verification as JsonRecord)).verified = false
+          }),
+          redactExpected,
+          "faulty redaction verification",
+        ),
+      /full commit response/u,
+    )
+    assert.throws(
+      () =>
+        assertCommitAnswer(
+          faultyRedaction((_answer, result) => {
+            ;(((result.details as JsonRecord).verification as JsonRecord)).matches_left = 42
+          }),
+          redactExpected,
+          "faulty redaction matches_left",
+        ),
+      /full commit response/u,
+    )
+    assert.throws(
+      () =>
+        assertCommitAnswer(
+          faultyRedaction((_answer, result) => {
+            result.warnings = []
+          }),
+          redactExpected,
+          "missing redaction warning",
+        ),
+      /full commit response/u,
+    )
+    assert.throws(
+      () =>
+        assertCommitAnswer(
+          faultyRedaction((_answer, result) => {
+            ;(result.outputs as JsonRecord[])[0]!.path = join(layout.workspace, "outputs", "wrong.pdf")
+          }),
+          redactExpected,
+          "faulty redaction destination",
+        ),
+      /full commit response/u,
+    )
+    assert.throws(
+      () =>
+        assertCommitAnswer(
+          faultyRedaction((_answer, _result, output) => {
+            output.operation = "export:md"
+          }),
+          redactExpected,
+          "faulty redaction operation",
+        ),
+      /full commit response/u,
+    )
+
+    // Faulty preview response also fails the actual preview validator.
+    const renderExpected = actionExpectations(layout, "render").preview
+    const faultyPreview = clone(renderPlan.value) as JsonRecord
+    ;(faultyPreview.changes as string[]) = ["wrong change"]
+    assert.throws(() => assertPreviewAnswer(faultyPreview, renderExpected, "faulty preview"), /preview response/u)
+    assert.throws(
+      () => assertPreviewAnswer({ ...(renderPlan.value as JsonRecord), planId: "" }, renderExpected, "empty planId"),
+      /planId/u,
+    )
+    assert.ok(assertPreviewAnswer(renderPlan.value, renderExpected, "valid preview").length > 0)
+
+    // Faulty bytes and tree observations fail the actual filesystem validators.
     const missing = snapshotTree(layout.workspace)
     const keepEntry = missing["notes/keep.txt"] as unknown as Record<string, unknown>
-    const tampered = { ...missing, "notes/keep.txt": { ...keepEntry, sha256: "0".repeat(64) } } as unknown as typeof missing
+    const tampered = { ...missing, "notes/keep.txt": { ...keepEntry, sha256: "0".repeat(64) } } as unknown as TreeSnapshot
+    assertTreeUnchanged(missing, missing, "valid tree baseline")
     assert.throws(() => assertTreeUnchanged(missing, tampered, "tampered control"), /changed/u)
     assert.throws(
       () => assertTreeDelta(snapshotTree(layout.workspace), snapshotTree(layout.workspace), { dirs: ["outputs"], files: {} }, "missing output control"),
@@ -741,8 +1278,51 @@ test("the fixture read inputs, cross-plan refusal and negative controls fail whe
       ),
       /do not equal|missing/u,
     )
-    assert.equal(statusRun.spawns.length, 1, "status made one boundary version attempt")
-    assert.notEqual(statusRun.spawns.length, 2, "attempt count negative control detects an off-by-one count")
+    assertExactFiles(layout.workspace, { "notes/keep.txt": Buffer.from("synthetic note: keep\n") }, "valid exact bytes")
+    assert.throws(
+      () => assertExactFiles(layout.workspace, { "notes/keep.txt": Buffer.from("wrong bytes\n") }, "faulty exact bytes"),
+      /bytes do not match/u,
+    )
+
+    // Ordered event proof rejects a spawn before approval and a missing approval.
+    const traceEvents: BoundaryEvent[] = [
+      { kind: "spawn", args: ["wrong"], cwd: layout.workspace },
+      {
+        kind: "permission-complete",
+        callSeq: 1,
+        sessionID: "ses_pdf_fixture",
+        action: "pdf.render",
+        resources: ["default:pdf.render", "default:file.read", "default:file.write"],
+        decision: "allow",
+        allowed: true,
+        required: true,
+        effect: "ask",
+        ruleEffect: "allow",
+      },
+    ]
+    assert.throws(
+      () =>
+        assertOrderedApprovalBeforeSpawn(
+          traceEvents,
+          1,
+          "pdf.render",
+          ["default:pdf.render", "default:file.read", "default:file.write"],
+          "spawn before approval control",
+        ),
+      /before completed approval/u,
+    )
+    assert.throws(
+      () =>
+        assertOrderedApprovalBeforeSpawn(
+          traceEvents.slice(1),
+          2,
+          "pdf.render",
+          ["default:pdf.render", "default:file.read", "default:file.write"],
+          "missing approval control",
+        ),
+      /expected one completed permission event/u,
+    )
+
     assert.equal(manifest.sources.length, 0, "PDF has no events sources or cursors; cursor proofs are not applicable")
     assert.deepEqual(FIXTURE_REFERENCE.expectedEffects, {})
   } finally {

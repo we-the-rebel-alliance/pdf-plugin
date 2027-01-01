@@ -282,6 +282,17 @@ function assertReferenceMatch(
   if (!plain(fixture) || fixture.kind !== "synthetic-provider-fixture") {
     invalid("the factory did not return a synthetic provider fixture")
   }
+  if (
+    !Object.isFrozen(fixture) ||
+    !Object.isFrozen(fixture.accounts) ||
+    !Object.isFrozen(fixture.state) ||
+    !Object.isFrozen(fixture.inputs) ||
+    !Object.isFrozen(fixture.expectedEffects)
+  ) {
+    throw new Error(
+      "SYNTHETIC_FIXTURE_UNTRUSTED: the supplied factory returned a mutable fixture object. Next step: return the frozen value from the matching public factory.",
+    )
+  }
   const allowedKeys = new Set(["kind", "plugin", "accounts", "state", "inputs", "expectedEffects", "options", "mcpStatus"])
   for (const key of Object.keys(fixture)) {
     if (!allowedKeys.has(key)) invalid(`the factory returned an unexpected fixture field ${key}`)
@@ -320,8 +331,9 @@ function assertReferenceMatch(
 
 /**
  * Build the exact fixture with any matching public `syntheticProviderFixture` factory. Pass the same public factory
- * to this function and to `runConformance` so both share one trusted identity. A separately loaded public factory
- * needs its matching trust verifier; the default uses the pinned contract's own trust check.
+ * to this function and to `runConformance` so both share one trusted identity. A separately loaded public factory is
+ * accepted with one argument and its own module checks trust; this module does not apply its pin-local WeakMap to a
+ * foreign result. An optional matching trust verifier may still be supplied explicitly.
  */
 export function createFixture(factory?: PdfFixtureFactory, controls?: PdfFixtureControls, verifyTrust?: PdfFixtureTrustVerifier): SyntheticProviderFixture
 export function createFixture(controls: PdfFixtureControls): SyntheticProviderFixture
@@ -332,10 +344,10 @@ export function createFixture(
 ): SyntheticProviderFixture {
   const factory = typeof factoryOrControls === "function" ? factoryOrControls : syntheticProviderFixture
   const rawControls = typeof factoryOrControls === "function" ? maybeControls : factoryOrControls
-  const verifier: PdfFixtureTrustVerifier =
-    maybeVerifier ?? ((value) => isTrustedSyntheticFixture(value))
+  const verifier: PdfFixtureTrustVerifier | undefined =
+    maybeVerifier ?? (factory === syntheticProviderFixture ? (value) => isTrustedSyntheticFixture(value) : undefined)
   if (typeof factory !== "function") invalid("the fixture factory must be a function")
-  if (verifier !== undefined && typeof verifier !== "function") invalid("the trust verifier must be a function")
+  if (maybeVerifier !== undefined && typeof maybeVerifier !== "function") invalid("the trust verifier must be a function")
   const controls = checkControls(rawControls)
   // Capture the immutable reference before invoking the supplied factory.
   const reference = freezeDeep(clone(FIXTURE_REFERENCE))
@@ -351,10 +363,24 @@ export function createFixture(
     ...(controls.mcpStatus === undefined ? {} : { mcpStatus: freezeDeep(clone(controls.mcpStatus)) }),
   }
   const fixture = factory(spec as SyntheticProviderFixtureSpec)
-  if (!verifier(fixture)) {
+  if (verifier !== undefined && !verifier(fixture)) {
     throw new Error(
       "SYNTHETIC_FIXTURE_UNTRUSTED: the supplied factory result is not trusted by the matching public factory. Next step: pass the same public factory, or its own trust verifier for a separately loaded kit.",
     )
+  }
+  if (spec.answerAsk !== pdfAnswerAsk || spec.fetch !== pdfFixtureFetch) {
+    invalid("the supplied factory substituted the fixture callbacks")
+  }
+  if (
+    canonical({
+      plugin: spec.plugin,
+      accounts: spec.accounts,
+      state: spec.state,
+      inputs: spec.inputs,
+      expectedEffects: spec.expectedEffects,
+    }) !== canonical(reference)
+  ) {
+    invalid("the supplied factory changed the fixture specification")
   }
   assertReferenceMatch(fixture, reference, controls)
   if (canonical(FIXTURE_REFERENCE) !== canonical(reference)) invalid("the immutable fixture reference changed during creation")

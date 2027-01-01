@@ -25,7 +25,9 @@ permission asks only for the declared methods and default-account resources, and
 network adapter that refuses every request with no state or effect. Newer-kit `options` and `mcpStatus` inputs are
 opt-in and validated; authority options are refused. The factory captures an immutable independent reference before
 it runs, compares the returned plugin identity, accounts, state, inputs and effects with that reference, and accepts a
-separately loaded public factory only with its own matching trust verifier.
+separately loaded public factory with one argument: its own module checks trust, and an optional explicit trust
+verifier is still honoured. The reference check also rejects mutable factory results and substituted fixture callbacks
+in the supplied specification.
 
 The focused offline proofs are:
 

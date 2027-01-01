@@ -8,7 +8,7 @@
  */
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { evaluate, type AgentLike, type PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
@@ -69,10 +69,27 @@ export interface FixtureLayout {
   readonly siblingPdf: Buffer
 }
 
+export interface BoundaryEvent {
+  readonly kind: string
+  readonly args?: readonly string[] | undefined
+  readonly cwd?: string | undefined
+  readonly callSeq?: number | undefined
+  readonly sessionID?: string | undefined
+  readonly action?: string | undefined
+  readonly resources?: readonly string[] | undefined
+  readonly decision?: "allow" | "deny" | undefined
+  readonly allowed?: boolean | undefined
+  readonly required?: boolean | undefined
+  readonly effect?: "allow" | "ask" | "deny" | undefined
+  readonly ruleEffect?: "allow" | "ask" | "deny" | undefined
+}
+
 export interface FakeBoundary {
   readonly bin: string
   readonly logPath: string
+  readonly eventsPath: string
   readonly attempts: () => readonly { readonly args: readonly string[]; readonly cwd: string }[]
+  readonly events: () => readonly BoundaryEvent[]
   readonly mark: () => number
 }
 
@@ -81,7 +98,9 @@ export function writeFakeBoundary(root: string): FakeBoundary {
   const directory = join(root, "boundary")
   mkdirSync(directory, { recursive: true })
   const logPath = join(directory, "attempts.jsonl")
+  const eventsPath = join(directory, "events.jsonl")
   writeFileSync(logPath, "")
+  writeFileSync(eventsPath, "")
   const runner = join(directory, "wrapper.mjs")
   const nodePath = process.execPath
   const fakeScript = join(directory, "fake-darkline.cjs")
@@ -93,6 +112,7 @@ export function writeFakeBoundary(root: string): FakeBoundary {
       'import { spawnSync } from "node:child_process"',
       "const args = process.argv.slice(2)",
       `appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: [...args], cwd: process.cwd() }) + "\\n")`,
+      `appendFileSync(${JSON.stringify(eventsPath)}, JSON.stringify({ kind: "spawn", args: [...args], cwd: process.cwd() }) + "\\n")`,
       `const child = spawnSync(${JSON.stringify(nodePath)}, [${JSON.stringify(fakeScript)}, ...args], { cwd: process.cwd(), stdio: "inherit" })`,
       "if (child.error) { console.error(String(child.error)); process.exit(1) }",
       "process.exit(child.status ?? 1)",
@@ -107,10 +127,17 @@ export function writeFakeBoundary(root: string): FakeBoundary {
       .split("\n")
       .filter((line) => line.trim() !== "")
       .map((line) => JSON.parse(line) as { readonly args: readonly string[]; readonly cwd: string })
+  const events = (): readonly BoundaryEvent[] =>
+    readFileSync(eventsPath, "utf8")
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as BoundaryEvent)
   return {
     bin,
     logPath,
+    eventsPath,
     attempts,
+    events,
     mark: () => {
       const text = readFileSync(logPath, "utf8")
       return text === "" ? 0 : text.split("\n").filter((line) => line.trim() !== "").length
@@ -596,6 +623,21 @@ export async function openPdfFixtureHost(input: OpenHostOptions): Promise<PdfFix
             allowed,
             metadata,
           })
+          appendFileSync(
+            layout.boundary.eventsPath,
+            `${JSON.stringify({
+              kind: "permission-complete",
+              callSeq: currentCallSeq,
+              sessionID: assertion.sessionID,
+              action: assertion.action,
+              resources: [...assertion.resources],
+              decision,
+              allowed,
+              required,
+              effect,
+              ruleEffect,
+            })}\n`,
+          )
         }
       },
       async list() {

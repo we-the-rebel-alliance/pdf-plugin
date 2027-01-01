@@ -112,6 +112,8 @@ test("the PDF fixture captures an immutable reference before invoking a separate
         expectedEffects: clone(spec.expectedEffects),
         hasFetch: typeof (spec as unknown as { readonly fetch?: unknown }).fetch === "function",
         hasAnswerAsk: typeof spec.answerAsk === "function",
+        answerAskIsPdf: spec.answerAsk === pdfAnswerAsk,
+        fetchIsPdf: (spec as unknown as { readonly fetch?: unknown }).fetch === pdfFixtureFetch,
         refusalDecision: (spec.answerAsk as (ask: { readonly action: string; readonly resources: readonly string[]; readonly probe: string }) => string)({
           action: "pdf.redact",
           resources: ["default:pdf.redact", "default:file.read", "default:file.write"],
@@ -147,6 +149,8 @@ test("the PDF fixture captures an immutable reference before invoking a separate
     expectedEffects: {},
     hasFetch: true,
     hasAnswerAsk: true,
+    answerAskIsPdf: true,
+    fetchIsPdf: true,
     refusalDecision: "deny",
     approvalDecision: "approve",
   })
@@ -265,38 +269,52 @@ test("newer-kit controls are opt-in, cloned, validated and preserve the pinned f
   }
 })
 
-test("the factory result is checked against the immutable reference and trust is never fabricated", () => {
-  const good = createFixture()
-  const wrongPlugin = syntheticProviderFixture({
-    plugin: "other",
-    accounts: good.accounts,
-    state: good.state,
-    inputs: good.inputs,
-    expectedEffects: good.expectedEffects,
+test("the factory result is checked against the immutable reference and trust is never fabricated", async () => {
+  const second = await separateContractFactory()
+  // A genuine separate public factory works with ONE argument; its own module checks trust.
+  const good = createFixture(second.syntheticProviderFixture)
+  assert.equal(second.isTrustedSyntheticFixture(good), true)
+  assert.equal(isTrustedSyntheticFixture(good), false, "the fixture came from an actual second module instance")
+  assert.equal(good.plugin, "pdf")
+  assert.deepEqual(good.accounts, [])
+  assert.deepEqual(good.state, {})
+  assert.deepEqual(good.inputs, FIXTURE_REFERENCE.inputs)
+  assert.deepEqual(good.expectedEffects, {})
+
+  // The genuine second factory receives the actual callbacks, not substituted ones.
+  let captured: SyntheticProviderFixtureSpec | undefined
+  const capturedFixture = createFixture((spec) => {
+    captured = spec
+    return second.syntheticProviderFixture(spec)
   })
-  const wrongInputs = syntheticProviderFixture({ ...good, inputs: { ...good.inputs, plan_render: { file: "other.pdf" } } })
-  const wrongState = syntheticProviderFixture({ ...good, state: { files: ["other.pdf"] } })
-  const wrongAccounts = (): SyntheticProviderFixture =>
-    createFixture((spec) =>
-      syntheticProviderFixture({
-        ...spec,
-        accounts: [{ alias: "work", credential: "synthetic-pdf-work" }],
-      }),
-    )
-  const wrongEffects = (): SyntheticProviderFixture =>
-    createFixture((spec) =>
-      syntheticProviderFixture({
-        ...spec,
-        expectedEffects: {
-          render: {
-            operation: "pdf.render",
-            account: "default",
-            target: "outputs/render",
-            state: { path: ["outputs"], after: { render: true } },
-          },
-        },
-      }),
-    )
+  assert.equal(captured?.answerAsk, pdfAnswerAsk)
+  assert.equal((captured as unknown as { readonly fetch?: unknown } | undefined)?.fetch, pdfFixtureFetch)
+  assert.equal(second.isTrustedSyntheticFixture(capturedFixture), true)
+  assert.equal(isTrustedSyntheticFixture(capturedFixture), false)
+
+  const makeWrong = (overrides: Partial<SyntheticProviderFixtureSpec>): SyntheticProviderFixture =>
+    second.syntheticProviderFixture({
+      plugin: "pdf",
+      accounts: [],
+      state: {},
+      inputs: clone(FIXTURE_REFERENCE.inputs),
+      expectedEffects: {},
+      ...overrides,
+    })
+  const wrongPlugin = makeWrong({ plugin: "other" })
+  const wrongInputs = makeWrong({ inputs: { ...clone(FIXTURE_REFERENCE.inputs), plan_render: { file: "other.pdf" } } })
+  const wrongState = makeWrong({ state: { files: ["other.pdf"] } })
+  const wrongAccounts = makeWrong({ accounts: [{ alias: "work", credential: "synthetic-pdf-work" }] })
+  const wrongEffects = makeWrong({
+    expectedEffects: {
+      render: {
+        operation: "pdf.render",
+        account: "default",
+        target: "outputs",
+        state: { path: ["outputs"], after: { outputs: true } },
+      },
+    },
+  })
   const forged = {
     kind: "synthetic-provider-fixture",
     plugin: "pdf",
@@ -305,44 +323,57 @@ test("the factory result is checked against the immutable reference and trust is
     inputs: clone(FIXTURE_REFERENCE.inputs),
     expectedEffects: {},
   } as unknown as SyntheticProviderFixture
-  const extraField = {
-    ...forged,
-    trusted: true,
-  } as unknown as SyntheticProviderFixture
+  const forgedTrusted = Object.freeze({ ...good, trusted: true }) as unknown as SyntheticProviderFixture
   const cases: readonly { readonly label: string; readonly action: () => unknown; readonly pattern: RegExp }[] = [
-    { label: "wrong plugin", action: () => createFixture(() => wrongPlugin), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "wrong inputs", action: () => createFixture(() => wrongInputs), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "wrong state", action: () => createFixture(() => wrongState), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "widened accounts", action: () => wrongAccounts(), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "fabricated effects", action: () => wrongEffects(), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "plain untrusted fixture object", action: () => createFixture(() => forged), pattern: /SYNTHETIC_FIXTURE_UNTRUSTED/u },
-    { label: "fake trust marker field", action: () => createFixture(() => extraField), pattern: /SYNTHETIC_FIXTURE_UNTRUSTED/u },
-    { label: "wrong kind", action: () => createFixture(() => ({ kind: "wrong", plugin: "pdf" }) as never), pattern: /SYNTHETIC_FIXTURE_UNTRUSTED|SYNTHETIC_FIXTURE_INVALID/u },
-    { label: "mutating supplied spec", action: () => createFixture((spec) => {
-      const inputs = (spec as unknown as { inputs: Record<string, unknown> }).inputs
-      inputs.plan_render = { file: "other.pdf" }
-      return syntheticProviderFixture(spec)
-    }), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
+    { label: "wrong plugin via genuine second factory", action: () => createFixture(() => wrongPlugin), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
+    { label: "wrong inputs via genuine second factory", action: () => createFixture(() => wrongInputs), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
+    { label: "wrong state via genuine second factory", action: () => createFixture(() => wrongState), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
+    { label: "widened accounts via genuine second factory", action: () => createFixture(() => wrongAccounts), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
+    { label: "fabricated effects via genuine second factory", action: () => createFixture(() => wrongEffects), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
+    { label: "plain mutable fixture object", action: () => createFixture(() => forged), pattern: /SYNTHETIC_FIXTURE_UNTRUSTED/u },
+    { label: "frozen fixture with fake trust marker field", action: () => createFixture(() => forgedTrusted), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
+    { label: "wrong kind", action: () => createFixture(() => Object.freeze({ kind: "wrong", plugin: "pdf" }) as never), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
+    {
+      label: "mutating supplied spec fields via genuine second factory",
+      action: () =>
+        createFixture((spec) => {
+          const inputs = (spec as unknown as { inputs: Record<string, unknown> }).inputs
+          inputs.plan_render = { file: "other.pdf" }
+          return second.syntheticProviderFixture(spec)
+        }),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
+    {
+      label: "substituting the answerAsk callback via genuine second factory",
+      action: () =>
+        createFixture((spec) => {
+          ;(spec as unknown as { answerAsk: unknown }).answerAsk = () => "approve"
+          return second.syntheticProviderFixture(spec)
+        }),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
+    {
+      label: "substituting the fetch callback via genuine second factory",
+      action: () =>
+        createFixture((spec) => {
+          ;(spec as unknown as { fetch: unknown }).fetch = () => ({ status: 200, body: "wrong" })
+          return second.syntheticProviderFixture(spec)
+        }),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
     { label: "non-function factory", action: () => createFixture("not-a-factory" as never), pattern: /SYNTHETIC_FIXTURE_INVALID/u },
   ]
   for (const item of cases) {
     assert.throws(item.action, item.pattern, item.label)
   }
-  // A separate loaded public factory is accepted only with its own matching trust verifier.
-  let secondFactory: ((spec: SyntheticProviderFixtureSpec) => SyntheticProviderFixture) | undefined
-  let secondVerifier: ((value: unknown) => boolean) | undefined
-  return separateContractFactory().then((second) => {
-    secondFactory = second.syntheticProviderFixture
-    secondVerifier = second.isTrustedSyntheticFixture
-    assert.throws(
-      () => createFixture(secondFactory as never),
-      /SYNTHETIC_FIXTURE_UNTRUSTED/u,
-    )
-    const external = createFixture(secondFactory as never, {}, secondVerifier as never)
-    assert.equal(secondVerifier?.(external), true)
-    assert.equal(isTrustedSyntheticFixture(external), false)
-    assert.equal(createFixture().plugin, "pdf")
-  })
+  assert.throws(
+    () => createFixture(second.syntheticProviderFixture, {}, () => false),
+    /SYNTHETIC_FIXTURE_UNTRUSTED/u,
+    "an explicitly supplied foreign verifier is still honoured",
+  )
+  const explicit = createFixture(second.syntheticProviderFixture, {}, second.isTrustedSyntheticFixture)
+  assert.equal(second.isTrustedSyntheticFixture(explicit), true)
+  assert.equal(createFixture().plugin, "pdf")
 })
 
 test("permission asks require the declared method and default-account resources", () => {
