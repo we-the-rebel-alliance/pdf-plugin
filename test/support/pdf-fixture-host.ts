@@ -7,6 +7,7 @@
  * network service or model turn is touched.
  */
 import { execFileSync } from "node:child_process"
+import { createRequire, syncBuiltinESMExports } from "node:module"
 import { createHash } from "node:crypto"
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
@@ -108,11 +109,8 @@ export function writeFakeBoundary(root: string): FakeBoundary {
   writeFileSync(
     runner,
     [
-      'import { appendFileSync } from "node:fs"',
       'import { spawnSync } from "node:child_process"',
       "const args = process.argv.slice(2)",
-      `appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: [...args], cwd: process.cwd() }) + "\\n")`,
-      `appendFileSync(${JSON.stringify(eventsPath)}, JSON.stringify({ kind: "spawn", args: [...args], cwd: process.cwd() }) + "\\n")`,
       `const child = spawnSync(${JSON.stringify(nodePath)}, [${JSON.stringify(fakeScript)}, ...args], { cwd: process.cwd(), stdio: "inherit" })`,
       "if (child.error) { console.error(String(child.error)); process.exit(1) }",
       "process.exit(child.status ?? 1)",
@@ -252,9 +250,23 @@ export function assertTreeDelta(
   if (JSON.stringify([...expectedPaths].sort()) !== JSON.stringify(afterKeys)) {
     throw new Error(`${label}: tree paths ${JSON.stringify(afterKeys)} do not equal expected ${JSON.stringify([...expectedPaths].sort())}`)
   }
+  const expectedAdditions = expected.dirs.length + Object.keys(expected.files).length
   for (const key of treePaths(before)) {
     if (key === ".") {
-      if (before[key]?.ino !== after[key]?.ino) throw new Error(`${label}: workspace root inode changed`)
+      const beforeRoot = before[key]
+      const afterRoot = after[key]
+      if (beforeRoot === undefined || afterRoot === undefined) throw new Error(`${label}: workspace root entry is missing`)
+      if (
+        beforeRoot.path !== afterRoot.path ||
+        beforeRoot.type !== afterRoot.type ||
+        beforeRoot.ino !== afterRoot.ino ||
+        beforeRoot.mode !== afterRoot.mode
+      ) {
+        throw new Error(`${label}: workspace root stable metadata changed`)
+      }
+      if (expectedAdditions === 0 && (beforeRoot.mtimeNs !== afterRoot.mtimeNs || beforeRoot.ctimeNs !== afterRoot.ctimeNs)) {
+        throw new Error(`${label}: workspace root timestamps changed without expected additions`)
+      }
       continue
     }
     if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) {
@@ -675,15 +687,50 @@ export async function openPdfFixtureHost(input: OpenHostOptions): Promise<PdfFix
     },
   } as unknown as RegisterContext
 
-  const pluginModule = (await import(`${pathToFileURL(input.entry).href}?open=${++loadCount}`)) as {
+  const childProcess = createRequire(import.meta.url)("node:child_process") as {
+    execFile: (...args: unknown[]) => unknown
+  }
+  const originalExecFile = childProcess.execFile
+  const patchedExecFile = function (this: unknown, file: unknown, ...rest: unknown[]): unknown {
+    const args = Array.isArray(rest[0]) ? (rest[0] as unknown[]).map(String) : []
+    const rawOptions = Array.isArray(rest[0]) ? rest[1] : rest[0]
+    const cwd =
+      typeof rawOptions === "object" && rawOptions !== null && "cwd" in rawOptions && typeof (rawOptions as { cwd?: unknown }).cwd === "string"
+        ? (rawOptions as { cwd: string }).cwd
+        : process.cwd()
+    if (typeof file === "string" && file === layout.boundary.bin) {
+      // Record the actual parent dispatch synchronously before child startup can delay observation.
+      appendFileSync(layout.boundary.logPath, `${JSON.stringify({ args: [...args], cwd })}\n`)
+      appendFileSync(layout.boundary.eventsPath, `${JSON.stringify({ kind: "spawn", args: [...args], cwd })}\n`)
+    }
+    return originalExecFile.apply(this, [file, ...rest])
+  }
+  let restoredObserver = false
+  const restoreObserver = (): void => {
+    if (restoredObserver) return
+    restoredObserver = true
+    childProcess.execFile = originalExecFile
+    syncBuiltinESMExports()
+  }
+  childProcess.execFile = patchedExecFile
+  syncBuiltinESMExports()
+  let pluginModule: {
     readonly default?: {
       readonly id: string
       setup(context: unknown, hostRegister: unknown): Promise<(() => Promise<void>) | undefined> | (() => Promise<void>) | undefined
     }
   }
-  const plugin = pluginModule.default
-  if (plugin === undefined) throw new Error("the packed entry exports no default plugin")
-  const disposeSetup = await plugin.setup(context, registrar.register)
+  let disposeSetup: (() => Promise<void>) | undefined
+  try {
+    pluginModule = (await import(`${pathToFileURL(input.entry).href}?open=${++loadCount}`)) as typeof pluginModule
+    const plugin = pluginModule.default
+    if (plugin === undefined) throw new Error("the packed entry exports no default plugin")
+    disposeSetup = await plugin.setup(context, registrar.register)
+  } catch (error) {
+    restoreObserver()
+    journal.close()
+    throw error
+  }
   let disposed = false
 
   const invoke = async (kind: "rpc" | "tool", method: string, input: Readonly<Record<string, unknown>>): Promise<unknown> => {
@@ -778,6 +825,7 @@ export async function openPdfFixtureHost(input: OpenHostOptions): Promise<PdfFix
       try {
         if (typeof disposeSetup === "function") await disposeSetup()
       } finally {
+        restoreObserver()
         journal.close()
       }
     },

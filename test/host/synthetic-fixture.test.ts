@@ -59,8 +59,15 @@ after(() => {
 })
 
 interface Refusal {
-  readonly code: string
+  readonly type: string | null
   readonly message: string
+  readonly data: JsonRecord | null
+}
+
+interface ExpectedRefusal {
+  readonly type: "failed"
+  readonly message: string
+  readonly data: JsonRecord
 }
 
 interface Invocation {
@@ -124,30 +131,66 @@ function assertCheck(
   if (problem !== undefined) assert.fail(`${label}: permission check for ${method}: ${problem}`)
 }
 
-function assertRefusal(invocation: Invocation, expectedCode: string, expectedMessage: string, label: string): void {
+function assertRefusal(invocation: Invocation, expected: ExpectedRefusal, label: string): void {
+  const expectedCode = String(expected.data.code)
   if (invocation.ok) throw new Error(`${label}: expected ${expectedCode} refusal but the call succeeded`)
-  if (invocation.refusal?.code !== expectedCode) {
-    throw new Error(`${label}: expected ${expectedCode} refusal, got ${String(invocation.refusal?.code)}: ${String(invocation.refusal?.message)}`)
-  }
-  if (invocation.refusal?.message !== expectedMessage) {
+  const actualCode = invocation.refusal?.data?.code
+  if (actualCode !== expectedCode) {
     throw new Error(
-      `${label}: refusal message ${JSON.stringify(invocation.refusal?.message)} != ${JSON.stringify(expectedMessage)}`,
+      `${label}: expected ${expectedCode} refusal (full refusal requires matching structured data), got ${String(actualCode)}: ${String(invocation.refusal?.message)}`,
     )
+  }
+  if (!isDeepStrictEqual(invocation.refusal, expected)) {
+    throw new Error(`${label}: full refusal ${JSON.stringify(invocation.refusal)} != ${JSON.stringify(expected)}`)
   }
 }
 
-const inputSchemaMessage = (method: string): string =>
-  `INPUT_INVALID: ${method}'s input breaks its schema: the value: Unrecognized key: "extra". Next step: Pass only the input the method's schema describes.`
-const accountInputMessage = (method: string, friction: boolean): string =>
-  `INPUT_INVALID: ${method} takes no account. Next step: Remove account from the input; only a method declared accounts: optional takes one.${friction ? " If the schema or docs are unclear, report the friction to the plugin's maintainers." : ""}`
-const commitExtraMessage = (commit: string): string =>
-  `PLAN_INVALID: ${commit} commits a plan and takes only { planId }: the value: Unrecognized key: "extra". Next step: Call the planning method, then pass the planId it answers.`
-const commitAccountMessage = (commit: string): string =>
-  `PLAN_INVALID: ${commit} commits a plan and takes only { planId }; the grant names the account. Next step: Remove account from the commit input.`
-const permissionDeniedMessage = (commit: string): string =>
-  `PERMISSION_DENIED: pdf.${commit} was refused: Permission denied: pdf.${commit}. Next step: The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.`
-const wrongPlanMessage = (planId: string): string =>
-  `PLAN_INVALID: the plan '${planId}' commits render, not export. Next step: Commit the plan through the method its preview named.`
+const expectedRefusal = (
+  code: string,
+  next: string,
+  message: string,
+  extraData: JsonRecord = {},
+): ExpectedRefusal => ({ type: "failed", message, data: { code, next, ...extraData } })
+
+const inputSchemaRefusal = (method: string): ExpectedRefusal =>
+  expectedRefusal(
+    "INPUT_INVALID",
+    "Pass only the input the method's schema describes.",
+    `INPUT_INVALID: ${method}'s input breaks its schema: the value: Unrecognized key: "extra". Next step: Pass only the input the method's schema describes.`,
+  )
+const accountInputRefusal = (method: string, friction: boolean): ExpectedRefusal => {
+  const baseNext = "Remove account from the input; only a method declared accounts: optional takes one."
+  const next = friction ? `${baseNext} If the schema or docs are unclear, report the friction to the plugin's maintainers.` : baseNext
+  return expectedRefusal(
+    "INPUT_INVALID",
+    next,
+    `INPUT_INVALID: ${method} takes no account. Next step: ${next}`,
+  )
+}
+const commitExtraRefusal = (commit: string): ExpectedRefusal =>
+  expectedRefusal(
+    "PLAN_INVALID",
+    "Call the planning method, then pass the planId it answers.",
+    `PLAN_INVALID: ${commit} commits a plan and takes only { planId }: the value: Unrecognized key: "extra". Next step: Call the planning method, then pass the planId it answers.`,
+  )
+const commitAccountRefusal = (commit: string): ExpectedRefusal =>
+  expectedRefusal(
+    "PLAN_INVALID",
+    "Remove account from the commit input.",
+    `PLAN_INVALID: ${commit} commits a plan and takes only { planId }; the grant names the account. Next step: Remove account from the commit input.`,
+  )
+const permissionDeniedRefusal = (commit: string): ExpectedRefusal =>
+  expectedRefusal(
+    "PERMISSION_DENIED",
+    "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.",
+    `PERMISSION_DENIED: pdf.${commit} was refused: Permission denied: pdf.${commit}. Next step: The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.`,
+  )
+const wrongPlanRefusal = (planId: string): ExpectedRefusal =>
+  expectedRefusal(
+    "PLAN_INVALID",
+    "Commit the plan through the method its preview named.",
+    `PLAN_INVALID: the plan '${planId}' commits render, not export. Next step: Commit the plan through the method its preview named.`,
+  )
 
 function assertSpawnTrace(
   spawns: readonly { readonly args: readonly string[]; readonly cwd: string }[],
@@ -179,10 +222,14 @@ async function invoke(
     value = await host.rpc(method, input)
   } catch (error) {
     ok = false
-    const held = error as { readonly data?: { readonly code?: unknown } }
+    const held = error as { readonly type?: unknown; readonly data?: unknown }
     refusal = {
-      code: typeof held?.data?.code === "string" ? held.data.code : "UNAVAILABLE",
+      type: typeof held?.type === "string" ? held.type : null,
       message: error instanceof Error ? error.message : String(error),
+      data:
+        held?.data !== null && typeof held?.data === "object" && !Array.isArray(held.data)
+          ? (JSON.parse(JSON.stringify(held.data)) as JsonRecord)
+          : null,
     }
   }
   assert.deepEqual(input, inputCopy, `${method} preserved caller input values`)
@@ -967,7 +1014,7 @@ for (const action of COMMIT_CASES) {
 
       // 1. Malformed preview with an unknown extra argument: refused at the request boundary before any dispatch.
       const malformedPreview = await invoke(host, action.plan, { ...planInput, extra: "not-allowed" })
-      assertRefusal(malformedPreview, "INPUT_INVALID", inputSchemaMessage(action.plan), `${action.id} malformed preview`)
+      assertRefusal(malformedPreview, inputSchemaRefusal(action.plan), `${action.id} malformed preview`)
       assert.equal(malformedPreview.checks.length, 0)
       assert.equal(malformedPreview.spawns.length, 0)
       assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${action.id} malformed preview workspace`)
@@ -976,7 +1023,7 @@ for (const action of COMMIT_CASES) {
 
       // 2. Malformed preview naming a non-declared account alias: refused before any dispatch.
       const wrongAliasPreview = await invoke(host, action.plan, { ...planInput, account: "work" })
-      assertRefusal(wrongAliasPreview, "INPUT_INVALID", accountInputMessage(action.plan, true), `${action.id} wrong alias preview`)
+      assertRefusal(wrongAliasPreview, accountInputRefusal(action.plan, true), `${action.id} wrong alias preview`)
       assert.equal(wrongAliasPreview.checks.length, 0)
       assert.equal(wrongAliasPreview.spawns.length, 0)
       assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${action.id} wrong alias preview workspace`)
@@ -996,12 +1043,12 @@ for (const action of COMMIT_CASES) {
       requestCursor += 1
 
       // 4. Malformed commits before the write: extra argument and foreign account alias are both refused.
-      for (const [label, input, expectedMessage] of [
-        ["extra argument", { planId, extra: true }, commitExtraMessage(action.commit)],
-        ["foreign account alias", { planId, account: "work" }, commitAccountMessage(action.commit)],
+      for (const [label, input, expectedRefusal] of [
+        ["extra argument", { planId, extra: true }, commitExtraRefusal(action.commit)],
+        ["foreign account alias", { planId, account: "work" }, commitAccountRefusal(action.commit)],
       ] as const) {
         const refused = await invoke(host, action.commit, input)
-        assertRefusal(refused, "PLAN_INVALID", expectedMessage, `${action.id} ${label}`)
+        assertRefusal(refused, expectedRefusal, `${action.id} ${label}`)
         assert.equal(refused.checks.length, 0)
         assert.equal(refused.spawns.length, 0)
         assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), `${action.id} ${label} workspace`)
@@ -1011,7 +1058,7 @@ for (const action of COMMIT_CASES) {
 
       // 5. Denied commit ask: a real fresh denied decision, no spawn, no tree change, plan remains usable.
       const denied = await invoke(host, action.commit, { planId })
-      assertRefusal(denied, "PERMISSION_DENIED", permissionDeniedMessage(action.commit), `${action.id} denied commit`)
+      assertRefusal(denied, permissionDeniedRefusal(action.commit), `${action.id} denied commit`)
       assert.equal(denied.checks.length, 1)
       assertCheck(denied.checks[0], action.commit, { decision: "deny", effect: "ask", required: true })
       assert.equal(denied.checks[0]?.ruleEffect, "allow", "an explicit allow rule still yields a forced fresh ask")
@@ -1058,7 +1105,7 @@ for (const action of COMMIT_CASES) {
 
       // 7. Refusals after the applied write: malformed commit and wrong plan payload leave tree and file metadata intact.
       const malformedAfter = await invoke(host, action.commit, { planId, extra: true })
-      assertRefusal(malformedAfter, "PLAN_INVALID", commitExtraMessage(action.commit), `${action.id} malformed after write`)
+      assertRefusal(malformedAfter, commitExtraRefusal(action.commit), `${action.id} malformed after write`)
       assert.equal(malformedAfter.checks.length, 0)
       assert.equal(malformedAfter.spawns.length, 0)
       assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} malformed after write workspace`)
@@ -1069,7 +1116,7 @@ for (const action of COMMIT_CASES) {
       // with zero second attempts and no tree change.
       host.setAnswer("deny")
       const replayDenied = await invoke(host, action.commit, { planId })
-      assertRefusal(replayDenied, "PERMISSION_DENIED", permissionDeniedMessage(action.commit), `${action.id} replay denied`)
+      assertRefusal(replayDenied, permissionDeniedRefusal(action.commit), `${action.id} replay denied`)
       assert.equal(replayDenied.checks.length, 1)
       assertCheck(replayDenied.checks[0], action.commit, { decision: "deny", effect: "ask", required: true })
       assert.equal(replayDenied.spawns.length, 0)
@@ -1145,7 +1192,7 @@ for (const action of COMMIT_CASES) {
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} reopen sibling`)
       const attemptsBeforeRestart = layout.boundary.attempts().length
       const replayDenied = await invoke(host, action.commit, { planId })
-      assertRefusal(replayDenied, "PERMISSION_DENIED", permissionDeniedMessage(action.commit), `${action.id} restart replay denied`)
+      assertRefusal(replayDenied, permissionDeniedRefusal(action.commit), `${action.id} restart replay denied`)
       assert.equal(replayDenied.checks.length, 1)
       assertCheck(replayDenied.checks[0], action.commit, { decision: "deny", effect: "ask", required: true })
       assert.equal(replayDenied.spawns.length, 0)
@@ -1164,7 +1211,7 @@ for (const action of COMMIT_CASES) {
       assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), `${action.id} restart replay allow sibling`)
 
       const malformedAfterRestart = await invoke(host, action.commit, { planId, account: "work" })
-      assertRefusal(malformedAfterRestart, "PLAN_INVALID", commitAccountMessage(action.commit), `${action.id} restart malformed`)
+      assertRefusal(malformedAfterRestart, commitAccountRefusal(action.commit), `${action.id} restart malformed`)
       assert.equal(malformedAfterRestart.checks.length, 0)
       assert.equal(malformedAfterRestart.spawns.length, 0)
       assertTreeUnchanged(afterApproval, snapshotTree(layout.workspace), `${action.id} restart malformed workspace`)
@@ -1294,7 +1341,7 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
     const beforeWrongPlan = snapshotTree(layout.workspace)
     const attemptsBeforeWrongPlan = layout.boundary.attempts().length
     const wrongPlan = await invoke(host, "export", { planId: renderPlanId as string })
-    assertRefusal(wrongPlan, "PLAN_INVALID", wrongPlanMessage(renderPlanId as string), "wrong plan payload")
+    assertRefusal(wrongPlan, wrongPlanRefusal(renderPlanId as string), "wrong plan payload")
     assert.equal(wrongPlan.spawns.length, 0)
     assert.equal(layout.boundary.attempts().length, attemptsBeforeWrongPlan)
     assertTreeUnchanged(beforeWrongPlan, snapshotTree(layout.workspace), "wrong plan payload workspace")
@@ -1361,36 +1408,81 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
       /no fresh permission check/u,
     )
 
-    const wrongPlanExpectedMessage = wrongPlanMessage(renderPlanId as string)
-    assertRefusal(wrongPlan, "PLAN_INVALID", wrongPlanExpectedMessage, "valid refusal")
+    const wrongPlanExpectedRefusal = wrongPlanRefusal(renderPlanId as string)
+    assertRefusal(wrongPlan, wrongPlanExpectedRefusal, "valid full refusal")
+    const refusalWith = (mutate: (refusal: JsonRecord) => void): Invocation => {
+      const refusal = clone(wrongPlan.refusal) as unknown as JsonRecord
+      mutate(refusal)
+      return { ...wrongPlan, refusal: refusal as unknown as Refusal }
+    }
+    const wrongCodeRefusal = wrongPlanRefusal(renderPlanId as string)
+    wrongCodeRefusal.data.code = "PERMISSION_DENIED"
     assert.throws(
-      () => assertRefusal(wrongPlan, "PERMISSION_DENIED", wrongPlanExpectedMessage, "faulty refusal code"),
+      () => assertRefusal(wrongPlan, wrongCodeRefusal, "faulty refusal code"),
       /expected PERMISSION_DENIED/u,
     )
     assert.throws(
-      () => assertRefusal(renderPlan, "PLAN_INVALID", wrongPlanExpectedMessage, "succeeded call as refusal"),
+      () => assertRefusal(renderPlan, wrongPlanExpectedRefusal, "succeeded call as refusal"),
       /succeeded/u,
     )
-    assert.throws(
-      () =>
-        assertRefusal(
-          { ...wrongPlan, refusal: { ...(wrongPlan.refusal as Refusal), message: wrongPlanExpectedMessage.replace("render, not export", "export, not render") } },
-          "PLAN_INVALID",
-          wrongPlanExpectedMessage,
-          "faulty refusal message",
-        ),
-      /refusal message/u,
-    )
-    assert.throws(
-      () =>
-        assertRefusal(
-          { ...wrongPlan, refusal: { ...(wrongPlan.refusal as Refusal), message: `${wrongPlanExpectedMessage}!` } },
-          "PLAN_INVALID",
-          wrongPlanExpectedMessage,
-          "faulty refusal suffix",
-        ),
-      /refusal message/u,
-    )
+    for (const [label, faulty] of [
+      [
+        "faulty refusal message",
+        refusalWith((refusal) => {
+          refusal.message = String(refusal.message).replace("render, not export", "export, not render")
+        }),
+      ],
+      [
+        "faulty refusal suffix",
+        refusalWith((refusal) => {
+          refusal.message = `${String(refusal.message)}!`
+        }),
+      ],
+      [
+        "faulty RPC error type",
+        refusalWith((refusal) => {
+          refusal.type = "declined"
+        }),
+      ],
+      [
+        "faulty refusal next",
+        refusalWith((refusal) => {
+          ;(refusal.data as JsonRecord).next = "Wrong next step."
+        }),
+      ],
+      [
+        "missing refusal next",
+        refusalWith((refusal) => {
+          delete (refusal.data as JsonRecord).next
+        }),
+      ],
+      [
+        "unexpected refusal account",
+        refusalWith((refusal) => {
+          ;(refusal.data as JsonRecord).account = "default"
+        }),
+      ],
+      [
+        "unexpected structured refusal field",
+        refusalWith((refusal) => {
+          ;(refusal.data as JsonRecord).retryAfterSec = 1
+        }),
+      ],
+      [
+        "extra top-level refusal field",
+        refusalWith((refusal) => {
+          refusal.extra = true
+        }),
+      ],
+      [
+        "missing structured refusal data",
+        refusalWith((refusal) => {
+          refusal.data = null
+        }),
+      ],
+    ] as const) {
+      assert.throws(() => assertRefusal(faulty, wrongPlanExpectedRefusal, label), /full refusal/u, label)
+    }
 
     // Faulty full commit responses, including every redaction warning and verification field, must fail the actual
     // response validator.
@@ -1489,6 +1581,24 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
         "extra output control",
       ),
       /do not equal|missing/u,
+    )
+    const rootBaseline = snapshotTree(layout.workspace)
+    const rootEntry = rootBaseline["."] as unknown as JsonRecord
+    const wrongRootMode = {
+      ...rootBaseline,
+      ".": { ...rootEntry, mode: "0" },
+    } as unknown as TreeSnapshot
+    assert.throws(
+      () => assertTreeDelta(rootBaseline, wrongRootMode, { dirs: [], files: {} }, "wrong root mode control"),
+      /root stable metadata/u,
+    )
+    const wrongRootTimestamps = {
+      ...rootBaseline,
+      ".": { ...rootEntry, mtimeNs: "0", ctimeNs: "0" },
+    } as unknown as TreeSnapshot
+    assert.throws(
+      () => assertTreeDelta(rootBaseline, wrongRootTimestamps, { dirs: [], files: {} }, "root timestamp control"),
+      /root timestamps/u,
     )
     assertExactFiles(layout.workspace, { "notes/keep.txt": Buffer.from("synthetic note: keep\n") }, "valid exact bytes")
     assert.throws(

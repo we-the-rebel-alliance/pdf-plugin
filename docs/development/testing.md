@@ -56,12 +56,14 @@ The focused offline proofs are:
   durable execution journal, over synthetic minimal PDFs in disposable workspaces and the documented strict
   `test/support/fake-darkline.mjs` boundary wrapped to record ordered spawn attempts and completed permission events.
   All six actions prove exact output paths and bytes, complete responses including warnings and verification fields,
-  a full workspace tree delta with no staging leftovers, exact refusal codes and messages, malformed and wrong-alias
-  refusals before and after the write, temporal order of completed permission events before every spawn, fresh
-  per-call ask decisions including an explicit allow rule, declined and approved commits, replay before and after
-  disposal and reopening against the original approved snapshot, complete trace and both workspace snapshots after
-  each disposal, and negative controls that inject faulty observations into the actual response, read, permission,
-  refusal, tree, bytes, spawn and approval-order validators.
+  a full workspace tree delta with stable root metadata and no staging leftovers, complete structured refusals
+  including RPC error type, message and data fields, malformed and wrong-alias refusals before and after the write,
+  parent-side dispatch records observed synchronously at `execFile` so child startup cannot hide an earlier dispatch,
+  temporal order of completed permission events before every spawn, fresh per-call ask decisions including an explicit
+  allow rule, declined and approved commits, replay before and after disposal and reopening against the original
+  approved snapshot, complete trace and both workspace snapshots after each disposal, and negative controls that
+  inject faulty observations into the actual response, read, permission, refusal, tree, bytes, root-mode, spawn and
+  approval-order validators.
 
 The generic `runConformance` and `t1` worker still has no local CLI or filesystem effect transport, so it continues to
 report the six `T1.replay-safe` warnings for these actions and this fixture cannot suppress them or turn them into
