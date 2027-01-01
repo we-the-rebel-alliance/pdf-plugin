@@ -170,6 +170,47 @@ function canonical(value: unknown): string {
   return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(",")}}`
 }
 
+function exactDataProblem(actual: unknown, expected: unknown, where: string): string | undefined {
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(actual)) return `${where} must be an array`
+    if (actual.length !== expected.length) return `${where} length ${actual.length} != ${expected.length}`
+    const allowed = new Set<string>(["length", ...expected.map((_, index) => String(index))])
+    for (const key of Reflect.ownKeys(actual)) {
+      if (typeof key !== "string" || !allowed.has(key)) return `${where} has unexpected own key ${String(key)}`
+    }
+    for (let index = 0; index < expected.length; index += 1) {
+      const key = String(index)
+      if (!Object.hasOwn(actual, key)) return `${where} is sparse at index ${index}`
+      const descriptor = Object.getOwnPropertyDescriptor(actual, key)
+      if (descriptor === undefined || !("value" in descriptor) || descriptor.enumerable !== true) {
+        return `${where}[${index}] must be an enumerable own data property`
+      }
+      const problem = exactDataProblem(descriptor.value, expected[index], `${where}[${index}]`)
+      if (problem !== undefined) return problem
+    }
+    return undefined
+  }
+  if (plain(expected)) {
+    if (!plain(actual)) return `${where} must be an object`
+    for (const key of Reflect.ownKeys(actual)) {
+      if (typeof key !== "string") return `${where} has an unexpected symbol key`
+      if (!Object.hasOwn(expected, key)) return `${where} has unexpected key ${key}`
+    }
+    if (Reflect.ownKeys(actual).length !== Object.keys(expected).length) return `${where} keys differ`
+    for (const key of Object.keys(expected)) {
+      if (!Object.hasOwn(actual, key)) return `${where} is missing key ${key}`
+      const descriptor = Object.getOwnPropertyDescriptor(actual, key)
+      if (descriptor === undefined || !("value" in descriptor) || descriptor.enumerable !== true) {
+        return `${where}.${key} must be an enumerable own data property`
+      }
+      const problem = exactDataProblem(descriptor.value, (expected as JsonRecord)[key], `${where}.${key}`)
+      if (problem !== undefined) return problem
+    }
+    return undefined
+  }
+  return Object.is(actual, expected) ? undefined : `${where} value differs`
+}
+
 function checkOptions(value: unknown, where: string): void {
   if (!plain(value)) invalid(`${where} must be an object`)
   for (const [key, item] of Object.entries(value)) {
@@ -299,7 +340,8 @@ export function pdfFixtureFetch(request: SyntheticFetchRequest, context: Synthet
 function fixtureFieldProblem(
   fixture: Record<string, unknown>,
   reference: typeof FIXTURE_REFERENCE,
-  controls: PdfFixtureControls,
+  expectedOptions: JsonRecord,
+  expectedMcpStatus: JsonRecord,
 ): string | undefined {
   const allowedKeys = new Set(["kind", "plugin", "accounts", "state", "inputs", "expectedEffects", "options", "mcpStatus"])
   const requiredKeys = ["kind", "plugin", "accounts", "state", "inputs", "expectedEffects"]
@@ -319,22 +361,24 @@ function fixtureFieldProblem(
     return `plugin ${JSON.stringify(fixture.plugin)} != ${JSON.stringify(reference.plugin)}`
   }
   if (!Array.isArray(fixture.accounts)) return "accounts must be an array"
-  if (canonical(fixture.accounts) !== canonical(reference.accounts)) return "accounts"
+  const accountsProblem = exactDataProblem(fixture.accounts, reference.accounts, "accounts")
+  if (accountsProblem !== undefined) return accountsProblem
   if (!plain(fixture.state)) return "state must be an object"
-  if (canonical(fixture.state) !== canonical(reference.state)) return "state"
+  const stateProblem = exactDataProblem(fixture.state, reference.state, "state")
+  if (stateProblem !== undefined) return stateProblem
   if (!plain(fixture.inputs)) return "inputs must be an object"
-  if (canonical(fixture.inputs) !== canonical(reference.inputs)) return "inputs"
+  const inputsProblem = exactDataProblem(fixture.inputs, reference.inputs, "inputs")
+  if (inputsProblem !== undefined) return inputsProblem
   if (!plain(fixture.expectedEffects)) return "expectedEffects must be an object"
-  if (canonical(fixture.expectedEffects) !== canonical(reference.expectedEffects)) return "expectedEffects"
+  const effectsProblem = exactDataProblem(fixture.expectedEffects, reference.expectedEffects, "expectedEffects")
+  if (effectsProblem !== undefined) return effectsProblem
   if (Object.hasOwn(fixture, "options")) {
-    if (!plain(fixture.options) || canonical(fixture.options) !== canonical(controls.options ?? {})) {
-      return "options"
-    }
+    const optionsProblem = exactDataProblem(fixture.options, expectedOptions, "options")
+    if (optionsProblem !== undefined) return optionsProblem
   }
   if (Object.hasOwn(fixture, "mcpStatus")) {
-    if (!plain(fixture.mcpStatus) || canonical(fixture.mcpStatus) !== canonical(controls.mcpStatus ?? {})) {
-      return "mcpStatus"
-    }
+    const mcpProblem = exactDataProblem(fixture.mcpStatus, expectedMcpStatus, "mcpStatus")
+    if (mcpProblem !== undefined) return mcpProblem
   }
   return undefined
 }
@@ -342,7 +386,8 @@ function fixtureFieldProblem(
 function assertReferenceMatch(
   fixture: SyntheticProviderFixture,
   reference: typeof FIXTURE_REFERENCE,
-  controls: PdfFixtureControls,
+  expectedOptions: JsonRecord,
+  expectedMcpStatus: JsonRecord,
 ): void {
   if (!plain(fixture)) invalid("the factory did not return a synthetic provider fixture")
   if (!Object.isFrozen(fixture)) {
@@ -350,7 +395,7 @@ function assertReferenceMatch(
       "SYNTHETIC_FIXTURE_UNTRUSTED: the supplied factory returned a mutable fixture object. Next step: return the frozen value from the matching public factory.",
     )
   }
-  const problem = fixtureFieldProblem(fixture as unknown as Record<string, unknown>, reference, controls)
+  const problem = fixtureFieldProblem(fixture as unknown as Record<string, unknown>, reference, expectedOptions, expectedMcpStatus)
   if (problem !== undefined) {
     invalid(`the factory returned fixture data that differs from the immutable reference (${problem})`)
   }
@@ -381,6 +426,8 @@ export function createFixture(
   const controls = checkControls(rawControls)
   const frozenOptions = controls.options === undefined ? undefined : freezeDeep(clone(controls.options))
   const frozenMcpStatus = controls.mcpStatus === undefined ? undefined : freezeDeep(clone(controls.mcpStatus))
+  const expectedOptions: JsonRecord = frozenOptions ?? freezeDeep({})
+  const expectedMcpStatus: JsonRecord = frozenMcpStatus ?? freezeDeep({})
   // Capture the immutable reference and freeze the complete specification before the factory runs.
   const reference = freezeDeep(clone(FIXTURE_REFERENCE))
   const spec: ExtendedPdfFixtureSpec = freezeDeep({
@@ -417,23 +464,21 @@ export function createFixture(
     invalid("the supplied factory substituted the fixture callbacks")
   }
   if (
-    canonical({
-      plugin: spec.plugin,
-      accounts: spec.accounts,
-      state: spec.state,
-      inputs: spec.inputs,
-      expectedEffects: spec.expectedEffects,
-    }) !== canonical(reference)
+    spec.plugin !== reference.plugin ||
+    exactDataProblem(spec.accounts, reference.accounts, "spec.accounts") !== undefined ||
+    exactDataProblem(spec.state, reference.state, "spec.state") !== undefined ||
+    exactDataProblem(spec.inputs, reference.inputs, "spec.inputs") !== undefined ||
+    exactDataProblem(spec.expectedEffects, reference.expectedEffects, "spec.expectedEffects") !== undefined
   ) {
     invalid("the supplied factory changed the fixture specification")
   }
-  if (frozenOptions !== undefined && (spec.options === undefined || canonical(spec.options) !== canonical(frozenOptions))) {
+  if (frozenOptions !== undefined && (spec.options === undefined || exactDataProblem(spec.options, frozenOptions, "spec.options") !== undefined)) {
     invalid("the supplied factory changed the fixture options")
   }
-  if (frozenMcpStatus !== undefined && (spec.mcpStatus === undefined || canonical(spec.mcpStatus) !== canonical(frozenMcpStatus))) {
+  if (frozenMcpStatus !== undefined && (spec.mcpStatus === undefined || exactDataProblem(spec.mcpStatus, frozenMcpStatus, "spec.mcpStatus") !== undefined)) {
     invalid("the supplied factory changed the fixture mcpStatus")
   }
-  assertReferenceMatch(result, reference, controls)
+  assertReferenceMatch(result, reference, expectedOptions, expectedMcpStatus)
   if (canonical(FIXTURE_REFERENCE) !== canonical(reference)) invalid("the immutable fixture reference changed during creation")
   return result
 }

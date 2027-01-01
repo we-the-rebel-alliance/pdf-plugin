@@ -539,7 +539,7 @@ test("rejects malformed, mutable, accessor, substituted and foreign-factory hidd
             return Object.freeze(copy) as SyntheticProviderFixture
           }) as never,
         ),
-      pattern: /SYNTHETIC_FIXTURE_UNTRUSTED/u,
+      pattern: /SYNTHETIC_FIXTURE_INVALID|SYNTHETIC_FIXTURE_UNTRUSTED/u,
     },
     {
       label: "mutable nested inputs",
@@ -561,6 +561,58 @@ test("rejects malformed, mutable, accessor, substituted and foreign-factory hidd
       action: () =>
         createFixture((((spec: SyntheticProviderFixtureSpec) => ({ ...syntheticProviderFixture(spec) })) as never)),
       pattern: /SYNTHETIC_FIXTURE_UNTRUSTED/u,
+    },
+    {
+      label: "frozen sparse accounts",
+      action: () =>
+        createFixture(
+          ((spec: SyntheticProviderFixtureSpec) => {
+            const base = syntheticProviderFixture(spec)
+            const accounts = Object.freeze(new Array(1)) as unknown[]
+            return Object.freeze({ ...base, accounts }) as unknown as SyntheticProviderFixture
+          }) as never,
+        ),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
+    {
+      label: "frozen accounts extra enumerable property",
+      action: () =>
+        createFixture(
+          ((spec: SyntheticProviderFixtureSpec) => {
+            const base = syntheticProviderFixture(spec)
+            const accounts = Object.freeze(Object.assign([] as unknown[], { extra: true }))
+            return Object.freeze({ ...base, accounts }) as unknown as SyntheticProviderFixture
+          }) as never,
+        ),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
+    {
+      label: "frozen accounts extra hidden property",
+      action: () =>
+        createFixture(
+          ((spec: SyntheticProviderFixtureSpec) => {
+            const base = syntheticProviderFixture(spec)
+            const accounts = [] as unknown[]
+            Object.defineProperty(accounts, "hidden", { value: true, enumerable: false })
+            Object.freeze(accounts)
+            return Object.freeze({ ...base, accounts }) as unknown as SyntheticProviderFixture
+          }) as never,
+        ),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
+    },
+    {
+      label: "frozen nested sparse input array",
+      action: () =>
+        createFixture(
+          ((spec: SyntheticProviderFixtureSpec) => {
+            const base = syntheticProviderFixture(spec)
+            const files = Object.freeze(new Array(1)) as unknown[]
+            const planTransform = Object.freeze({ ...base.inputs.plan_transform, files })
+            const inputs = Object.freeze({ ...base.inputs, plan_transform: planTransform })
+            return Object.freeze({ ...base, inputs }) as unknown as SyntheticProviderFixture
+          }) as never,
+        ),
+      pattern: /SYNTHETIC_FIXTURE_INVALID/u,
     },
     {
       label: "unexpected options",
@@ -662,6 +714,61 @@ test("rejects malformed, mutable, accessor, substituted and foreign-factory hidd
   const explicit = createFixture(observed.syntheticProviderFixture, {}, observed.isTrustedSyntheticFixture)
   assert.equal(observed.isTrustedSyntheticFixture(explicit), true)
   assert.equal(createFixture().plugin, "pdf")
+})
+
+test("compares options and mcpStatus only with the immutable pre-factory expectation", () => {
+  const options = { binaryPath: "/original/bin" }
+  const mcpStatus = { "pdf-fixture": { status: "connected" as const } }
+  let specSeen: SyntheticProviderFixtureSpec | undefined
+  assert.throws(
+    () =>
+      createFixture(
+        (spec) => {
+          specSeen = spec
+          options.binaryPath = "/substituted/bin"
+          ;(mcpStatus["pdf-fixture"] as { status: string }).status = "disabled"
+          const base = syntheticProviderFixture(spec)
+          return Object.freeze({
+            ...base,
+            options: Object.freeze({ binaryPath: "/substituted/bin" }),
+            mcpStatus: Object.freeze({ "pdf-fixture": Object.freeze({ status: "disabled" }) }),
+          }) as unknown as SyntheticProviderFixture
+        },
+        { options, mcpStatus },
+      ),
+    /SYNTHETIC_FIXTURE_INVALID/u,
+  )
+  assert.ok(specSeen !== undefined)
+  assert.deepEqual((specSeen as unknown as { readonly options?: unknown }).options, { binaryPath: "/original/bin" })
+  assert.deepEqual((specSeen as unknown as { readonly mcpStatus?: unknown }).mcpStatus, {
+    "pdf-fixture": { status: "connected" },
+  })
+
+  // The same external mutation does not reject a result that still matches the immutable pre-factory expectation.
+  const options2 = { binaryPath: "/original/bin" }
+  const mcpStatus2 = { "pdf-fixture": { status: "connected" as const } }
+  let specSeen2: SyntheticProviderFixtureSpec | undefined
+  const accepted = createFixture(
+    (spec) => {
+      specSeen2 = spec
+      options2.binaryPath = "/substituted/bin"
+      ;(mcpStatus2["pdf-fixture"] as { status: string }).status = "disabled"
+      const base = syntheticProviderFixture(spec)
+      return Object.freeze({
+        ...base,
+        options: Object.freeze({ binaryPath: "/original/bin" }),
+        mcpStatus: Object.freeze({ "pdf-fixture": Object.freeze({ status: "connected" }) }),
+      }) as unknown as SyntheticProviderFixture
+    },
+    { options: options2, mcpStatus: mcpStatus2 },
+  )
+  assert.equal(accepted.plugin, "pdf")
+  assert.equal(isTrustedSyntheticFixture(accepted), false)
+  assert.ok(specSeen2 !== undefined)
+  assert.deepEqual((specSeen2 as unknown as { readonly options?: unknown }).options, { binaryPath: "/original/bin" })
+  assert.deepEqual((specSeen2 as unknown as { readonly mcpStatus?: unknown }).mcpStatus, {
+    "pdf-fixture": { status: "connected" },
+  })
 })
 
 test("permission asks require the declared method and default-account resources", () => {

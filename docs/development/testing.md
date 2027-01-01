@@ -28,9 +28,10 @@ the default `{}` shape.
 
 The factory is called once with one argument. `createFixture` captures an immutable independent reference and a
 complete frozen specification, including callback identities and opt-in controls, before that call. It checks exact
-own data descriptors, rejects accessors, symbol keys, extra fields, undeclared uncertainty, `null` accounts, extra
-undefined nested values and mutable top-level or nested content, and compares plugin identity, accounts, state,
-inputs, effects and optional controls with the reference. The pinned factory result is checked with the pinned trust
+own data descriptors, rejects accessors, symbol keys, extra fields, undeclared uncertainty, `null` accounts, sparse
+arrays, non-index array properties, extra undefined nested values and mutable top-level or nested content, and
+compares plugin identity, accounts, state, inputs, effects and optional controls with the immutable pre-factory
+copy even when the caller mutates its controls during the factory call. The pinned factory result is checked with the pinned trust
 check. A genuinely separate public factory works with one argument and its own module checks trust; an optional
 explicit verifier is still honoured. An injected local wrapper returning a locally trusted fixture is refused because
 the public fixture result omits hidden callbacks and this module cannot verify them.

@@ -310,6 +310,33 @@ function normalizeBoundaryEvents(events: readonly BoundaryEvent[], workspace: st
   })
 }
 
+function assertAttemptTrace(
+  attempts: readonly { readonly args: readonly string[]; readonly cwd: string }[],
+  expectedAttempts: readonly { readonly args: readonly string[]; readonly cwd: string }[],
+  workspace: string,
+  label: string,
+): void {
+  const normalized = attempts.map((item) => ({
+    args: normalizeStageArgs(item.args, workspace),
+    cwd: item.cwd,
+  }))
+  if (!isDeepStrictEqual(normalized, expectedAttempts)) {
+    throw new Error(`${label}: complete attempt trace ${JSON.stringify(normalized)} != ${JSON.stringify(expectedAttempts)}`)
+  }
+}
+
+function assertEventTrace(
+  events: readonly BoundaryEvent[],
+  expectedEvents: readonly BoundaryEvent[],
+  workspace: string,
+  label: string,
+): void {
+  const normalized = normalizeBoundaryEvents(events, workspace)
+  if (!isDeepStrictEqual(normalized, expectedEvents)) {
+    throw new Error(`${label}: complete boundary trace ${JSON.stringify(normalized)} != ${JSON.stringify(expectedEvents)}`)
+  }
+}
+
 const permissionEvent = (
   callSeq: number,
   action: string,
@@ -1182,6 +1209,33 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
   const initialSibling = snapshotTree(layout.sibling)
   const fixture = createFixture({ options: { binaryPath: layout.boundary.bin } })
   assert.deepEqual(fixture.expectedEffects, {})
+  const readPermissionExpected: ExpectedPermissionEvent = {
+    decision: "allow",
+    allowed: true,
+    required: false,
+    effect: "allow",
+    ruleEffect: "allow",
+  }
+  const expectedReadEvents: BoundaryEvent[] = []
+  const expectedReadAttempts: { readonly args: readonly string[]; readonly cwd: string }[] = []
+  let readSeq = 0
+  for (const method of ["info", "text", "search", "diff"] as const) {
+    const expectedRead = readExpectation(method, layout.workspace)
+    expectedReadEvents.push(permissionEvent(readSeq, `pdf.${method}`, expectedResources(method), readPermissionExpected))
+    expectedReadEvents.push({ kind: "spawn", args: [...expectedRead.spawnArgs], cwd: expectedRead.cwd })
+    expectedReadAttempts.push({ args: [...expectedRead.spawnArgs], cwd: expectedRead.cwd })
+    readSeq += 1
+  }
+  const expectedStatus = statusExpectation()
+  expectedReadEvents.push(permissionEvent(readSeq, "pdf.status", expectedResources("status"), readPermissionExpected))
+  expectedReadEvents.push({ kind: "spawn", args: [...expectedStatus.spawnArgs], cwd: expectedStatus.cwd })
+  expectedReadAttempts.push({ args: [...expectedStatus.spawnArgs], cwd: expectedStatus.cwd })
+  readSeq += 1
+  expectedReadEvents.push(permissionEvent(readSeq, "pdf.plan_render", expectedResources("plan_render"), readPermissionExpected))
+  let readDisposeAttempts: ReturnType<typeof layout.boundary.attempts> | undefined
+  let readDisposeEvents: readonly BoundaryEvent[] | undefined
+  let readDisposeWorkspace: TreeSnapshot | undefined
+  let readDisposeSibling: TreeSnapshot | undefined
   const host = await openPdfFixtureHost({
     entry: packedEntry.entry,
     layout,
@@ -1227,7 +1281,6 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
       { decision: "allow", allowed: true, required: false, effect: "allow", ruleEffect: "allow" },
       "status temporal order",
     )
-    const expectedStatus = statusExpectation()
     assertSpawnTrace(statusRun.spawns, expectedStatus.spawnArgs, expectedStatus.cwd, layout.workspace, "status")
     assert.deepEqual(statusRun.value, expectedStatus.answer, "status full response")
     assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), "status read workspace")
@@ -1444,13 +1497,6 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
     )
 
     // Ordered event proof rejects a spawn before permission, a missing permission event and a missing spawn.
-    const readPermissionExpected: ExpectedPermissionEvent = {
-      decision: "allow",
-      allowed: true,
-      required: false,
-      effect: "allow",
-      ruleEffect: "allow",
-    }
     const readPermission = permissionEvent(1, "pdf.info", expectedResources("info"), readPermissionExpected)
     const readSpawn: BoundaryEvent = { kind: "spawn", args: ["info"], cwd: layout.workspace }
     assert.doesNotThrow(() =>
@@ -1493,9 +1539,73 @@ test("the fixture read inputs, cross-plan refusal and faulty observation control
       /expected one spawn event/u,
     )
 
+    // Disposal observation controls: an extra fake subprocess attempt, a removed permission event or a changed
+    // sibling file must fail the actual trace and tree validators.
+    const attemptsBeforeReadDisposal = layout.boundary.attempts()
+    const eventsBeforeReadDisposal = layout.boundary.events()
+    const siblingBeforeReadDisposal = snapshotTree(layout.sibling)
+    assertAttemptTrace(attemptsBeforeReadDisposal, expectedReadAttempts, layout.workspace, "valid read attempt trace")
+    assertEventTrace(eventsBeforeReadDisposal, expectedReadEvents, layout.workspace, "valid read event trace")
+    assert.throws(
+      () =>
+        assertAttemptTrace(
+          [...attemptsBeforeReadDisposal, { args: ["--version"], cwd: process.cwd() }],
+          expectedReadAttempts,
+          layout.workspace,
+          "extra disposal subprocess control",
+        ),
+      /complete attempt trace/u,
+    )
+    assert.throws(
+      () =>
+        assertEventTrace(
+          eventsBeforeReadDisposal.filter((event) => event.kind !== "permission-complete"),
+          expectedReadEvents,
+          layout.workspace,
+          "removed read permission trace control",
+        ),
+      /complete boundary trace/u,
+    )
+    const extraSiblingFile = {
+      ...siblingBeforeReadDisposal,
+      "disposal-spawn.txt": {
+        path: "disposal-spawn.txt",
+        type: "file",
+        ino: "1",
+        mode: "420",
+        mtimeNs: "1",
+        ctimeNs: "1",
+        size: "4",
+        sha256: "0".repeat(64),
+      },
+    } as unknown as TreeSnapshot
+    assert.throws(
+      () => assertTreeUnchanged(siblingBeforeReadDisposal, extraSiblingFile, "sibling disposal file control"),
+      /changed/u,
+    )
+
     assert.equal(manifest.sources.length, 0, "PDF has no events sources or cursors; cursor proofs are not applicable")
     assert.deepEqual(FIXTURE_REFERENCE.expectedEffects, {})
+    readDisposeAttempts = layout.boundary.attempts()
+    readDisposeEvents = layout.boundary.events()
+    readDisposeWorkspace = snapshotTree(layout.workspace)
+    readDisposeSibling = snapshotTree(layout.sibling)
   } finally {
     await host.dispose()
   }
+  assert.ok(readDisposeAttempts !== undefined && readDisposeEvents !== undefined)
+  assert.ok(readDisposeWorkspace !== undefined && readDisposeSibling !== undefined)
+  assert.deepEqual(layout.boundary.attempts(), readDisposeAttempts, "read disposal changed boundary attempts")
+  assert.equal(layout.boundary.attempts().length, 5, "only the five read/status calls spawned a boundary process")
+  assertAttemptTrace(layout.boundary.attempts(), expectedReadAttempts, layout.workspace, "exact read/status attempts after disposal")
+  assert.deepEqual(
+    normalizeBoundaryEvents(layout.boundary.events(), layout.workspace),
+    normalizeBoundaryEvents(readDisposeEvents, layout.workspace),
+    "read disposal changed the event trace",
+  )
+  assertEventTrace(layout.boundary.events(), expectedReadEvents, layout.workspace, "complete read trace after disposal")
+  assertTreeUnchanged(readDisposeWorkspace, snapshotTree(layout.workspace), "read disposal workspace")
+  assertTreeUnchanged(readDisposeSibling, snapshotTree(layout.sibling), "read disposal sibling")
+  assertTreeUnchanged(initialWorkspace, snapshotTree(layout.workspace), "read final workspace vs initial")
+  assertTreeUnchanged(initialSibling, snapshotTree(layout.sibling), "read final sibling vs initial")
 })
